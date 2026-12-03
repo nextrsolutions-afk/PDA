@@ -1,0 +1,252 @@
+package com.example.data.local.entity
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
+
+enum class MemoryCategory(val label: String) {
+    PREFERENCE("Preferences"),
+    IMPORTANT_INFO("Important Info"),
+    GOAL("Goals"),
+    PROJECT("Ongoing Projects"),
+    LEARNING("Learning Context"),
+    INSTRUCTION("Instructions"),
+    USER_FACT("Approved Facts")
+}
+
+@Serializable
+@Entity(tableName = "personal_memories")
+data class MemoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val category: String = MemoryCategory.USER_FACT.name,
+    val title: String,
+    val content: String,
+    val userApproved: Boolean = true,
+    val isSensitive: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(tableName = "conversations")
+data class ConversationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val languageCode: String = "ENGLISH",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
+    tableName = "chat_messages",
+    foreignKeys = [
+        ForeignKey(
+            entity = ConversationEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["conversationId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("conversationId")]
+)
+data class ChatMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conversationId: Long,
+    val role: String, // "USER", "ASSISTANT", "SYSTEM_TOOL"
+    val content: String,
+    val toolProposalJson: String? = null,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(tableName = "research_items")
+data class ResearchItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val query: String,
+    val title: String,
+    val url: String,
+    val summary: String,
+    val providerName: String,
+    val isSaved: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+enum class AgentActionStatus {
+    PENDING_APPROVAL, EXECUTED, CANCELLED, FAILED
+}
+
+@Serializable
+@Entity(tableName = "action_audit_logs")
+data class ActionAuditEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val toolName: String,
+    val plannedSummary: String,
+    val parametersJson: String,
+    val status: String = AgentActionStatus.PENDING_APPROVAL.name,
+    val resultSummary: String = "",
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+enum class AiProviderKind(val label: String) {
+    FIREBASE_GEMINI("Firebase AI Logic (Gemini)"),
+    GEMINI_REST("Google Gemini REST (API Key)"),
+    OPENAI_COMPATIBLE("OpenAI / Compatible API"),
+    CUSTOM_REST("Custom REST Endpoint")
+}
+
+enum class AiAuthMethod(val label: String) {
+    NONE("No Auth"),
+    FIREBASE_APP_CHECK("Firebase App Check"),
+    BEARER_TOKEN("Bearer Token"),
+    API_KEY_HEADER("API Key Header"),
+    QUERY_PARAM("URL Query Parameter")
+}
+
+enum class AiRequestFormat(val label: String) {
+    FIREBASE_AI_LOGIC("Firebase AI Logic SDK"),
+    GEMINI_GENERATE_CONTENT("Gemini generateContent"),
+    OPENAI_CHAT("OpenAI Chat Completions"),
+    CUSTOM_JSON_TEMPLATE("Custom JSON Template")
+}
+
+@Serializable
+@Entity(tableName = "ai_provider_configs")
+data class AiProviderConfigEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val providerType: String = AiProviderKind.OPENAI_COMPATIBLE.name,
+    val baseUrl: String = "https://api.openai.com/v1",
+    val endpointPath: String = "/chat/completions",
+    val authMethod: String = AiAuthMethod.BEARER_TOKEN.name,
+    val authHeaderName: String = "Authorization",
+    val modelName: String = "gpt-4o-mini",
+    val requestFormat: String = AiRequestFormat.OPENAI_CHAT.name,
+    val requestBodyTemplate: String = "",
+    val responseJsonPath: String = "choices[0].message.content",
+    val customHeadersJson: String = "{}",
+    val timeoutSeconds: Int = 30,
+    val temperature: Float = 0.7f,
+    val maxTokens: Int = 2048,
+    val dailyRequestLimit: Int = 0,
+    val requestsToday: Int = 0,
+    val lastResetEpochDay: Long = 0L,
+    val lastTestStatus: String = "UNTESTED",
+    val lastTestMessage: String = "",
+    val lastTestedAtMillis: Long? = null,
+    val enabled: Boolean = true,
+    val isDefault: Boolean = false,
+    val apiKeySlot: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+enum class AutomationTriggerType(val label: String) {
+    MANUAL("Manual Only"),
+    ONE_TIME("One-Time Schedule"),
+    DAILY("Daily"),
+    WEEKLY("Weekly"),
+    MONTHLY("Monthly"),
+    APP_EVENT("On App Check")
+}
+
+enum class AutomationConditionType(val label: String) {
+    ALWAYS("Always Run"),
+    IF_OVERDUE_TASKS("If Overdue Tasks Exist"),
+    IF_OPEN_TASKS_GT_ZERO("If Open Tasks > 0"),
+    IF_INCOMPLETE_GOAL("If Active Goals Incomplete"),
+    IF_UPCOMING_EVENT_TODAY("If Events Scheduled Today"),
+    IF_HABIT_PENDING_TODAY("If Habits Pending Today"),
+    IF_BUDGET_EXCEEDED_PKR("If Monthly Budget Exceeded")
+}
+
+enum class AutomationActionType(val label: String) {
+    CREATE_TASK("Create Task"),
+    CREATE_REMINDER("Schedule Reminder"),
+    CREATE_NOTE("Create Note"),
+    POST_DIGEST_NOTIFICATION("Post Digest Notification"),
+    GENERATE_DAILY_REPORT_NOTE("Generate Local Progress Report"),
+    RUN_AI_DAILY_PLAN("AI Daily Plan Suggestion")
+}
+
+@Serializable
+@Entity(tableName = "automation_rules")
+data class AutomationRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val description: String = "",
+    val triggerType: String = AutomationTriggerType.DAILY.name,
+    val hourOfDay: Int = 9,
+    val minuteOfDay: Int = 0,
+    val dayOfWeek: Int = 1,
+    val dayOfMonth: Int = 1,
+    val oneTimeTriggerAtMillis: Long? = null,
+    val conditionType: String = AutomationConditionType.ALWAYS.name,
+    val actionType: String = AutomationActionType.POST_DIGEST_NOTIFICATION.name,
+    val actionTitle: String = "",
+    val actionPayload: String = "",
+    val riskLevel: String = "LOW",
+    val requiresApproval: Boolean = false,
+    val useExactAlarmIfPermitted: Boolean = false,
+    val isEnabled: Boolean = true,
+    val lastRunAtMillis: Long? = null,
+    val lastRunStatus: String = "NEVER",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(tableName = "automation_run_logs")
+data class AutomationRunLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ruleId: Long,
+    val ruleName: String,
+    val status: String, // SUCCESS, SKIPPED, FAILED, CANCELLED, NEEDS_APPROVAL
+    val message: String,
+    val startedAtMillis: Long = System.currentTimeMillis(),
+    val finishedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(tableName = "privacy_access_logs")
+data class PrivacyAccessLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val category: String,
+    val actor: String,
+    val detail: String,
+    val allowed: Boolean = true,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(tableName = "knowledge_documents")
+data class KnowledgeDocumentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val mimeType: String,
+    val sourceUri: String = "",
+    val category: String = "Document",
+    val pageCount: Int = 1,
+    val extractedText: String,
+    val summaryText: String = "",
+    val importedAtMillis: Long = System.currentTimeMillis()
+)
+
+enum class IntegrationKind(val label: String) {
+    GITHUB_REST("GitHub REST API"),
+    CUSTOM_WEBHOOK("Custom HTTPS Webhook")
+}
+
+@Serializable
+@Entity(tableName = "external_integrations")
+data class ExternalIntegrationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val integrationType: String = IntegrationKind.GITHUB_REST.name,
+    val baseUrl: String = "https://api.github.com",
+    val accountIdentifier: String = "",
+    val secretSlot: String = "",
+    val isConnected: Boolean = false,
+    val lastTestedAtMillis: Long? = null,
+    val lastStatusMessage: String = "Not connected"
+)

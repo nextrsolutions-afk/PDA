@@ -1,3 +1,36 @@
 <resources>
     <string name="app_name">PDA</string>
+    <string name="app_full_name">Personal Digital Assistant</string>
+    <string name="wake_phrase">Hello PDA</string>
+
+    <!-- Primary Destinations -->
+    <string name="nav_home">Home</string>
+    <string name="nav_assistant">Assistant</string>
+    <string name="nav_planner">Planner</string>
+    <string name="nav_tasks">Tasks</string>
+    <string name="nav_more">More</string>
+
+    <!-- Secondary Modules -->
+    <string name="module_notes">Notes</string>
+    <string name="module_reminders">Reminders</string>
+    <string name="module_goals">Goals</string>
+    <string name="module_habits">Habits</string>
+    <string name="module_finance">Finance</string>
+    <string name="module_learning">Learning</string>
+    <string name="module_projects">Projects</string>
+    <string name="module_memory">Memory</string>
+    <string name="module_research">Research</string>
+    <string name="module_actions">Agent Log</string>
+    <string name="module_integrations">Device Tools</string>
+    <string name="module_settings">Settings</string>
+
+    <!-- Common Actions & States -->
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_restore_defaults">Restore Defaults</string>
+    <string name="voice_hint">Tap mic or say \"Hello PDA\" while listening</string>
 </resources>

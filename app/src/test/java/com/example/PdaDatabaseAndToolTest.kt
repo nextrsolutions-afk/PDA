@@ -1,0 +1,303 @@
+package com.example
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.ai.AgentToolRegistry
+import com.example.core.ai.AiRouter
+import com.example.core.ai.AiTaskKind
+import com.example.core.ai.PrivacyBlockedException
+import com.example.core.ai.SearchOutcome
+import com.example.core.ai.SearchProvider
+import com.example.core.ai.ToolProposal
+import com.example.core.ai.ToolRiskLevel
+import com.example.core.device.DeviceIntegrationManager
+import com.example.core.notifications.ReminderScheduler
+import com.example.core.security.KeystoreCryptoManager
+import com.example.data.local.PdaDatabase
+import com.example.data.local.entity.AiAuthMethod
+import com.example.data.local.entity.AiProviderConfigEntity
+import com.example.data.local.entity.AiProviderKind
+import com.example.data.local.entity.AiRequestFormat
+import com.example.data.local.entity.MemoryCategory
+import com.example.data.local.entity.RecurrenceType
+import com.example.data.local.entity.TaskEntity
+import com.example.data.preferences.ModelRoutingConfig
+import com.example.data.preferences.PrivacyCategoryPermissions
+import com.example.data.preferences.PrivacyMode
+import com.example.data.preferences.SearchProviderType
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.AiAndMemoryRepository
+import com.example.data.repository.BackupRepository
+import com.example.data.repository.LifeModulesRepository
+import com.example.data.repository.ProductivityRepository
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.net.InetSocketAddress
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PdaDatabaseAndToolTest {
+
+    private lateinit var context: Context
+    private lateinit var db: PdaDatabase
+    private lateinit var prodRepo: ProductivityRepository
+    private lateinit var lifeRepo: LifeModulesRepository
+    private lateinit var aiRepo: AiAndMemoryRepository
+    private lateinit var prefsRepo: UserPreferencesRepository
+    private lateinit var keystore: KeystoreCryptoManager
+    private lateinit var toolRegistry: AgentToolRegistry
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, PdaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        prodRepo = ProductivityRepository(db.productivityDao())
+        lifeRepo = LifeModulesRepository(db.lifeModulesDao())
+        aiRepo = AiAndMemoryRepository(db.aiAndMemoryDao())
+        prefsRepo = UserPreferencesRepository(context)
+        keystore = KeystoreCryptoManager(context)
+        val fakeSearch = object : SearchProvider {
+            override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
+                SearchOutcome.Unavailable("Disabled in unit test")
+        }
+        toolRegistry = AgentToolRegistry(
+            productivityRepo = prodRepo,
+            lifeModulesRepo = lifeRepo,
+            aiMemoryRepo = aiRepo,
+            searchProvider = fakeSearch,
+            deviceManager = DeviceIntegrationManager(context),
+            reminderScheduler = ReminderScheduler(context),
+            preferencesRepo = prefsRepo
+        )
+    }
+
+    @After
+    fun teardown() {
+        db.close()
+    }
+
+    @Test
+    fun recurringTaskCompletion_spawnsNextOccurrenceAndSeparatesMemoriesFromChat() = runTest {
+        val taskId = prodRepo.saveTask(
+            TaskEntity(
+                title = "Daily Standup",
+                dueDateEpochDay = 20000L,
+                recurrence = RecurrenceType.DAILY.name
+            )
+        )
+        val savedTask = prodRepo.tasks.first().first { it.id == taskId }
+        prodRepo.toggleTaskComplete(savedTask)
+
+        val allTasks = prodRepo.tasks.first()
+        assertEquals(2, allTasks.size)
+        assertTrue(allTasks.any { !it.isCompleted && it.dueDateEpochDay == 20001L })
+
+        val convId = aiRepo.createConversation("Test Thread", "ENGLISH")
+        assertTrue(convId > 0)
+        assertTrue(aiRepo.getApprovedMemories().isEmpty())
+    }
+
+    @Test
+    fun toolRegistry_validatesRiskLevelsPermissionsAndBatchVerification() = runTest {
+        assertEquals(ToolRiskLevel.LOW, toolRegistry.riskLevelOf("create_note"))
+        assertEquals(ToolRiskLevel.MEDIUM, toolRegistry.riskLevelOf("create_task"))
+        assertEquals(ToolRiskLevel.HIGH, toolRegistry.riskLevelOf("prepare_message"))
+        assertEquals(ToolRiskLevel.HIGH, toolRegistry.riskLevelOf("save_memory"))
+
+        val invalid = ToolProposal(tool = "exec_shell", summary = "bad", params = emptyMap())
+        assertTrue(toolRegistry.validateProposal(invalid).isFailure)
+        val invalidRes = toolRegistry.executeProposal(invalid, SearchProviderType.WIKIPEDIA_OPEN)
+        assertFalse(invalidRes.success)
+
+        // Batch execution of task + note + memory
+        val batch = listOf(
+            ToolProposal(
+                tool = "create_task",
+                summary = "Create task 'Buy books'",
+                params = mapOf("title" to "Buy books", "priority" to "HIGH", "category" to "Study")
+            ),
+            ToolProposal(
+                tool = "save_memory",
+                summary = "Remember PKR currency",
+                params = mapOf("title" to "Currency", "content" to "Uses PKR", "category" to MemoryCategory.PREFERENCE.name)
+            )
+        )
+        val outcomes = toolRegistry.executeBatchProposals(batch, SearchProviderType.WIKIPEDIA_OPEN)
+        assertEquals(2, outcomes.size)
+        assertTrue(outcomes.all { it.second.success && it.second.verified })
+        assertEquals(1, prodRepo.tasks.first().size)
+        assertEquals(1, aiRepo.getApprovedMemories().size)
+        assertEquals(2, aiRepo.auditLogs.first().size)
+
+        // Permission check blocks contacts lookup when disabled
+        prefsRepo.updatePrivacyCategories(PrivacyCategoryPermissions(allowContactsTool = false))
+        val blockedContact = toolRegistry.executeProposal(
+            ToolProposal("lookup_contact", "Find Ali", params = mapOf("nameQuery" to "Ali")),
+            SearchProviderType.WIKIPEDIA_OPEN
+        )
+        assertFalse(blockedContact.success)
+        assertTrue(aiRepo.privacyAccessLogs.first().any { it.category == "CONTACTS_TOOL" && !it.allowed })
+    }
+
+    @Test
+    fun backupRepository_exportsAndRestoresJsonRoundTrip() = runTest {
+        prodRepo.saveTask(TaskEntity(title = "Backup Task"))
+        val backupRepo = BackupRepository(db)
+        val json = backupRepo.exportBackupJson()
+        db.productivityDao().deleteTaskById(prodRepo.tasks.first().first().id)
+        assertTrue(prodRepo.tasks.first().isEmpty())
+
+        val restored = backupRepo.restoreFromJson(json)
+        assertTrue(restored.isSuccess)
+        assertEquals(1, prodRepo.tasks.first().size)
+    }
+
+    @Test
+    fun aiRouter_enforcesPrivacyModeDailyLimitsAndFallbackRouting() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/fallback-ai") { exchange ->
+                val resp = """{"reply":"Fallback AI succeeded"}""".toByteArray()
+                exchange.sendResponseHeaders(200, resp.size.toLong())
+                exchange.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            val today = LocalDate.now().toEpochDay()
+            val primaryId = aiRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = "Quota-Full Primary",
+                    providerType = AiProviderKind.CUSTOM_REST.name,
+                    baseUrl = "http://127.0.0.1:$port",
+                    endpointPath = "/fallback-ai",
+                    authMethod = AiAuthMethod.NONE.name,
+                    modelName = "p1",
+                    requestFormat = AiRequestFormat.CUSTOM_JSON_TEMPLATE.name,
+                    responseJsonPath = "reply",
+                    dailyRequestLimit = 1,
+                    requestsToday = 1,
+                    lastResetEpochDay = today,
+                    enabled = true,
+                    isDefault = true
+                )
+            )
+            val fallbackId = aiRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = "Healthy Fallback",
+                    providerType = AiProviderKind.CUSTOM_REST.name,
+                    baseUrl = "http://127.0.0.1:$port",
+                    endpointPath = "/fallback-ai",
+                    authMethod = AiAuthMethod.NONE.name,
+                    modelName = "p2",
+                    requestFormat = AiRequestFormat.CUSTOM_JSON_TEMPLATE.name,
+                    responseJsonPath = "reply",
+                    dailyRequestLimit = 10,
+                    requestsToday = 0,
+                    lastResetEpochDay = today,
+                    enabled = true
+                )
+            )
+            prefsRepo.updateModelRouting(
+                ModelRoutingConfig(chatProviderId = primaryId, fallbackProviderId = fallbackId)
+            )
+
+            val router = AiRouter(aiRepo, prefsRepo, keystore)
+
+            // 1. Local Private Mode must block external AI calls & log blocked audit entry
+            prefsRepo.updatePrivacyMode(PrivacyMode.LOCAL_PRIVATE)
+            var blocked = false
+            try {
+                router.streamForTask(AiTaskKind.CHAT, emptyList(), "Hello", "System") {}
+            } catch (_: PrivacyBlockedException) {
+                blocked = true
+            }
+            assertTrue(blocked)
+            assertTrue(aiRepo.privacyAccessLogs.first().any { !it.allowed && it.category == "EXTERNAL_AI" })
+
+            // 2. AI Processing Mode hits quota-full primary -> routes cleanly to fallback
+            prefsRepo.updatePrivacyMode(PrivacyMode.AI_PROCESSING)
+            val (reply, usedLabel) = router.streamForTask(AiTaskKind.CHAT, emptyList(), "Hello", "System") {}
+            assertEquals("Fallback AI succeeded", reply)
+            assertTrue(usedLabel.contains("Healthy Fallback"))
+            val updatedFallback = aiRepo.getAiProvidersSync().first { it.id == fallbackId }
+            assertEquals(1, updatedFallback.requestsToday)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun roomMigration1To2_preservesExistingUserDataAndAddsNewTables() = runTest {
+        val dbFile = File(context.cacheDir, "migration_v1_to_v2_test.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        // Create authentic v1 SQLite tables and seed records before migration
+        val helper = object : SQLiteOpenHelper(context, dbFile.absolutePath, null, 1) {
+            override fun onCreate(sqlDb: SQLiteDatabase) {
+                sqlDb.execSQL("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, category TEXT NOT NULL, isPinned INTEGER NOT NULL, isArchived INTEGER NOT NULL, updatedAtMillis INTEGER NOT NULL)")
+                sqlDb.execSQL("CREATE TABLE IF NOT EXISTS personal_memories (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, category TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, userApproved INTEGER NOT NULL, updatedAtMillis INTEGER NOT NULL)")
+                sqlDb.execSQL("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, priority TEXT NOT NULL, category TEXT NOT NULL, dueDateEpochDay INTEGER, recurrence TEXT NOT NULL, isCompleted INTEGER NOT NULL, projectId INTEGER, createdAtMillis INTEGER NOT NULL)")
+                sqlDb.execSQL("INSERT INTO notes (title, content, category, isPinned, isArchived, updatedAtMillis) VALUES ('Existing Note', 'Preserved body', 'Work', 1, 0, 1000)")
+                sqlDb.execSQL("INSERT INTO personal_memories (category, title, content, userApproved, updatedAtMillis) VALUES ('PREFERENCE', 'Theme', 'Prefers dark mode', 1, 1000)")
+                sqlDb.execSQL("INSERT INTO tasks (title, description, priority, category, dueDateEpochDay, recurrence, isCompleted, projectId, createdAtMillis) VALUES ('Legacy Task', '', 'HIGH', 'Work', NULL, 'NONE', 0, NULL, 1000)")
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        helper.writableDatabase.close()
+
+        // Apply PdaDatabase.MIGRATION_1_2 via SupportSQLiteOpenHelper
+        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbFile.absolutePath)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(2) {
+                    override fun onCreate(db: SupportSQLiteDatabase) = Unit
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                        PdaDatabase.MIGRATION_1_2.migrate(db)
+                    }
+                })
+                .build()
+        )
+        val migratedDb = openHelper.writableDatabase
+
+        // Verify v1 rows survived intact & new columns defaulted safely
+        migratedDb.query("SELECT title, isSensitive FROM personal_memories").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Theme", c.getString(0))
+            assertEquals(0, c.getInt(1))
+        }
+        migratedDb.query("SELECT title, attachmentLabel FROM notes").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Existing Note", c.getString(0))
+            assertEquals("", c.getString(1))
+        }
+        migratedDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name='automation_rules'").use { c ->
+            assertTrue(c.moveToFirst())
+        }
+        migratedDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name='ai_provider_configs'").use { c ->
+            assertTrue(c.moveToFirst())
+        }
+        openHelper.close()
+        dbFile.delete()
+    }
+}

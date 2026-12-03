@@ -2,10 +2,151 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
+enum class ThemeMode(val label: String) {
+    SYSTEM("System Default"),
+    DARK("Dark"),
+    LIGHT("Light")
+}
 
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
+enum class AccentPalette(
+    val id: String,
+    val displayName: String,
+    val primaryLight: Color,
+    val onPrimaryLight: Color,
+    val primaryContainerLight: Color,
+    val onPrimaryContainerLight: Color,
+    val secondaryLight: Color,
+    val tertiaryLight: Color,
+    val primaryDark: Color,
+    val onPrimaryDark: Color,
+    val primaryContainerDark: Color,
+    val onPrimaryContainerDark: Color,
+    val secondaryDark: Color,
+    val tertiaryDark: Color
+) {
+    CYAN_FOCUS(
+        id = "cyan",
+        displayName = "Ocean Teal",
+        primaryLight = Color(0xFF0A6C74),
+        onPrimaryLight = Color(0xFFFFFFFF),
+        primaryContainerLight = Color(0xFFD0F0F4),
+        onPrimaryContainerLight = Color(0xFF04272B),
+        secondaryLight = Color(0xFF476067),
+        tertiaryLight = Color(0xFF3E5B7C),
+        primaryDark = Color(0xFF56D4DF),
+        onPrimaryDark = Color(0xFF00363C),
+        primaryContainerDark = Color(0xFF0E4952),
+        onPrimaryContainerDark = Color(0xFFC5F4F8),
+        secondaryDark = Color(0xFFB1C8CF),
+        tertiaryDark = Color(0xFFB5CCE8)
+    ),
+    INDIGO_NEURAL(
+        id = "indigo",
+        displayName = "Indigo Slate",
+        primaryLight = Color(0xFF3B4EC4),
+        onPrimaryLight = Color(0xFFFFFFFF),
+        primaryContainerLight = Color(0xFFE1E4FF),
+        onPrimaryContainerLight = Color(0xFF0B145C),
+        secondaryLight = Color(0xFF585D72),
+        tertiaryLight = Color(0xFF6B5474),
+        primaryDark = Color(0xFFBAC3FF),
+        onPrimaryDark = Color(0xFF102087),
+        primaryContainerDark = Color(0xFF2838A3),
+        onPrimaryContainerDark = Color(0xFFE1E4FF),
+        secondaryDark = Color(0xFFC2C5D8),
+        tertiaryDark = Color(0xFFD9BEDF)
+    ),
+    EMERALD_PULSE(
+        id = "emerald",
+        displayName = "Forest Emerald",
+        primaryLight = Color(0xFF0B6B4E),
+        onPrimaryLight = Color(0xFFFFFFFF),
+        primaryContainerLight = Color(0xFFC8F3DF),
+        onPrimaryContainerLight = Color(0xFF04261B),
+        secondaryLight = Color(0xFF4B6257),
+        tertiaryLight = Color(0xFF3D6172),
+        primaryDark = Color(0xFF6CD5A9),
+        onPrimaryDark = Color(0xFF003826),
+        primaryContainerDark = Color(0xFF0C503A),
+        onPrimaryContainerDark = Color(0xFFC8F3DF),
+        secondaryDark = Color(0xFFB2CABE),
+        tertiaryDark = Color(0xFFA7CADC)
+    ),
+    AMBER_KINETIC(
+        id = "amber",
+        displayName = "Warm Amber",
+        primaryLight = Color(0xFF8C5108),
+        onPrimaryLight = Color(0xFFFFFFFF),
+        primaryContainerLight = Color(0xFFFFE0BE),
+        onPrimaryContainerLight = Color(0xFF2E1700),
+        secondaryLight = Color(0xFF6F5944),
+        tertiaryLight = Color(0xFF55623A),
+        primaryDark = Color(0xFFF6B76F),
+        onPrimaryDark = Color(0xFF4A2800),
+        primaryContainerDark = Color(0xFF693C03),
+        onPrimaryContainerDark = Color(0xFFFFE0BE),
+        secondaryDark = Color(0xFFDCC0A6),
+        tertiaryDark = Color(0xFFBECA9B)
+    ),
+    ROSE_SIGNAL(
+        id = "rose",
+        displayName = "Crimson Rose",
+        primaryLight = Color(0xFFA9264C),
+        onPrimaryLight = Color(0xFFFFFFFF),
+        primaryContainerLight = Color(0xFFFFDCE2),
+        onPrimaryContainerLight = Color(0xFF3C0416),
+        secondaryLight = Color(0xFF72575C),
+        tertiaryLight = Color(0xFF755834),
+        primaryDark = Color(0xFFFFB2C0),
+        onPrimaryDark = Color(0xFF610324),
+        primaryContainerDark = Color(0xFF861037),
+        onPrimaryContainerDark = Color(0xFFFFDCE2),
+        secondaryDark = Color(0xFFE0BEC4),
+        tertiaryDark = Color(0xFFE5BF94)
+    );
+
+    companion object {
+        fun fromId(id: String): AccentPalette =
+            entries.firstOrNull { it.id == id } ?: CYAN_FOCUS
+    }
+}
+
+// Refined minimalist light surfaces (inspired by modern AI workspace contrast)
+val LightBackground = Color(0xFFF8FAFC)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceVariant = Color(0xFFEDF1F5)
+val LightSurfaceContainerLow = Color(0xFFFDFEFE)
+val LightSurfaceContainer = Color(0xFFF3F6F9)
+val LightSurfaceContainerHigh = Color(0xFFE8EDF2)
+val LightOnSurface = Color(0xFF0F172A)
+val LightOnSurfaceVariant = Color(0xFF475569)
+val LightOutline = Color(0xFF94A3B8)
+val LightOutlineVariant = Color(0xFFE2E8F0)
+
+// Refined deep obsidian/charcoal dark surfaces
+val DarkBackground = Color(0xFF0B0E14)
+val DarkSurface = Color(0xFF10141D)
+val DarkSurfaceVariant = Color(0xFF1A202D)
+val DarkSurfaceContainerLow = Color(0xFF121722)
+val DarkSurfaceContainer = Color(0xFF171D2A)
+val DarkSurfaceContainerHigh = Color(0xFF1F2737)
+val DarkOnSurface = Color(0xFFF1F5F9)
+val DarkOnSurfaceVariant = Color(0xFF94A3B8)
+val DarkOutline = Color(0xFF475569)
+val DarkOutlineVariant = Color(0xFF263042)
+
+// Semantic feedback colors
+val SuccessLight = Color(0xFF0E7A50)
+val SuccessContainerLight = Color(0xFFD7F5E8)
+val SuccessDark = Color(0xFF3FD89E)
+val SuccessContainerDark = Color(0xFF0B3D2C)
+
+val WarningLight = Color(0xFFB45309)
+val WarningContainerLight = Color(0xFFFEF3C7)
+val WarningDark = Color(0xFFFBBF24)
+val WarningContainerDark = Color(0xFF4D2B08)
+
+val ErrorLight = Color(0xFFBA1A1A)
+val ErrorContainerLight = Color(0xFFFFDAD6)
+val ErrorDark = Color(0xFFFFB4AB)
+val ErrorContainerDark = Color(0xFF690008)

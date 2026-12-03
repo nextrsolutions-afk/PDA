@@ -1,0 +1,511 @@
+package com.example.core.ai
+
+import com.example.core.security.KeystoreCryptoManager
+import com.example.data.local.entity.AiAuthMethod
+import com.example.data.local.entity.AiProviderConfigEntity
+import com.example.data.local.entity.AiProviderKind
+import com.example.data.local.entity.ChatMessageEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+enum class AiTaskKind(val label: String) {
+    CHAT("General Chat"),
+    RESEARCH("Web & Knowledge Research"),
+    SUMMARY("Summaries & Planning"),
+    REASONING("Complex Reasoning")
+}
+
+data class ProviderConnectivityResult(
+    val success: Boolean,
+    val statusCode: Int? = null,
+    val latencyMs: Long = 0L,
+    val message: String,
+    val sampleReply: String = ""
+)
+
+class PrivacyBlockedException(message: String) : IllegalStateException(message)
+class ProviderQuotaExceededException(message: String) : IllegalStateException(message)
+
+/**
+ * Documented extension interface for plugging new AI backends into PDA.
+ *
+ * Developers adding a future provider can implement [AiProviderAdapter] and register it in [AiRouter]:
+ * 1. Declare supported [AiProviderKind] values in [supportedKinds].
+ * 2. Implement [streamChat] respecting [AiProviderConfigEntity.timeoutSeconds], [temperature], and [maxTokens].
+ * 3. Implement [testConnection] returning real HTTP/SDK latency and error diagnostics (never log [apiKey]).
+ */
+interface AiProviderAdapter {
+    val supportedKinds: Set<AiProviderKind>
+
+    suspend fun streamChat(
+        config: AiProviderConfigEntity,
+        apiKey: String?,
+        history: List<ChatMessageEntity>,
+        userMessage: String,
+        systemInstructionText: String,
+        onPartialText: (String) -> Unit
+    ): String
+
+    suspend fun testConnection(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): ProviderConnectivityResult
+}
+
+object JsonPathExtractor {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun extract(rawJson: String, path: String): String? {
+        val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return null
+        if (path.isBlank()) {
+            return (root as? JsonPrimitive)?.contentOrNull ?: root.toString()
+        }
+        var current: JsonElement = root
+        val segments = path.split('.')
+        for (segment in segments) {
+            val bracketIdx = segment.indexOf('[')
+            if (bracketIdx >= 0 && segment.endsWith(']')) {
+                val field = segment.substring(0, bracketIdx)
+                val index = segment.substring(bracketIdx + 1, segment.length - 1).toIntOrNull() ?: return null
+                if (field.isNotEmpty()) {
+                    current = (current as? JsonObject)?.get(field) ?: return null
+                }
+                val arr = current as? JsonArray ?: return null
+                if (index !in arr.indices) return null
+                current = arr[index]
+            } else {
+                current = (current as? JsonObject)?.get(segment) ?: return null
+            }
+        }
+        return when (current) {
+            is JsonPrimitive -> current.contentOrNull ?: current.toString()
+            else -> current.toString()
+        }
+    }
+
+    fun parseHeadersMap(customHeadersJson: String): Map<String, String> {
+        if (customHeadersJson.isBlank() || customHeadersJson.trim() == "{}") return emptyMap()
+        return runCatching {
+            val obj = json.parseToJsonElement(customHeadersJson).jsonObject
+            obj.entries.associate { (k, v) -> k to (v.jsonPrimitive.contentOrNull ?: v.toString()) }
+        }.getOrDefault(emptyMap())
+    }
+}
+
+class OpenAiCompatibleAdapter(
+    private val baseClient: OkHttpClient = OkHttpClient()
+) : AiProviderAdapter {
+    override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.OPENAI_COMPATIBLE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override suspend fun streamChat(
+        config: AiProviderConfigEntity,
+        apiKey: String?,
+        history: List<ChatMessageEntity>,
+        userMessage: String,
+        systemInstructionText: String,
+        onPartialText: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(config.baseUrl)
+            .getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
+        val path = config.endpointPath.ifBlank { "/chat/completions" }.let {
+            if (it.startsWith("/")) it else "/$it"
+        }
+        val finalUrl = buildTargetUrl(validatedBase + path, config.authMethod, apiKey)
+
+        val messages = buildJsonArray {
+            if (systemInstructionText.isNotBlank()) {
+                add(buildJsonObject {
+                    put("role", "system")
+                    put("content", systemInstructionText)
+                })
+            }
+            history.filter { it.role == "USER" || it.role == "ASSISTANT" }
+                .takeLast(16)
+                .forEach { msg ->
+                    add(buildJsonObject {
+                        put("role", if (msg.role == "USER") "user" else "assistant")
+                        put("content", msg.content)
+                    })
+                }
+            add(buildJsonObject {
+                put("role", "user")
+                put("content", userMessage)
+            })
+        }
+
+        val payload = buildJsonObject {
+            put("model", config.modelName.ifBlank { "gpt-4o-mini" })
+            put("messages", messages)
+            put("temperature", config.temperature.toDouble())
+            put("max_tokens", config.maxTokens.coerceIn(128, 16384))
+            put("stream", true)
+        }
+
+        val client = baseClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(config.timeoutSeconds.coerceIn(5, 180).toLong(), TimeUnit.SECONDS)
+            .build()
+
+        val reqBuilder = Request.Builder()
+            .url(finalUrl)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+        applyAuthAndHeaders(reqBuilder, config, apiKey)
+
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val errBody = resp.body?.string().orEmpty().take(240)
+                throw IllegalStateException("API HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
+            }
+            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+            val body = resp.body ?: throw IllegalStateException("Empty response body from provider.")
+            if ("text/event-stream" in contentType) {
+                val acc = StringBuilder()
+                body.charStream().buffered().useLines { lines ->
+                    for (line in lines) {
+                        val trimmed = line.trim()
+                        if (!trimmed.startsWith("data:")) continue
+                        val data = trimmed.removePrefix("data:").trim()
+                        if (data == "[DONE]") break
+                        val delta = runCatching {
+                            val obj = json.parseToJsonElement(data).jsonObject
+                            val choices = obj["choices"]?.jsonArray ?: return@runCatching null
+                            val first = choices.firstOrNull()?.jsonObject ?: return@runCatching null
+                            val deltaObj = first["delta"]?.jsonObject ?: first["message"]?.jsonObject
+                            deltaObj?.get("content")?.jsonPrimitive?.contentOrNull
+                        }.getOrNull()
+                        if (!delta.isNullOrEmpty()) {
+                            acc.append(delta)
+                            onPartialText(AssistantReplyParser.stripToolTagForDisplay(acc.toString()))
+                        }
+                    }
+                }
+                return@withContext acc.toString()
+            } else {
+                val raw = body.string()
+                val pathToUse = config.responseJsonPath.ifBlank { "choices[0].message.content" }
+                val text = JsonPathExtractor.extract(raw, pathToUse).orEmpty()
+                if (text.isNotEmpty()) {
+                    onPartialText(AssistantReplyParser.stripToolTagForDisplay(text))
+                }
+                return@withContext text
+            }
+        }
+    }
+
+    override suspend fun testConnection(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): ProviderConnectivityResult = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        runCatching {
+            val reply = streamChat(
+                config = config.copy(maxTokens = 64),
+                apiKey = apiKey,
+                history = emptyList(),
+                userMessage = "Reply with OK.",
+                systemInstructionText = "Connectivity check. Reply briefly.",
+                onPartialText = {}
+            )
+            val latency = System.currentTimeMillis() - start
+            ProviderConnectivityResult(
+                success = reply.isNotBlank(),
+                statusCode = 200,
+                latencyMs = latency,
+                message = if (reply.isNotBlank()) "Connected in ${latency}ms" else "Connected but returned empty body",
+                sampleReply = reply.take(80)
+            )
+        }.getOrElse { e ->
+            ProviderConnectivityResult(
+                success = false,
+                latencyMs = System.currentTimeMillis() - start,
+                message = e.message ?: "Connection failed"
+            )
+        }
+    }
+}
+
+class GeminiRestAdapter(
+    private val baseClient: OkHttpClient = OkHttpClient()
+) : AiProviderAdapter {
+    override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.GEMINI_REST)
+
+    override suspend fun streamChat(
+        config: AiProviderConfigEntity,
+        apiKey: String?,
+        history: List<ChatMessageEntity>,
+        userMessage: String,
+        systemInstructionText: String,
+        onPartialText: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(
+            config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com/v1beta" }
+        ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
+
+        val model = config.modelName.ifBlank { "gemini-2.5-flash" }
+        val endpoint = config.endpointPath.ifBlank { "/models/$model:generateContent" }
+            .replace("{{model}}", model)
+        val rawUrl = "$validatedBase${if (endpoint.startsWith("/")) endpoint else "/$endpoint"}"
+        val finalUrl = buildTargetUrl(rawUrl, config.authMethod, apiKey)
+
+        val contents = buildJsonArray {
+            history.filter { it.role == "USER" || it.role == "ASSISTANT" }
+                .takeLast(16)
+                .forEach { msg ->
+                    add(buildJsonObject {
+                        put("role", if (msg.role == "USER") "user" else "model")
+                        put("parts", buildJsonArray {
+                            add(buildJsonObject { put("text", msg.content) })
+                        })
+                    })
+                }
+            add(buildJsonObject {
+                put("role", "user")
+                put("parts", buildJsonArray {
+                    add(buildJsonObject { put("text", userMessage) })
+                })
+            })
+        }
+
+        val payload = buildJsonObject {
+            if (systemInstructionText.isNotBlank()) {
+                put("systemInstruction", buildJsonObject {
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", systemInstructionText) })
+                    })
+                })
+            }
+            put("contents", contents)
+            put("generationConfig", buildJsonObject {
+                put("temperature", config.temperature.toDouble())
+                put("maxOutputTokens", config.maxTokens.coerceIn(128, 16384))
+            })
+        }
+
+        val client = baseClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(config.timeoutSeconds.coerceIn(5, 180).toLong(), TimeUnit.SECONDS)
+            .build()
+
+        val reqBuilder = Request.Builder()
+            .url(finalUrl)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+        applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
+
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val errBody = resp.body?.string().orEmpty().take(240)
+                throw IllegalStateException("Gemini REST HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
+            }
+            val raw = resp.body?.string().orEmpty()
+            val pathToUse = config.responseJsonPath
+                .takeIf { it.isNotBlank() && it != "choices[0].message.content" }
+                ?: "candidates[0].content.parts[0].text"
+            val text = JsonPathExtractor.extract(raw, pathToUse).orEmpty()
+            if (text.isNotEmpty()) {
+                onPartialText(AssistantReplyParser.stripToolTagForDisplay(text))
+            }
+            text
+        }
+    }
+
+    override suspend fun testConnection(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): ProviderConnectivityResult = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        runCatching {
+            val reply = streamChat(
+                config = config.copy(maxTokens = 64),
+                apiKey = apiKey,
+                history = emptyList(),
+                userMessage = "Reply with OK.",
+                systemInstructionText = "Connectivity check.",
+                onPartialText = {}
+            )
+            val latency = System.currentTimeMillis() - start
+            ProviderConnectivityResult(
+                success = reply.isNotBlank(),
+                statusCode = 200,
+                latencyMs = latency,
+                message = if (reply.isNotBlank()) "Connected in ${latency}ms" else "Connected with empty text",
+                sampleReply = reply.take(80)
+            )
+        }.getOrElse { e ->
+            ProviderConnectivityResult(
+                success = false,
+                latencyMs = System.currentTimeMillis() - start,
+                message = e.message ?: "Gemini REST test failed"
+            )
+        }
+    }
+}
+
+class CustomRestAdapter(
+    private val baseClient: OkHttpClient = OkHttpClient()
+) : AiProviderAdapter {
+    override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.CUSTOM_REST)
+
+    override suspend fun streamChat(
+        config: AiProviderConfigEntity,
+        apiKey: String?,
+        history: List<ChatMessageEntity>,
+        userMessage: String,
+        systemInstructionText: String,
+        onPartialText: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(config.baseUrl)
+            .getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS URL") }
+        val path = config.endpointPath.trim().let {
+            when {
+                it.isEmpty() -> ""
+                it.startsWith("/") -> it
+                else -> "/$it"
+            }
+        }
+        val finalUrl = buildTargetUrl(validatedBase + path, config.authMethod, apiKey)
+
+        val escapedPrompt = escapeJsonString(userMessage)
+        val escapedSystem = escapeJsonString(systemInstructionText)
+        val escapedModel = escapeJsonString(config.modelName)
+        val template = config.requestBodyTemplate.ifBlank {
+            """{"model":"{{model}}","system":"{{system}}","prompt":"{{prompt}}","temperature":{{temperature}},"max_tokens":{{max_tokens}}}"""
+        }
+        val requestJson = template
+            .replace("{{prompt}}", escapedPrompt)
+            .replace("{{system}}", escapedSystem)
+            .replace("{{model}}", escapedModel)
+            .replace("{{temperature}}", config.temperature.toString())
+            .replace("{{max_tokens}}", config.maxTokens.toString())
+
+        val client = baseClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(config.timeoutSeconds.coerceIn(5, 180).toLong(), TimeUnit.SECONDS)
+            .build()
+
+        val reqBuilder = Request.Builder()
+            .url(finalUrl)
+            .post(requestJson.toRequestBody("application/json".toMediaType()))
+        applyAuthAndHeaders(reqBuilder, config, apiKey)
+
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val errBody = resp.body?.string().orEmpty().take(240)
+                throw IllegalStateException("Custom API HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
+            }
+            val raw = resp.body?.string().orEmpty()
+            val text = if (config.responseJsonPath.isBlank()) {
+                JsonPathExtractor.extract(raw, "reply")
+                    ?: JsonPathExtractor.extract(raw, "text")
+                    ?: JsonPathExtractor.extract(raw, "output")
+                    ?: JsonPathExtractor.extract(raw, "choices[0].message.content")
+                    ?: raw
+            } else {
+                JsonPathExtractor.extract(raw, config.responseJsonPath)
+                    ?: throw IllegalStateException("Response path '${config.responseJsonPath}' not found in JSON.")
+            }
+            onPartialText(AssistantReplyParser.stripToolTagForDisplay(text))
+            text
+        }
+    }
+
+    override suspend fun testConnection(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): ProviderConnectivityResult = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        runCatching {
+            val reply = streamChat(
+                config = config,
+                apiKey = apiKey,
+                history = emptyList(),
+                userMessage = "Ping",
+                systemInstructionText = "Reply briefly.",
+                onPartialText = {}
+            )
+            val latency = System.currentTimeMillis() - start
+            ProviderConnectivityResult(
+                success = reply.isNotBlank(),
+                statusCode = 200,
+                latencyMs = latency,
+                message = "Connected in ${latency}ms",
+                sampleReply = reply.take(80)
+            )
+        }.getOrElse { e ->
+            ProviderConnectivityResult(
+                success = false,
+                latencyMs = System.currentTimeMillis() - start,
+                message = e.message ?: "Custom endpoint test failed"
+            )
+        }
+    }
+
+    private fun escapeJsonString(input: String): String = buildString {
+        for (ch in input) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
+}
+
+internal fun buildTargetUrl(baseAndPath: String, authMethodName: String, apiKey: String?): String {
+    val auth = runCatching { AiAuthMethod.valueOf(authMethodName) }.getOrDefault(AiAuthMethod.NONE)
+    if (auth == AiAuthMethod.QUERY_PARAM && !apiKey.isNullOrBlank()) {
+        val sep = if ('?' in baseAndPath) '&' else '?'
+        return "$baseAndPath${sep}key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
+    }
+    return baseAndPath
+}
+
+internal fun applyAuthAndHeaders(
+    builder: Request.Builder,
+    config: AiProviderConfigEntity,
+    apiKey: String?,
+    defaultApiKeyHeader: String = "x-api-key"
+) {
+    val auth = runCatching { AiAuthMethod.valueOf(config.authMethod) }.getOrDefault(AiAuthMethod.NONE)
+    val key = apiKey?.trim().orEmpty()
+    when (auth) {
+        AiAuthMethod.BEARER_TOKEN -> {
+            if (key.isEmpty()) throw IllegalStateException("Bearer API key is required for '${config.name}'.")
+            val headerName = config.authHeaderName.ifBlank { "Authorization" }
+            builder.header(headerName, "Bearer $key")
+        }
+        AiAuthMethod.API_KEY_HEADER -> {
+            if (key.isEmpty()) throw IllegalStateException("API key header is required for '${config.name}'.")
+            val headerName = config.authHeaderName.ifBlank { defaultApiKeyHeader }
+            builder.header(headerName, key)
+        }
+        AiAuthMethod.QUERY_PARAM -> {
+            if (key.isEmpty()) throw IllegalStateException("API key is required for '${config.name}'.")
+        }
+        AiAuthMethod.NONE, AiAuthMethod.FIREBASE_APP_CHECK -> Unit
+    }
+    JsonPathExtractor.parseHeadersMap(config.customHeadersJson).forEach { (k, v) ->
+        if (k.isNotBlank()) builder.header(k, v)
+    }
+}

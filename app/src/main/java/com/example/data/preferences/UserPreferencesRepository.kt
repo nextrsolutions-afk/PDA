@@ -1,0 +1,362 @@
+package com.example.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.AccentPalette
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val Context.pdaDataStore: DataStore<Preferences> by preferencesDataStore(name = "pda_user_preferences")
+
+enum class AssistantLanguage(val label: String, val localeTag: String) {
+    ENGLISH("English", "en-US"),
+    URDU("Urdu (اردو)", "ur-PK"),
+    ROMAN_URDU("Roman Urdu", "en-PK");
+
+    companion object {
+        fun fromName(name: String): AssistantLanguage =
+            entries.firstOrNull { it.name == name } ?: ENGLISH
+    }
+}
+
+enum class SearchProviderType(val label: String, val requiresKey: Boolean) {
+    WIKIPEDIA_OPEN("Open Knowledge (Wikipedia)", false),
+    TAVILY_WEB("Tavily Web Search API", true),
+    GOOGLE_CSE("Google Custom Search API", true);
+
+    companion object {
+        fun fromName(name: String): SearchProviderType =
+            entries.firstOrNull { it.name == name } ?: WIKIPEDIA_OPEN
+    }
+}
+
+enum class PrivacyMode(val label: String, val summary: String) {
+    LOCAL_PRIVATE(
+        "Local Private Mode",
+        "100% on-device data. Blocks all external AI requests, web searches, and cloud sync."
+    ),
+    AI_PROCESSING(
+        "AI Processing Mode",
+        "Minimizes prompt context, redacts PII & sensitive memories, and shows active AI provider."
+    ),
+    CONTROLLED_CLOUD(
+        "Controlled Cloud Mode",
+        "Shares only the data categories you explicitly permit with active AI/cloud integrations."
+    );
+
+    companion object {
+        fun fromName(name: String): PrivacyMode =
+            entries.firstOrNull { it.name == name } ?: AI_PROCESSING
+    }
+}
+
+@Serializable
+data class PrivacyCategoryPermissions(
+    val shareConversationsWithAi: Boolean = true,
+    val shareMemoriesWithAi: Boolean = true,
+    val shareSensitiveMemories: Boolean = false,
+    val shareTasksAndSchedule: Boolean = true,
+    val shareFinanceSummary: Boolean = false,
+    val shareDocumentsContext: Boolean = true,
+    val allowContactsTool: Boolean = true,
+    val allowCalendarTool: Boolean = true,
+    val allowLocationTool: Boolean = false,
+    val allowExternalAi: Boolean = true,
+    val allowExternalSearch: Boolean = true,
+    val allowExternalIntegrations: Boolean = true,
+    val redactPiiInPrompts: Boolean = true
+)
+
+@Serializable
+data class ModelRoutingConfig(
+    val chatProviderId: Long = 0L,
+    val researchProviderId: Long = 0L,
+    val summaryProviderId: Long = 0L,
+    val reasoningProviderId: Long = 0L,
+    val fallbackProviderId: Long = 0L
+)
+
+enum class DashboardWidgetId(
+    val defaultTitle: String,
+    val description: String,
+    val category: String
+) {
+    HERO_AI_ASSISTANT("PDA Assistant", "Quick prompt bar, voice input, and latest thread", "AI & Intelligence"),
+    TODAY_OVERVIEW("Today's Overview", "Due tasks, upcoming events, and active reminders", "Productivity"),
+    QUICK_ACTIONS("Quick Actions", "One-tap creation for tasks, notes, reminders, and AI", "Productivity"),
+    AUTOMATION_STATUS("Automation & Agent", "Active rules, recent runs, and safety status", "Automation"),
+    PRODUCTIVITY_STATS("Productivity Overview", "Goals, habits, projects, and weekly pulse", "Productivity"),
+    CALENDAR_UPCOMING("Upcoming Schedule", "Today's planner schedule and time blocks", "Schedule"),
+    REMINDERS_ACTIVE("Active Reminders", "Scheduled and snoozed reminders", "Schedule"),
+    GOALS_PROGRESS("Goals Progress", "Active goals and completion milestones", "Productivity"),
+    HABITS_TRACKER("Habits Streak", "Daily habit check-ins and streak status", "Productivity"),
+    RECENT_PROJECTS("Active Projects", "Current workspace projects and status", "Workspace"),
+    RECENT_NOTES("Recent Notes", "Latest pinned and edited personal notes", "Workspace"),
+    FINANCE_SNAPSHOT("Finance Snapshot", "Monthly income, expenses, and PKR budget", "Finance"),
+    LEARNING_PULSE("Learning & Focus", "Active subjects and weekly study minutes", "Learning"),
+    NOTIFICATIONS_FEED("Recent Alerts & Runs", "Latest automation executions and system digests", "Automation")
+}
+
+enum class WidgetSize { COMPACT, EXPANDED }
+
+@Serializable
+data class DashboardWidgetConfig(
+    val id: String,
+    val visible: Boolean = true,
+    val size: String = WidgetSize.EXPANDED.name,
+    val showSubtitle: Boolean = true
+)
+
+@Serializable
+data class UserPreferences(
+    val userName: String = "Alex",
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentPalette: AccentPalette = AccentPalette.CYAN_FOCUS,
+    val useDynamicColor: Boolean = false,
+    val language: AssistantLanguage = AssistantLanguage.ENGLISH,
+    val ttsEnabled: Boolean = true,
+    val ttsSpeechRate: Float = 1.0f,
+    val inAppWakePhraseEnabled: Boolean = false,
+    val notificationsEnabled: Boolean = true,
+    val memoryEnabled: Boolean = true,
+    val memoryAutoSuggest: Boolean = true,
+    val saveConversationHistory: Boolean = true,
+    val searchProvider: SearchProviderType = SearchProviderType.WIKIPEDIA_OPEN,
+    val currencyCode: String = "PKR",
+    val monthlyBudgetPkr: Float = 50000f,
+    val privacyMode: PrivacyMode = PrivacyMode.AI_PROCESSING,
+    val masterExternalLockdown: Boolean = false,
+    val privacyCategories: PrivacyCategoryPermissions = PrivacyCategoryPermissions(),
+    val autoApproveLowRiskTools: Boolean = false,
+    val autoApproveMediumRiskTools: Boolean = false,
+    val emergencyAutomationShutdown: Boolean = false,
+    val modelRouting: ModelRoutingConfig = ModelRoutingConfig(),
+    val dashboardWidgets: List<DashboardWidgetConfig> = defaultDashboardWidgets()
+) {
+    fun isExternalAiPermitted(): Boolean =
+        !masterExternalLockdown &&
+            privacyMode != PrivacyMode.LOCAL_PRIVATE &&
+            privacyCategories.allowExternalAi
+
+    fun isExternalSearchPermitted(): Boolean =
+        !masterExternalLockdown &&
+            privacyMode != PrivacyMode.LOCAL_PRIVATE &&
+            privacyCategories.allowExternalSearch
+
+    fun isExternalIntegrationPermitted(): Boolean =
+        !masterExternalLockdown &&
+            privacyMode != PrivacyMode.LOCAL_PRIVATE &&
+            privacyCategories.allowExternalIntegrations
+
+    companion object {
+        fun defaultDashboardWidgets(): List<DashboardWidgetConfig> = listOf(
+            DashboardWidgetConfig(DashboardWidgetId.HERO_AI_ASSISTANT.name, true, WidgetSize.EXPANDED.name),
+            DashboardWidgetConfig(DashboardWidgetId.TODAY_OVERVIEW.name, true, WidgetSize.EXPANDED.name),
+            DashboardWidgetConfig(DashboardWidgetId.QUICK_ACTIONS.name, true, WidgetSize.COMPACT.name),
+            DashboardWidgetConfig(DashboardWidgetId.AUTOMATION_STATUS.name, true, WidgetSize.COMPACT.name),
+            DashboardWidgetConfig(DashboardWidgetId.PRODUCTIVITY_STATS.name, true, WidgetSize.EXPANDED.name)
+        )
+    }
+}
+
+class UserPreferencesRepository(context: Context) {
+    private val dataStore = context.applicationContext.pdaDataStore
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private object Keys {
+        val USER_NAME = stringPreferencesKey("user_name")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
+        val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
+        val LANGUAGE = stringPreferencesKey("language")
+        val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
+        val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
+        val IN_APP_WAKE_PHRASE = booleanPreferencesKey("in_app_wake_phrase")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
+        val MEMORY_AUTO_SUGGEST = booleanPreferencesKey("memory_auto_suggest")
+        val SAVE_CONVERSATION_HISTORY = booleanPreferencesKey("save_conversation_history")
+        val SEARCH_PROVIDER = stringPreferencesKey("search_provider")
+        val CURRENCY_CODE = stringPreferencesKey("currency_code")
+        val MONTHLY_BUDGET_PKR = floatPreferencesKey("monthly_budget_pkr")
+        val DASHBOARD_WIDGETS = stringPreferencesKey("dashboard_widgets")
+        val PRIVACY_MODE = stringPreferencesKey("privacy_mode")
+        val MASTER_EXTERNAL_LOCKDOWN = booleanPreferencesKey("master_external_lockdown")
+        val PRIVACY_CATEGORIES = stringPreferencesKey("privacy_categories")
+        val AUTO_APPROVE_LOW_RISK = booleanPreferencesKey("auto_approve_low_risk")
+        val AUTO_APPROVE_MEDIUM_RISK = booleanPreferencesKey("auto_approve_medium_risk")
+        val EMERGENCY_AUTOMATION_SHUTDOWN = booleanPreferencesKey("emergency_automation_shutdown")
+        val MODEL_ROUTING = stringPreferencesKey("model_routing")
+        val DEFAULT_CHAT_PROVIDER_ID = longPreferencesKey("default_chat_provider_id")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { prefs ->
+        val widgetsJson = prefs[Keys.DASHBOARD_WIDGETS]
+        val parsedWidgets = if (widgetsJson.isNullOrBlank()) {
+            UserPreferences.defaultDashboardWidgets()
+        } else {
+            runCatching { json.decodeFromString<List<DashboardWidgetConfig>>(widgetsJson) }
+                .getOrDefault(UserPreferences.defaultDashboardWidgets())
+        }
+        val privacyCatJson = prefs[Keys.PRIVACY_CATEGORIES]
+        val parsedPrivacyCats = if (privacyCatJson.isNullOrBlank()) {
+            PrivacyCategoryPermissions()
+        } else {
+            runCatching { json.decodeFromString<PrivacyCategoryPermissions>(privacyCatJson) }
+                .getOrDefault(PrivacyCategoryPermissions())
+        }
+        val routingJson = prefs[Keys.MODEL_ROUTING]
+        val parsedRouting = if (routingJson.isNullOrBlank()) {
+            ModelRoutingConfig()
+        } else {
+            runCatching { json.decodeFromString<ModelRoutingConfig>(routingJson) }
+                .getOrDefault(ModelRoutingConfig())
+        }
+
+        UserPreferences(
+            userName = prefs[Keys.USER_NAME] ?: "Alex",
+            themeMode = runCatching {
+                ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
+            }.getOrDefault(ThemeMode.SYSTEM),
+            accentPalette = AccentPalette.fromId(prefs[Keys.ACCENT_PALETTE] ?: AccentPalette.CYAN_FOCUS.id),
+            useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
+            language = AssistantLanguage.fromName(prefs[Keys.LANGUAGE] ?: AssistantLanguage.ENGLISH.name),
+            ttsEnabled = prefs[Keys.TTS_ENABLED] ?: true,
+            ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
+            inAppWakePhraseEnabled = prefs[Keys.IN_APP_WAKE_PHRASE] ?: false,
+            notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            memoryEnabled = prefs[Keys.MEMORY_ENABLED] ?: true,
+            memoryAutoSuggest = prefs[Keys.MEMORY_AUTO_SUGGEST] ?: true,
+            saveConversationHistory = prefs[Keys.SAVE_CONVERSATION_HISTORY] ?: true,
+            searchProvider = SearchProviderType.fromName(
+                prefs[Keys.SEARCH_PROVIDER] ?: SearchProviderType.WIKIPEDIA_OPEN.name
+            ),
+            currencyCode = prefs[Keys.CURRENCY_CODE] ?: "PKR",
+            monthlyBudgetPkr = prefs[Keys.MONTHLY_BUDGET_PKR] ?: 50000f,
+            privacyMode = PrivacyMode.fromName(prefs[Keys.PRIVACY_MODE] ?: PrivacyMode.AI_PROCESSING.name),
+            masterExternalLockdown = prefs[Keys.MASTER_EXTERNAL_LOCKDOWN] ?: false,
+            privacyCategories = parsedPrivacyCats,
+            autoApproveLowRiskTools = prefs[Keys.AUTO_APPROVE_LOW_RISK] ?: false,
+            autoApproveMediumRiskTools = prefs[Keys.AUTO_APPROVE_MEDIUM_RISK] ?: false,
+            emergencyAutomationShutdown = prefs[Keys.EMERGENCY_AUTOMATION_SHUTDOWN] ?: false,
+            modelRouting = parsedRouting,
+            dashboardWidgets = parsedWidgets
+        )
+    }
+
+    suspend fun updateUserName(name: String) {
+        dataStore.edit { it[Keys.USER_NAME] = name.trim().ifEmpty { "Alex" } }
+    }
+
+    suspend fun updateThemeMode(mode: ThemeMode) {
+        dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun updateAccentPalette(palette: AccentPalette) {
+        dataStore.edit { it[Keys.ACCENT_PALETTE] = palette.id }
+    }
+
+    suspend fun updateUseDynamicColor(enabled: Boolean) {
+        dataStore.edit { it[Keys.USE_DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun updateLanguage(language: AssistantLanguage) {
+        dataStore.edit { it[Keys.LANGUAGE] = language.name }
+    }
+
+    suspend fun updateTtsSettings(enabled: Boolean, speechRate: Float) {
+        dataStore.edit {
+            it[Keys.TTS_ENABLED] = enabled
+            it[Keys.TTS_SPEECH_RATE] = speechRate.coerceIn(0.6f, 1.6f)
+        }
+    }
+
+    suspend fun updateInAppWakePhrase(enabled: Boolean) {
+        dataStore.edit { it[Keys.IN_APP_WAKE_PHRASE] = enabled }
+    }
+
+    suspend fun updateNotificationsEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun updateMemoryEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.MEMORY_ENABLED] = enabled }
+    }
+
+    suspend fun updatePrivacySettings(memoryAutoSuggest: Boolean, saveHistory: Boolean) {
+        dataStore.edit {
+            it[Keys.MEMORY_AUTO_SUGGEST] = memoryAutoSuggest
+            it[Keys.SAVE_CONVERSATION_HISTORY] = saveHistory
+        }
+    }
+
+    suspend fun updatePrivacyMode(mode: PrivacyMode) {
+        dataStore.edit { it[Keys.PRIVACY_MODE] = mode.name }
+    }
+
+    suspend fun updateMasterExternalLockdown(locked: Boolean) {
+        dataStore.edit { it[Keys.MASTER_EXTERNAL_LOCKDOWN] = locked }
+    }
+
+    suspend fun updatePrivacyCategories(categories: PrivacyCategoryPermissions) {
+        dataStore.edit { it[Keys.PRIVACY_CATEGORIES] = json.encodeToString(categories) }
+    }
+
+    suspend fun updateToolApprovalPolicy(autoLow: Boolean, autoMedium: Boolean) {
+        dataStore.edit {
+            it[Keys.AUTO_APPROVE_LOW_RISK] = autoLow
+            it[Keys.AUTO_APPROVE_MEDIUM_RISK] = autoMedium
+        }
+    }
+
+    suspend fun updateEmergencyAutomationShutdown(shutdown: Boolean) {
+        dataStore.edit { it[Keys.EMERGENCY_AUTOMATION_SHUTDOWN] = shutdown }
+    }
+
+    suspend fun updateModelRouting(routing: ModelRoutingConfig) {
+        dataStore.edit { it[Keys.MODEL_ROUTING] = json.encodeToString(routing) }
+    }
+
+    suspend fun updateSearchProvider(provider: SearchProviderType) {
+        dataStore.edit { it[Keys.SEARCH_PROVIDER] = provider.name }
+    }
+
+    suspend fun updateMonthlyBudget(amountPkr: Float) {
+        dataStore.edit { it[Keys.MONTHLY_BUDGET_PKR] = amountPkr.coerceAtLeast(0f) }
+    }
+
+    suspend fun saveDashboardWidgets(widgets: List<DashboardWidgetConfig>) {
+        dataStore.edit { it[Keys.DASHBOARD_WIDGETS] = json.encodeToString(widgets) }
+    }
+
+    suspend fun restoreDefaultDashboard() {
+        saveDashboardWidgets(UserPreferences.defaultDashboardWidgets())
+    }
+
+    suspend fun resetUiPreferences() {
+        dataStore.edit {
+            it[Keys.THEME_MODE] = ThemeMode.SYSTEM.name
+            it[Keys.ACCENT_PALETTE] = AccentPalette.CYAN_FOCUS.id
+            it[Keys.USE_DYNAMIC_COLOR] = false
+            it[Keys.TTS_ENABLED] = true
+            it[Keys.TTS_SPEECH_RATE] = 1.0f
+            it[Keys.IN_APP_WAKE_PHRASE] = false
+            it[Keys.NOTIFICATIONS_ENABLED] = true
+            it[Keys.DASHBOARD_WIDGETS] = json.encodeToString(UserPreferences.defaultDashboardWidgets())
+        }
+    }
+
+    suspend fun exportPreferencesJson(): String = json.encodeToString(preferencesFlow.first())
+}

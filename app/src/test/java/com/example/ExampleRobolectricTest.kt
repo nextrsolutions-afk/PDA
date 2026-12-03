@@ -1,8 +1,17 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -12,10 +21,138 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
-  @Test
-  fun `read string from context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertEquals("My Application", appName)
-  }
+    @get:Rule
+    val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun readStringFromContext_returnsPda() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("PDA", appName)
+    }
+
+    @Test
+    fun navigationAcrossFiveTabsDrawerTopBarAndControlCenters_displaysExpectedScreens() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_screen_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_privacy_badge").assertIsDisplayed()
+
+        // 1. Primary 5-tab NavigationBar
+        composeRule.onNodeWithTag("nav_assistant").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_incognito_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_message_input").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("nav_automations").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("automation_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_automation_fab").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("nav_library").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_screen").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("nav_more").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("more_hub_screen").assertIsDisplayed()
+
+        // 2. Navigate to API Management from More hub
+        composeRule.onNodeWithTag("more_hub_screen")
+            .performScrollToNode(hasTestTag("more_api_management"))
+        composeRule.onNodeWithTag("more_api_management").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("api_management_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_ai_provider_fab").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("provider_editor_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.waitForIdle()
+
+        // 3. Back -> Privacy Center
+        composeRule.onNodeWithTag("top_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("more_hub_screen")
+            .performScrollToNode(hasTestTag("more_privacy_center"))
+        composeRule.onNodeWithTag("more_privacy_center").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("privacy_center_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("master_lockdown_switch").assertIsDisplayed()
+
+        // 4. Back -> Integrations -> Back -> Help & About
+        composeRule.onNodeWithTag("top_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("more_hub_screen")
+            .performScrollToNode(hasTestTag("more_integrations"))
+        composeRule.onNodeWithTag("more_integrations").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("integrations_screen").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("top_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("more_hub_screen")
+            .performScrollToNode(hasTestTag("more_help_about"))
+        composeRule.onNodeWithTag("more_help_about").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("help_about_screen").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("top_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("more_hub_screen")
+            .performScrollToNode(hasTestTag("more_finance"))
+        composeRule.onNodeWithText("Personal Finance (PKR)").assertIsDisplayed()
+    }
+
+    @Test
+    fun editDashboardGlobalSearchAndSettingsSearch_workEndToEnd() {
+        composeRule.waitForIdle()
+
+        // Open Edit Dashboard via Profile Menu
+        composeRule.onNodeWithTag("topbar_profile_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("profile_menu_edit_dashboard").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("edit_dashboard_screen").assertIsDisplayed()
+
+        // Scroll to catalog and add a widget
+        composeRule.onNodeWithTag("edit_dashboard_screen")
+            .performScrollToNode(hasTestTag("add_widget_FINANCE_SNAPSHOT"))
+        composeRule.onNodeWithTag("add_widget_FINANCE_SNAPSHOT").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("edit_dashboard_screen")
+            .performScrollToNode(hasTestTag("edit_dashboard_done_button"))
+        composeRule.onNodeWithTag("edit_dashboard_done_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_screen_list")
+            .assertIsDisplayed()
+            .performScrollToNode(hasTestTag("widget_finance_snapshot"))
+        composeRule.onNodeWithTag("widget_finance_snapshot").assertIsDisplayed()
+
+        // Open Global Search from TopAppBar
+        composeRule.onNodeWithTag("topbar_search_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("global_search_input").performTextInput("pda")
+        composeRule.waitForIdle()
+
+        // Back -> Open Drawer -> Open Settings & test Settings Search
+        composeRule.onNodeWithTag("top_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("topbar_profile_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("profile_menu_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_search_input").performTextInput("privacy")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_section_privacy").assertIsDisplayed()
+
+        // Verify Drawer opens cleanly from top-level screen
+        composeRule.onNodeWithTag("top_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pda_navigation_drawer").assertIsDisplayed()
+    }
 }
