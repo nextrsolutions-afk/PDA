@@ -35,6 +35,9 @@ data class ConversationEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val languageCode: String = "ENGLISH",
+    val providerId: Long? = null,
+    val modelName: String = "",
+    val isArchived: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
@@ -234,7 +237,15 @@ data class KnowledgeDocumentEntity(
 
 enum class IntegrationKind(val label: String) {
     GITHUB_REST("GitHub REST API"),
-    CUSTOM_WEBHOOK("Custom HTTPS Webhook")
+    CUSTOM_WEBHOOK("Custom HTTPS Webhook"),
+    TELEGRAM_BOT("Telegram Bot API"),
+    WHATSAPP_CLOUD("WhatsApp Business Cloud"),
+    GMAIL_API("Gmail (OAuth 2.0)"),
+    GOOGLE_CALENDAR("Google Calendar (OAuth 2.0)"),
+    GOOGLE_DRIVE("Google Drive (OAuth 2.0)"),
+    GOOGLE_TASKS("Google Tasks (OAuth 2.0)"),
+    YOUTUBE_API("YouTube Data API"),
+    CUSTOM_REST("Custom REST Service")
 }
 
 @Serializable
@@ -248,5 +259,120 @@ data class ExternalIntegrationEntity(
     val secretSlot: String = "",
     val isConnected: Boolean = false,
     val lastTestedAtMillis: Long? = null,
-    val lastStatusMessage: String = "Not connected"
+    val lastStatusMessage: String = "Not connected",
+    val authMethod: String = "BEARER_TOKEN",
+    val scopes: String = "",
+    val documentationUrl: String = "",
+    val pluginVersion: String = "1.0.0",
+    val connectionStatus: String = "WAITING_AUTH",
+    val enabled: Boolean = true,
+    val configSchemaJson: String = "{}"
+)
+
+enum class QueuedMessageStatus(val label: String) {
+    DRAFT("Draft"),
+    SCHEDULED("Scheduled"),
+    PENDING("Pending"),
+    WAITING_FOR_INTERNET("Waiting for Internet"),
+    WAITING_FOR_AUTHENTICATION("Waiting for Authentication"),
+    WAITING_FOR_APPROVAL("Waiting for Approval"),
+    PROCESSING("Processing"),
+    SENT("Sent"),
+    DELIVERED("Delivered"),
+    FAILED("Failed"),
+    CANCELLED("Cancelled"),
+    EXPIRED("Expired")
+}
+
+enum class QueuedMessageChannel(val label: String, val requiresInternet: Boolean) {
+    SMS("SMS", false),
+    TELEGRAM("Telegram Bot", true),
+    EMAIL("Email (Webhook/API)", true),
+    WHATSAPP("WhatsApp", true),
+    CUSTOM_WEBHOOK("Custom Webhook", true)
+}
+
+@Serializable
+@Entity(
+    tableName = "queued_messages",
+    indices = [Index(value = ["idempotencyKey"], unique = true)]
+)
+data class QueuedMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val idempotencyKey: String,
+    val channel: String = QueuedMessageChannel.SMS.name,
+    val recipient: String,
+    val subject: String = "",
+    val body: String,
+    val scheduledAtMillis: Long = System.currentTimeMillis(),
+    val status: String = QueuedMessageStatus.DRAFT.name,
+    val preApproved: Boolean = false,
+    val requiresFinalConfirmation: Boolean = true,
+    val retryCount: Int = 0,
+    val maxRetries: Int = 3,
+    val externalMessageId: String = "",
+    val lastError: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
+    tableName = "dynamic_pages",
+    indices = [Index(value = ["slug"], unique = true)]
+)
+data class DynamicPageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val slug: String,
+    val title: String,
+    val description: String = "",
+    val iconName: String = "Dashboard",
+    val schemaJson: String,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
+    tableName = "dynamic_page_records",
+    foreignKeys = [
+        ForeignKey(
+            entity = DynamicPageEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pageId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("pageId")]
+)
+data class DynamicPageRecordEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pageId: Long,
+    val dataJson: String,
+    val status: String = "Active",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+enum class PermissionTier(val level: Int, val label: String) {
+    LEVEL_1_LOCAL_ROUTINE(1, "Level 1 — Local Routine"),
+    LEVEL_2_AUTHORIZED_INTEGRATION(2, "Level 2 — Authorized Integration"),
+    LEVEL_3_SENSITIVE_EXTERNAL(3, "Level 3 — Sensitive External"),
+    LEVEL_4_HIGH_IMPACT(4, "Level 4 — High-Impact / Irreversible")
+}
+
+@Serializable
+@Entity(
+    tableName = "permission_policies",
+    indices = [Index(value = ["scopeKey"], unique = true)]
+)
+data class PermissionPolicyEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val scopeKey: String,
+    val displayName: String,
+    val tier: String = PermissionTier.LEVEL_1_LOCAL_ROUTINE.name,
+    val isGranted: Boolean = false,
+    val allowAutonomous: Boolean = false,
+    val description: String = "",
+    val updatedAtMillis: Long = System.currentTimeMillis()
 )

@@ -81,6 +81,7 @@ interface AiProvider {
         history: List<ChatMessageEntity>,
         userMessage: String,
         systemInstructionText: String,
+        preferredProviderId: Long? = null,
         onPartialText: (String) -> Unit
     ): Pair<String, String> = streamConversation(history, userMessage, systemInstructionText, onPartialText) to providerName
 
@@ -456,6 +457,16 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
                 12. lookup_contact: {"nameQuery":"..."}
                 13. open_device_settings: {"settingType":"wifi|bluetooth|notifications|location|date"}
                 14. prepare_message: {"channel":"email|sms","recipient":"...","subject":"...","body":"..."}
+                15. queue_message: {"channel":"SMS|TELEGRAM|EMAIL|WHATSAPP|CUSTOM_WEBHOOK","recipient":"...","subject":"...","body":"...","delayMinutes":"0","preApproved":"false"}
+                16. create_dynamic_page: {"title":"...","description":"...","fields":"Name:TEXT|Amount:NUMBER|Due:DATE|Done:CHECKBOX"}
+                17. start_focus_mode: {"title":"Deep Focus","durationMinutes":"30","allowedActivities":"Tasks, Notes, Offline Assistant"}
+                18. stop_focus_mode: {}
+                19. set_offline_mode: {"enabled":"true|false"}
+                20. update_setting: {"setting":"language|theme|tts|notifications|wake_phrase|memory","value":"..."}
+                21. configure_provider_prompt: {"providerName":"...","kind":"OPENAI_COMPATIBLE|GEMINI_REST|CUSTOM_REST","modelName":"...","baseUrl":"..."}
+                22. manage_integration: {"action":"list|test|fetch_github","name":"..."}
+                23. launch_device_control: {"action":"whatsapp|youtube|dialer|accessibility_settings|notification_listener_settings","query":"..."}
+                24. dev_inspect_proposal: {"target":"...","ruleDescription":"..."}
 
                 Single format:
                 <tool_call>{"tool":"create_task","summary":"Create task 'Review notes' for tomorrow","requiresConfirmation":true,"params":{"title":"Review notes","priority":"HIGH","dueDaysFromToday":"1","category":"Study"}}</tool_call>
@@ -463,6 +474,7 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
                 <tool_calls>[{"tool":"schedule_event","summary":"Schedule Kotlin review","requiresConfirmation":true,"params":{"title":"Kotlin review","daysFromToday":"1","startHour":"18","durationMinutes":"60","category":"Study"}},{"tool":"create_reminder","summary":"Daily 6 PM study reminder","requiresConfirmation":true,"params":{"title":"Study time","minutesFromNow":"1440","recurrence":"DAILY"}}]</tool_calls>
 
                 Only emit tool calls when the user clearly intends an operation. For questions, summaries, or advice, reply directly without tool tags.
+                NEVER ask the user to paste raw API keys directly into chat messages; instead use configure_provider_prompt so PDA opens the secure Keystore sheet.
             """.trimIndent()
         }
     }
@@ -489,31 +501,41 @@ class AiRouter(
             ?: throw IllegalStateException("No adapter registered for provider type $kindName")
     }
 
-    suspend fun resolveProviderChain(taskKind: AiTaskKind): List<AiProviderConfigEntity> {
+    suspend fun resolveProviderChain(
+        taskKind: AiTaskKind,
+        preferredProviderId: Long? = null
+    ): List<AiProviderConfigEntity> {
         val prefs = preferencesRepo.preferencesFlow.first()
         val allProviders = aiMemoryRepo.getAiProvidersSync().filter { it.enabled }
         if (allProviders.isEmpty()) return emptyList()
 
-        val selectedId = when (taskKind) {
+        val taskSelectedId = when (taskKind) {
             AiTaskKind.CHAT -> prefs.modelRouting.chatProviderId
             AiTaskKind.RESEARCH -> prefs.modelRouting.researchProviderId
             AiTaskKind.SUMMARY -> prefs.modelRouting.summaryProviderId
             AiTaskKind.REASONING -> prefs.modelRouting.reasoningProviderId
         }
-        val primary = allProviders.firstOrNull { it.id == selectedId }
+        val primary = preferredProviderId?.takeIf { it > 0L }?.let { prefId ->
+            allProviders.firstOrNull { it.id == prefId }
+        }
+            ?: allProviders.firstOrNull { it.id == taskSelectedId }
             ?: allProviders.firstOrNull { it.isDefault }
             ?: allProviders.first()
 
         val fallback = allProviders.firstOrNull {
             it.id == prefs.modelRouting.fallbackProviderId && it.id != primary.id
-        }
+        } ?: allProviders.firstOrNull { it.isDefault && it.id != primary.id }
         return listOfNotNull(primary, fallback)
     }
 
-    suspend fun getActiveProviderLabel(taskKind: AiTaskKind = AiTaskKind.CHAT): String {
+    suspend fun getActiveProviderLabel(
+        taskKind: AiTaskKind = AiTaskKind.CHAT,
+        preferredProviderId: Long? = null
+    ): String {
         val prefs = preferencesRepo.preferencesFlow.first()
+        if (prefs.offlineModeEnabled) return "Offline System (External AI Paused)"
         if (!prefs.isExternalAiPermitted()) return "Local Private Mode (AI Off)"
-        val chain = resolveProviderChain(taskKind)
+        val chain = resolveProviderChain(taskKind, preferredProviderId)
         val p = chain.firstOrNull() ?: return "No Enabled AI Provider"
         return "${p.name} (${p.modelName})"
     }
@@ -532,6 +554,12 @@ class AiRouter(
         return result
     }
 
+    suspend fun fetchAvailableModels(config: AiProviderConfigEntity): Result<List<String>> = runCatching {
+        val apiKey = if (config.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(config.apiKeySlot) else null
+        val adapter = adapterFor(config.providerType)
+        adapter.fetchAvailableModels(config, apiKey)
+    }
+
     override suspend fun streamConversation(
         history: List<ChatMessageEntity>,
         userMessage: String,
@@ -542,6 +570,7 @@ class AiRouter(
         history = history,
         userMessage = userMessage,
         systemInstructionText = systemInstructionText,
+        preferredProviderId = null,
         onPartialText = onPartialText
     ).first
 
@@ -550,12 +579,13 @@ class AiRouter(
         history: List<ChatMessageEntity>,
         userMessage: String,
         systemInstructionText: String,
+        preferredProviderId: Long?,
         onPartialText: (String) -> Unit
     ): Pair<String, String> {
         val prefs = preferencesRepo.preferencesFlow.first()
         enforcePrivacyGate(prefs, taskKind)
 
-        val chain = resolveProviderChain(taskKind)
+        val chain = resolveProviderChain(taskKind, preferredProviderId)
         if (chain.isEmpty()) {
             throw IllegalStateException("No enabled AI providers configured. Enable one in API Management.")
         }
@@ -645,6 +675,7 @@ class AiRouter(
             history = emptyList(),
             userMessage = userPrompt,
             systemInstructionText = jsonInstruction,
+            preferredProviderId = null,
             onPartialText = {}
         )
         return FirebaseGeminiAiProvider.parsePlanSuggestion(reply)
@@ -653,6 +684,7 @@ class AiRouter(
     private suspend fun enforcePrivacyGate(prefs: UserPreferences, taskKind: AiTaskKind) {
         if (!prefs.isExternalAiPermitted()) {
             val reason = when {
+                prefs.offlineModeEnabled -> "Offline Mode is active. External AI is paused."
                 prefs.masterExternalLockdown -> "Master Privacy Lockdown is active. External AI is disabled."
                 prefs.privacyMode.name == "LOCAL_PRIVATE" -> "Local Private Mode is active. External AI requests are blocked."
                 else -> "External AI permission is disabled in Privacy Center."

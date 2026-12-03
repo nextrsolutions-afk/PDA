@@ -26,16 +26,29 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,6 +77,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -96,6 +110,7 @@ fun AssistantScreen(
     var showToolsSheet by remember { mutableStateOf(false) }
     var showProviderMenu by remember { mutableStateOf(false) }
     var showLanguageMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ConversationEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ConversationEntity?>(null) }
     var copiedFeedback by remember { mutableStateOf(false) }
@@ -153,7 +168,7 @@ fun AssistantScreen(
             .imePadding()
             .testTag("assistant_screen")
     ) {
-        // Sleek ChatGPT-style model/session bar
+        // Sleek model/session bar + 3-dot Chat Overflow Menu
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column {
                 Row(
@@ -174,7 +189,7 @@ fun AssistantScreen(
                             FilterChip(
                                 selected = true,
                                 onClick = {
-                                    if (state.availableProviders.size > 1) {
+                                    if (state.availableProviders.isNotEmpty()) {
                                         showProviderMenu = true
                                     } else {
                                         onNavigate(PdaRoute.ApiManagement)
@@ -188,13 +203,11 @@ fun AssistantScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (state.availableProviders.size > 1) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                                contentDescription = "Switch AI model",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Switch AI model for this chat",
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 },
                                 modifier = Modifier.minimumInteractiveComponentSize()
@@ -212,8 +225,34 @@ fun AssistantScreen(
                                         }
                                     )
                                 }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Manage AI Providers...") },
+                                    leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showProviderMenu = false
+                                        onNavigate(PdaRoute.ApiManagement)
+                                    }
+                                )
                             }
                         }
+
+                        FilterChip(
+                            selected = state.preferences.offlineModeEnabled,
+                            onClick = { viewModel.toggleOfflineMode(!state.preferences.offlineModeEnabled) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    if (state.preferences.offlineModeEnabled) "Offline ON" else "Offline",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("assistant_offline_chip")
+                        )
 
                         FilterChip(
                             selected = state.isTemporaryMode,
@@ -262,8 +301,157 @@ fun AssistantScreen(
                     ) {
                         Icon(Icons.Rounded.History, contentDescription = "Conversation history")
                     }
+
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("assistant_overflow_button")
+                        ) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "Chat menu")
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("New Chat") },
+                                leadingIcon = { Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.startNewConversation()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Conversation History") },
+                                leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showHistorySheet = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Offline System") },
+                                leadingIcon = { Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.OfflineSystem)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("AI Providers & Models") },
+                                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.ApiManagement)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Integrations & Queue") },
+                                leadingIcon = { Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.Integrations)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Tasks & Automations") },
+                                leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.Tasks)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Focus Mode") },
+                                leadingIcon = { Icon(Icons.Rounded.DoNotDisturbOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.FocusMode)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Dynamic Pages (Level A)") },
+                                leadingIcon = { Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.DynamicPages)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Phone Control Services") },
+                                leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.PhoneControl)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Controlled Dev (Level B)") },
+                                leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.ControlledDev)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Privacy & Permissions") },
+                                leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.PrivacyCenter)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(PdaRoute.Settings)
+                                }
+                            )
+                        }
+                    }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            }
+        }
+
+        if (state.preferences.focusModeActive || state.preferences.offlineModeEnabled) {
+            Surface(
+                color = if (state.preferences.focusModeActive) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = buildString {
+                            if (state.preferences.focusModeActive) {
+                                append("Focus: ${state.preferences.focusModeTitle}")
+                            }
+                            if (state.preferences.focusModeActive && state.preferences.offlineModeEnabled) {
+                                append(" • ")
+                            }
+                            if (state.preferences.offlineModeEnabled) {
+                                append("Offline System Active (Local Mode)")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            if (state.preferences.focusModeActive) onNavigate(PdaRoute.FocusMode)
+                            else onNavigate(PdaRoute.OfflineSystem)
+                        }
+                    ) {
+                        Text("Open")
+                    }
+                }
             }
         }
 
@@ -437,7 +625,11 @@ fun AssistantScreen(
                             .testTag("assistant_message_input"),
                         placeholder = {
                             Text(
-                                text = if (state.isTemporaryMode) "Incognito message..." else "Message PDA...",
+                                text = when {
+                                    state.isTemporaryMode -> "Incognito message..."
+                                    state.preferences.offlineModeEnabled -> "Offline command or local search..."
+                                    else -> "Message PDA..."
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -511,6 +703,9 @@ fun AssistantScreen(
         ModalBottomSheet(onDismissRequest = { showHistorySheet = false }) {
             AssistantHistorySheetContent(
                 conversations = state.conversations,
+                archivedConversations = state.archivedConversations,
+                showArchived = state.showArchivedHistory,
+                onToggleShowArchived = viewModel::toggleShowArchivedHistory,
                 activeConversationId = state.activeConversationId,
                 searchQuery = state.searchQuery,
                 onSearchChange = viewModel::updateSearchQuery,
@@ -523,6 +718,7 @@ fun AssistantScreen(
                     showHistorySheet = false
                 },
                 onRename = { renameTarget = it },
+                onArchiveToggle = { conv -> viewModel.setConversationArchived(conv.id, !conv.isArchived) },
                 onDelete = { deleteTarget = it }
             )
         }
@@ -558,6 +754,55 @@ fun AssistantScreen(
                 }
             )
         }
+    }
+
+    state.providerKeyPrompt?.let { prompt ->
+        var keyInput by remember(prompt) { mutableStateOf("") }
+        var modelInput by remember(prompt) { mutableStateOf(prompt.modelName) }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissProviderKeyPrompt,
+            title = { Text("Secure API Key Setup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
+                    Text(
+                        text = "Enter credentials for ${prompt.providerName}. Keys are encrypted via Android Keystore and never saved in chat history.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = modelInput,
+                        onValueChange = { modelInput = it },
+                        label = { Text("Model ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = keyInput,
+                        onValueChange = { keyInput = it },
+                        label = { Text("API Key (Masked)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveConversationalProviderKey(
+                            name = prompt.providerName,
+                            kind = prompt.kind,
+                            modelName = modelInput,
+                            baseUrl = prompt.baseUrl,
+                            apiKey = keyInput
+                        )
+                    },
+                    enabled = modelInput.isNotBlank() && keyInput.isNotBlank()
+                ) { Text("Save Securely") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissProviderKeyPrompt) { Text("Cancel") }
+            }
+        )
     }
 
     renameTarget?.let { target ->

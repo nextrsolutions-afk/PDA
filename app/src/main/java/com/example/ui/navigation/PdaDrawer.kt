@@ -18,15 +18,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
@@ -35,10 +40,12 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Outbox
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,6 +99,8 @@ private val drawerSections = listOf(
         items = listOf(
             DrawerNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, "drawer_automations"),
             DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
+            DrawerNavItem(PdaRoute.DynamicPages, "Dynamic Pages", Icons.Rounded.DynamicFeed, "drawer_dynamic_pages"),
+            DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
             DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
             DrawerNavItem(PdaRoute.AuditLog, "Agent Audit Log", Icons.Rounded.FactCheck, "drawer_audit")
         )
@@ -109,9 +118,12 @@ private val drawerSections = listOf(
         )
     ),
     DrawerNavSection(
-        title = "CONNECTED SERVICES",
+        title = "CONNECTED & OFFLINE",
         items = listOf(
+            DrawerNavItem(PdaRoute.OfflineSystem, "Offline System", Icons.Rounded.CloudOff, "drawer_offline_system"),
+            DrawerNavItem(PdaRoute.OfflineMessageQueue, "Message Queue", Icons.Rounded.Outbox, "drawer_message_queue"),
             DrawerNavItem(PdaRoute.Integrations, "Integrations", Icons.Rounded.Extension, "drawer_integrations"),
+            DrawerNavItem(PdaRoute.PhoneControl, "Phone Control", Icons.Rounded.AccessibilityNew, "drawer_phone_control"),
             DrawerNavItem(PdaRoute.ApiManagement, "API Management", Icons.Rounded.Key, "drawer_api")
         )
     ),
@@ -120,6 +132,8 @@ private val drawerSections = listOf(
         items = listOf(
             DrawerNavItem(PdaRoute.EditDashboard, "Edit Dashboard", Icons.Rounded.DashboardCustomize, "drawer_edit_dashboard"),
             DrawerNavItem(PdaRoute.Memory, "Memory", Icons.Rounded.Psychology, "drawer_memory"),
+            DrawerNavItem(PdaRoute.PermissionsCenter, "Permissions Center", Icons.Rounded.Shield, "drawer_permissions_center"),
+            DrawerNavItem(PdaRoute.ControlledDev, "Controlled Dev", Icons.Rounded.Code, "drawer_controlled_dev"),
             DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Security", Icons.Rounded.Security, "drawer_privacy"),
             DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings"),
             DrawerNavItem(PdaRoute.HelpAbout, "Help & About", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")

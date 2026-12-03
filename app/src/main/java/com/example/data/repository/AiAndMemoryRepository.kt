@@ -11,10 +11,15 @@ import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.AutomationRunLogEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
+import com.example.data.local.entity.DynamicPageEntity
+import com.example.data.local.entity.DynamicPageRecordEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.KnowledgeDocumentEntity
 import com.example.data.local.entity.MemoryEntity
+import com.example.data.local.entity.PermissionPolicyEntity
+import com.example.data.local.entity.PermissionTier
 import com.example.data.local.entity.PrivacyAccessLogEntity
+import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.ResearchItemEntity
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
@@ -22,6 +27,8 @@ import java.time.LocalDate
 class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     val memories: Flow<List<MemoryEntity>> = dao.observeMemories()
     val conversations: Flow<List<ConversationEntity>> = dao.observeConversations()
+    val archivedConversations: Flow<List<ConversationEntity>> = dao.observeArchivedConversations()
+    val allConversations: Flow<List<ConversationEntity>> = dao.observeAllConversations()
     val researchItems: Flow<List<ResearchItemEntity>> = dao.observeResearchItems()
     val auditLogs: Flow<List<ActionAuditEntity>> = dao.observeAuditLogs()
     val aiProviders: Flow<List<AiProviderConfigEntity>> = dao.observeAiProviders()
@@ -30,6 +37,9 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     val privacyAccessLogs: Flow<List<PrivacyAccessLogEntity>> = dao.observePrivacyLogs()
     val knowledgeDocuments: Flow<List<KnowledgeDocumentEntity>> = dao.observeKnowledgeDocuments()
     val externalIntegrations: Flow<List<ExternalIntegrationEntity>> = dao.observeExternalIntegrations()
+    val queuedMessages: Flow<List<QueuedMessageEntity>> = dao.observeQueuedMessages()
+    val dynamicPages: Flow<List<DynamicPageEntity>> = dao.observeDynamicPages()
+    val permissionPolicies: Flow<List<PermissionPolicyEntity>> = dao.observePermissionPolicies()
 
     // Personal Memory (strictly separate from chat history)
     suspend fun getApprovedMemories(): List<MemoryEntity> = dao.getApprovedMemoriesSync()
@@ -48,14 +58,45 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     suspend fun getMessages(conversationId: Long): List<ChatMessageEntity> =
         dao.getMessagesSync(conversationId)
 
-    suspend fun createConversation(title: String, languageCode: String): Long {
+    suspend fun getConversationById(id: Long): ConversationEntity? = dao.getConversationById(id)
+
+    suspend fun createConversation(
+        title: String,
+        languageCode: String,
+        providerId: Long? = null,
+        modelName: String = ""
+    ): Long {
         val now = System.currentTimeMillis()
         return dao.insertConversation(
             ConversationEntity(
                 title = title.ifBlank { "New Conversation" },
                 languageCode = languageCode,
+                providerId = providerId,
+                modelName = modelName,
+                isArchived = false,
                 createdAtMillis = now,
                 updatedAtMillis = now
+            )
+        )
+    }
+
+    suspend fun updateConversationProvider(conversationId: Long, providerId: Long?, modelName: String) {
+        val existing = dao.getConversationById(conversationId) ?: return
+        dao.updateConversation(
+            existing.copy(
+                providerId = providerId,
+                modelName = modelName,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setConversationArchived(conversationId: Long, archived: Boolean) {
+        val existing = dao.getConversationById(conversationId) ?: return
+        dao.updateConversation(
+            existing.copy(
+                isArchived = archived,
+                updatedAtMillis = System.currentTimeMillis()
             )
         )
     }
@@ -230,4 +271,95 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     suspend fun saveExternalIntegration(integration: ExternalIntegrationEntity): Long =
         dao.insertExternalIntegration(integration)
     suspend fun deleteExternalIntegration(id: Long) = dao.deleteExternalIntegrationById(id)
+
+    // Offline Message Queue
+    suspend fun getQueuedMessagesSync(): List<QueuedMessageEntity> = dao.getQueuedMessagesSync()
+    suspend fun getQueuedMessageById(id: Long): QueuedMessageEntity? = dao.getQueuedMessageById(id)
+    suspend fun enqueueMessage(message: QueuedMessageEntity): Long {
+        val existing = dao.getQueuedMessageByIdempotencyKey(message.idempotencyKey)
+        if (existing != null) return existing.id
+        return dao.insertQueuedMessage(message)
+    }
+    suspend fun updateQueuedMessage(message: QueuedMessageEntity) =
+        dao.updateQueuedMessage(message.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun deleteQueuedMessage(id: Long) = dao.deleteQueuedMessageById(id)
+
+    // Dynamic Pages (Level A)
+    suspend fun getDynamicPagesSync(): List<DynamicPageEntity> = dao.getDynamicPagesSync()
+    suspend fun getDynamicPageById(id: Long): DynamicPageEntity? = dao.getDynamicPageById(id)
+    suspend fun getDynamicPageBySlug(slug: String): DynamicPageEntity? = dao.getDynamicPageBySlug(slug)
+    suspend fun saveDynamicPage(page: DynamicPageEntity): Long =
+        dao.insertDynamicPage(page.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun deleteDynamicPage(id: Long) = dao.deleteDynamicPageById(id)
+    fun observeDynamicPageRecords(pageId: Long): Flow<List<DynamicPageRecordEntity>> =
+        dao.observeDynamicPageRecords(pageId)
+    suspend fun saveDynamicPageRecord(record: DynamicPageRecordEntity): Long =
+        dao.insertDynamicPageRecord(record.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun deleteDynamicPageRecord(id: Long) = dao.deleteDynamicPageRecordById(id)
+
+    // Permission Policies (4-tier authorization center)
+    suspend fun ensureDefaultPermissionPolicies(): List<PermissionPolicyEntity> {
+        val existing = dao.getPermissionPoliciesSync()
+        val existingKeys = existing.map { it.scopeKey }.toSet()
+        val defaults = listOf(
+            PermissionPolicyEntity(
+                scopeKey = "local_routine_ops",
+                displayName = "Local Tasks, Notes & Preferences",
+                tier = PermissionTier.LEVEL_1_LOCAL_ROUTINE.name,
+                isGranted = true,
+                allowAutonomous = true,
+                description = "Create/edit local tasks, notes, reminders, and app preferences."
+            ),
+            PermissionPolicyEntity(
+                scopeKey = "local_dynamic_pages",
+                displayName = "Dynamic Pages & Records",
+                tier = PermissionTier.LEVEL_1_LOCAL_ROUTINE.name,
+                isGranted = true,
+                allowAutonomous = true,
+                description = "Create and update local schema-driven pages and records."
+            ),
+            PermissionPolicyEntity(
+                scopeKey = "integration_read_sync",
+                displayName = "Authorized Integrations (Read & Webhooks)",
+                tier = PermissionTier.LEVEL_2_AUTHORIZED_INTEGRATION.name,
+                isGranted = false,
+                allowAutonomous = false,
+                description = "Read approved calendar/GitHub/API data or trigger pre-approved webhooks."
+            ),
+            PermissionPolicyEntity(
+                scopeKey = "external_messaging_send",
+                displayName = "External Messaging (SMS / Telegram / Email / WhatsApp)",
+                tier = PermissionTier.LEVEL_3_SENSITIVE_EXTERNAL.name,
+                isGranted = false,
+                allowAutonomous = false,
+                description = "Send queued or live messages to external contacts; requires explicit policy or confirmation."
+            ),
+            PermissionPolicyEntity(
+                scopeKey = "device_accessibility_control",
+                displayName = "Device UI & Notification Control",
+                tier = PermissionTier.LEVEL_3_SENSITIVE_EXTERNAL.name,
+                isGranted = false,
+                allowAutonomous = false,
+                description = "Use AccessibilityService or NotificationListenerService with user-granted Android consent."
+            ),
+            PermissionPolicyEntity(
+                scopeKey = "high_impact_irreversible",
+                displayName = "High-Impact / Irreversible Operations",
+                tier = PermissionTier.LEVEL_4_HIGH_IMPACT.name,
+                isGranted = false,
+                allowAutonomous = false,
+                description = "Destructive deletions, security resets, and code patches always require explicit execution-time approval."
+            )
+        )
+        defaults.filter { it.scopeKey !in existingKeys }.forEach { dao.upsertPermissionPolicy(it) }
+        return dao.getPermissionPoliciesSync()
+    }
+
+    suspend fun getPermissionPolicy(scopeKey: String): PermissionPolicyEntity? {
+        ensureDefaultPermissionPolicies()
+        return dao.getPermissionPolicy(scopeKey)
+    }
+
+    suspend fun upsertPermissionPolicy(policy: PermissionPolicyEntity): Long =
+        dao.upsertPermissionPolicy(policy.copy(updatedAtMillis = System.currentTimeMillis()))
 }

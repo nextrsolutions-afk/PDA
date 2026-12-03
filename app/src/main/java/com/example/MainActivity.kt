@@ -1,24 +1,43 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableStateOf
 import com.example.core.ai.configureAppCheck
+import com.example.core.voice.HelloPdaWakeService
 import com.example.ui.PdaApp
 
 class MainActivity : ComponentActivity() {
+    private val wakeCommandState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure Firebase App Check with launch intent BEFORE UI or ViewModels.
         configureAppCheck(this, intent)
+        wakeCommandState.value = intent?.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
 
         // STEP 2: Enable edge-to-edge layout and render PDA UI.
         enableEdgeToEdge()
         val container = (application as PdaApplication).container
         setContent {
-            PdaApp(container = container)
+            PdaApp(
+                container = container,
+                externalWakeCommand = wakeCommandState.value,
+                onConsumeExternalWakeCommand = { wakeCommandState.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val cmd = intent.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
+        if (!cmd.isNullOrBlank()) {
+            wakeCommandState.value = cmd
         }
     }
 }

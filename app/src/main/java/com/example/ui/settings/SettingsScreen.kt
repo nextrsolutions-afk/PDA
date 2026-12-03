@@ -458,6 +458,23 @@ fun SettingsScreen(
                         checked = prefs.inAppWakePhraseEnabled,
                         onCheckedChange = viewModel::updateInAppWakePhrase
                     )
+                    PdaSwitchRow(
+                        title = "Dedicated Offline Mode",
+                        subtitle = "Pause cloud AI/integrations and run deterministic local engine",
+                        checked = prefs.offlineModeEnabled,
+                        onCheckedChange = viewModel::updateOfflineMode
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdaSecondaryButton(
+                            label = "Background Wake & Phone Control",
+                            onClick = { onNavigate(PdaRoute.PhoneControl) }
+                        )
+                        PdaSecondaryButton(
+                            label = "Offline System",
+                            onClick = { onNavigate(PdaRoute.OfflineSystem) }
+                        )
+                    }
                 }
             }
         }
@@ -606,14 +623,20 @@ fun SettingsScreen(
             item(key = "sec_permissions") {
                 SettingsSectionCard(
                     title = "Permissions",
-                    subtitle = "Microphone, Notifications, Calendar, Contacts & Location",
+                    subtitle = "4-Tier Action Governance, Runtime Permissions & Android Services",
                     icon = Icons.Rounded.Security,
                     testTag = "settings_section_permissions"
                 ) {
-                    PdaSecondaryButton(
-                        label = "Review & Grant Permissions",
-                        onClick = { onNavigate(PdaRoute.Integrations) }
-                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PdaSecondaryButton(
+                            label = "4-Tier Permissions Center",
+                            onClick = { onNavigate(PdaRoute.PermissionsCenter) }
+                        )
+                        PdaSecondaryButton(
+                            label = "Android Runtime Permissions",
+                            onClick = { onNavigate(PdaRoute.Integrations) }
+                        )
+                    }
                 }
             }
         }

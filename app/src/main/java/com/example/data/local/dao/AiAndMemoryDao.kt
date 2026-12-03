@@ -11,10 +11,14 @@ import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.AutomationRunLogEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
+import com.example.data.local.entity.DynamicPageEntity
+import com.example.data.local.entity.DynamicPageRecordEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.KnowledgeDocumentEntity
 import com.example.data.local.entity.MemoryEntity
+import com.example.data.local.entity.PermissionPolicyEntity
 import com.example.data.local.entity.PrivacyAccessLogEntity
+import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.ResearchItemEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -40,8 +44,14 @@ interface AiAndMemoryDao {
     suspend fun clearAllMemories()
 
     // Conversations
-    @Query("SELECT * FROM conversations ORDER BY updatedAtMillis DESC")
+    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY updatedAtMillis DESC")
     fun observeConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations WHERE isArchived = 1 ORDER BY updatedAtMillis DESC")
+    fun observeArchivedConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations ORDER BY updatedAtMillis DESC")
+    fun observeAllConversations(): Flow<List<ConversationEntity>>
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getConversationById(id: Long): ConversationEntity?
@@ -187,4 +197,73 @@ interface AiAndMemoryDao {
 
     @Query("DELETE FROM external_integrations WHERE id = :id")
     suspend fun deleteExternalIntegrationById(id: Long)
+
+    // Offline Message Queue
+    @Query("SELECT * FROM queued_messages ORDER BY scheduledAtMillis ASC, id DESC")
+    fun observeQueuedMessages(): Flow<List<QueuedMessageEntity>>
+
+    @Query("SELECT * FROM queued_messages ORDER BY scheduledAtMillis ASC, id DESC")
+    suspend fun getQueuedMessagesSync(): List<QueuedMessageEntity>
+
+    @Query("SELECT * FROM queued_messages WHERE id = :id LIMIT 1")
+    suspend fun getQueuedMessageById(id: Long): QueuedMessageEntity?
+
+    @Query("SELECT * FROM queued_messages WHERE idempotencyKey = :key LIMIT 1")
+    suspend fun getQueuedMessageByIdempotencyKey(key: String): QueuedMessageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertQueuedMessage(msg: QueuedMessageEntity): Long
+
+    @Update
+    suspend fun updateQueuedMessage(msg: QueuedMessageEntity)
+
+    @Query("DELETE FROM queued_messages WHERE id = :id")
+    suspend fun deleteQueuedMessageById(id: Long)
+
+    // Dynamic Pages (Level A)
+    @Query("SELECT * FROM dynamic_pages ORDER BY updatedAtMillis DESC")
+    fun observeDynamicPages(): Flow<List<DynamicPageEntity>>
+
+    @Query("SELECT * FROM dynamic_pages ORDER BY updatedAtMillis DESC")
+    suspend fun getDynamicPagesSync(): List<DynamicPageEntity>
+
+    @Query("SELECT * FROM dynamic_pages WHERE id = :id LIMIT 1")
+    suspend fun getDynamicPageById(id: Long): DynamicPageEntity?
+
+    @Query("SELECT * FROM dynamic_pages WHERE slug = :slug LIMIT 1")
+    suspend fun getDynamicPageBySlug(slug: String): DynamicPageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDynamicPage(page: DynamicPageEntity): Long
+
+    @Update
+    suspend fun updateDynamicPage(page: DynamicPageEntity)
+
+    @Query("DELETE FROM dynamic_pages WHERE id = :id")
+    suspend fun deleteDynamicPageById(id: Long)
+
+    @Query("SELECT * FROM dynamic_page_records WHERE pageId = :pageId ORDER BY updatedAtMillis DESC")
+    fun observeDynamicPageRecords(pageId: Long): Flow<List<DynamicPageRecordEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDynamicPageRecord(record: DynamicPageRecordEntity): Long
+
+    @Update
+    suspend fun updateDynamicPageRecord(record: DynamicPageRecordEntity)
+
+    @Query("DELETE FROM dynamic_page_records WHERE id = :id")
+    suspend fun deleteDynamicPageRecordById(id: Long)
+
+    // Permission Policies (4-tier authorization center)
+    @Query("SELECT * FROM permission_policies ORDER BY tier ASC, scopeKey ASC")
+    fun observePermissionPolicies(): Flow<List<PermissionPolicyEntity>>
+
+    @Query("SELECT * FROM permission_policies ORDER BY tier ASC, scopeKey ASC")
+    suspend fun getPermissionPoliciesSync(): List<PermissionPolicyEntity>
+
+    @Query("SELECT * FROM permission_policies WHERE scopeKey = :scopeKey LIMIT 1")
+    suspend fun getPermissionPolicy(scopeKey: String): PermissionPolicyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPermissionPolicy(policy: PermissionPolicyEntity): Long
 }

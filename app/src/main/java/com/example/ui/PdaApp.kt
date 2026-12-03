@@ -52,6 +52,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,11 +73,20 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.example.PdaAppContainer
 import com.example.ui.assistant.AssistantScreen
 import com.example.ui.assistant.AssistantViewModel
 import com.example.ui.automation.AutomationScreen
 import com.example.ui.automation.AutomationViewModel
+import com.example.ui.features.ControlledDevScreen
+import com.example.ui.features.DynamicPageDetailScreen
+import com.example.ui.features.DynamicPagesScreen
+import com.example.ui.features.FocusModeScreen
+import com.example.ui.features.OfflineMessageQueueScreen
+import com.example.ui.features.OfflineSystemScreen
+import com.example.ui.features.PermissionsCenterScreen
+import com.example.ui.features.PhoneControlScreen
 import com.example.ui.home.EditDashboardScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.home.HomeViewModel
@@ -129,7 +139,11 @@ private val topLevelDestinations = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PdaApp(container: PdaAppContainer) {
+fun PdaApp(
+    container: PdaAppContainer,
+    externalWakeCommand: String? = null,
+    onConsumeExternalWakeCommand: () -> Unit = {}
+) {
     val prefs by container.preferencesRepository.preferencesFlow.collectAsStateWithLifecycle(
         initialValue = com.example.data.preferences.UserPreferences()
     )
@@ -144,13 +158,16 @@ fun PdaApp(container: PdaAppContainer) {
     )
     val assistantViewModel: AssistantViewModel = viewModel(
         factory = AssistantViewModel.Factory(
-            container.aiProvider,
-            container.agentToolRegistry,
-            container.aiAndMemoryRepository,
-            container.productivityRepository,
-            container.lifeModulesRepository,
-            container.preferencesRepository,
-            container.voiceController
+            appContext = container.appContext,
+            aiProvider = container.aiProvider,
+            toolRegistry = container.agentToolRegistry,
+            aiMemoryRepo = container.aiAndMemoryRepository,
+            productivityRepo = container.productivityRepository,
+            lifeModulesRepo = container.lifeModulesRepository,
+            preferencesRepo = container.preferencesRepository,
+            voiceController = container.voiceController,
+            offlineCommandProcessor = container.offlineCommandProcessor,
+            keystoreCrypto = container.keystoreCryptoManager
         )
     )
     val productivityViewModel: ProductivityViewModel = viewModel(
@@ -222,8 +239,8 @@ fun PdaApp(container: PdaAppContainer) {
         } || currentDestination == null
 
         val screenTitle = when {
-            currentDestination == null || currentDestination.hasRoute<PdaRoute.Home>() -> "PDA"
-            currentDestination.hasRoute<PdaRoute.Assistant>() -> "Assistant"
+            currentDestination == null || currentDestination.hasRoute<PdaRoute.Assistant>() -> "Assistant"
+            currentDestination.hasRoute<PdaRoute.Home>() -> "PDA"
             currentDestination.hasRoute<PdaRoute.Automations>() -> "Automations"
             currentDestination.hasRoute<PdaRoute.Library>() -> "Library"
             currentDestination.hasRoute<PdaRoute.More>() -> "More"
@@ -246,6 +263,14 @@ fun PdaApp(container: PdaAppContainer) {
             currentDestination.hasRoute<PdaRoute.EditDashboard>() -> "Edit Dashboard"
             currentDestination.hasRoute<PdaRoute.GlobalSearch>() -> "Global Search"
             currentDestination.hasRoute<PdaRoute.HelpAbout>() -> "Help & About"
+            currentDestination.hasRoute<PdaRoute.OfflineSystem>() -> "Offline System"
+            currentDestination.hasRoute<PdaRoute.OfflineMessageQueue>() -> "Message Queue"
+            currentDestination.hasRoute<PdaRoute.FocusMode>() -> "Focus Mode"
+            currentDestination.hasRoute<PdaRoute.DynamicPages>() -> "Dynamic Pages"
+            currentDestination.hasRoute<PdaRoute.DynamicPageDetail>() -> "Custom Page"
+            currentDestination.hasRoute<PdaRoute.ControlledDev>() -> "Controlled Dev"
+            currentDestination.hasRoute<PdaRoute.PhoneControl>() -> "Phone Control"
+            currentDestination.hasRoute<PdaRoute.PermissionsCenter>() -> "Permissions Center"
             else -> "PDA"
         }
 
@@ -256,6 +281,18 @@ fun PdaApp(container: PdaAppContainer) {
                 }
                 launchSingleTop = true
                 restoreState = true
+            }
+        }
+
+        LaunchedEffect(externalWakeCommand) {
+            if (!externalWakeCommand.isNullOrBlank()) {
+                if (externalWakeCommand == "Hello PDA") {
+                    triggerVoiceOnAssistant = true
+                } else {
+                    assistantViewModel.handleWakeCommand(externalWakeCommand)
+                }
+                onConsumeExternalWakeCommand()
+                navigateTopLevel(PdaRoute.Assistant)
             }
         }
 
@@ -534,7 +571,7 @@ fun PdaApp(container: PdaAppContainer) {
                         ) {
                             NavHost(
                                 navController = navController,
-                                startDestination = PdaRoute.Home,
+                                startDestination = PdaRoute.Assistant,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .widthIn(max = PdaSpacing.maxContentWidth)
@@ -665,7 +702,8 @@ fun PdaApp(container: PdaAppContainer) {
                                 composable<PdaRoute.Integrations> {
                                     DeviceIntegrationsScreen(
                                         deviceManager = container.deviceManager,
-                                        settingsViewModel = settingsViewModel
+                                        settingsViewModel = settingsViewModel,
+                                        onNavigate = navigateAny
                                     )
                                 }
                                 composable<PdaRoute.Settings> {
@@ -679,7 +717,47 @@ fun PdaApp(container: PdaAppContainer) {
                                     ApiManagementScreen(viewModel = privacyAndApiViewModel)
                                 }
                                 composable<PdaRoute.PrivacyCenter> {
-                                    PrivacyCenterScreen(viewModel = privacyAndApiViewModel)
+                                    PrivacyCenterScreen(
+                                        viewModel = privacyAndApiViewModel,
+                                        onNavigate = navigateAny
+                                    )
+                                }
+                                composable<PdaRoute.OfflineSystem> {
+                                    OfflineSystemScreen(
+                                        container = container,
+                                        onNavigate = navigateAny
+                                    )
+                                }
+                                composable<PdaRoute.OfflineMessageQueue> {
+                                    OfflineMessageQueueScreen(container = container)
+                                }
+                                composable<PdaRoute.FocusMode> {
+                                    FocusModeScreen(container = container)
+                                }
+                                composable<PdaRoute.DynamicPages> {
+                                    DynamicPagesScreen(
+                                        container = container,
+                                        onOpenPage = { pageId -> navigateAny(PdaRoute.DynamicPageDetail(pageId)) }
+                                    )
+                                }
+                                composable<PdaRoute.DynamicPageDetail> { entry ->
+                                    val detail = entry.toRoute<PdaRoute.DynamicPageDetail>()
+                                    DynamicPageDetailScreen(
+                                        pageId = detail.pageId,
+                                        container = container
+                                    )
+                                }
+                                composable<PdaRoute.ControlledDev> {
+                                    ControlledDevScreen(container = container)
+                                }
+                                composable<PdaRoute.PhoneControl> {
+                                    PhoneControlScreen(container = container)
+                                }
+                                composable<PdaRoute.PermissionsCenter> {
+                                    PermissionsCenterScreen(
+                                        viewModel = privacyAndApiViewModel,
+                                        onNavigate = navigateAny
+                                    )
                                 }
                             }
                         }

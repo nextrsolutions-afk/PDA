@@ -23,6 +23,17 @@
     <string name="module_actions">Agent Log</string>
     <string name="module_integrations">Device Tools</string>
     <string name="module_settings">Settings</string>
+    <string name="module_offline_system">Offline System</string>
+    <string name="module_message_queue">Message Queue</string>
+    <string name="module_focus_mode">Focus Mode</string>
+    <string name="module_dynamic_pages">Dynamic Pages</string>
+    <string name="module_phone_control">Phone Control</string>
+    <string name="module_controlled_dev">Controlled Dev</string>
+    <string name="module_permissions_center">Permissions Center</string>
+
+    <!-- Privileged Service Descriptions -->
+    <string name="accessibility_service_description">Allows PDA to read visible screen labels when requested and perform global navigation (Back, Home, Recents, Quick Settings) only when enabled in Privacy Center.</string>
+    <string name="notification_listener_description">Allows PDA to maintain a private on-device summary of recent notifications so you can ask what arrived offline or during Focus Mode.</string>
 
     <!-- Common Actions & States -->
     <string name="action_save">Save</string>

@@ -59,6 +59,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.device.DeviceAppInfo
 import com.example.core.device.DeviceContactInfo
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.integrations.IntegrationPluginDescriptor
+import com.example.core.integrations.UniversalPluginRegistry
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.IntegrationKind
 import com.example.ui.components.PdaCard
@@ -69,6 +71,7 @@ import com.example.ui.components.PdaSecondaryButton
 import com.example.ui.components.PdaSectionHeader
 import com.example.ui.components.PdaStatusChip
 import com.example.ui.components.PdaStatusDot
+import com.example.ui.navigation.PdaRoute
 import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaSpacing
 
@@ -85,6 +88,7 @@ private enum class IntegrationCategoryFilter(val label: String) {
 fun DeviceIntegrationsScreen(
     deviceManager: DeviceIntegrationManager,
     settingsViewModel: KnowledgeAndSettingsViewModel? = null,
+    onNavigate: ((PdaRoute) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val settingsState = settingsViewModel?.uiState?.collectAsStateWithLifecycle()?.value
@@ -104,6 +108,7 @@ fun DeviceIntegrationsScreen(
     var draftMessageStatus by remember { mutableStateOf<String?>(null) }
 
     var showAddConnector by remember { mutableStateOf(false) }
+    var connectorSeed by remember { mutableStateOf<IntegrationPluginDescriptor?>(null) }
 
     val apps = remember(refreshTick, appFilter) {
         val all = deviceManager.getLaunchableApps()
@@ -121,6 +126,7 @@ fun DeviceIntegrationsScreen(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add("Notifications (Reminders)" to Manifest.permission.POST_NOTIFICATIONS)
             }
+            add("SMS Dispatch (Queued Messages)" to Manifest.permission.SEND_SMS)
             add("Calendar Read" to Manifest.permission.READ_CALENDAR)
             add("Calendar Write" to Manifest.permission.WRITE_CALENDAR)
             add("Contacts Lookup" to Manifest.permission.READ_CONTACTS)
@@ -157,6 +163,19 @@ fun DeviceIntegrationsScreen(
                         )
                     }
                 }
+                if (onNavigate != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PdaSecondaryButton(
+                            label = "Offline Message Queue",
+                            onClick = { onNavigate(PdaRoute.OfflineMessageQueue) }
+                        )
+                        PdaSecondaryButton(
+                            label = "Phone Control Services",
+                            onClick = { onNavigate(PdaRoute.PhoneControl) }
+                        )
+                    }
+                }
             }
         }
 
@@ -171,13 +190,16 @@ fun DeviceIntegrationsScreen(
                         ) {
                             PdaSectionHeader(
                                 title = "Connected Services (${settingsState.integrations.size})",
-                                subtitle = "GitHub REST API & HTTPS Webhooks",
+                                subtitle = "GitHub, Telegram, WhatsApp Cloud, YouTube, Webhooks & Workspace",
                                 modifier = Modifier.weight(1f)
                             )
                             PdaPrimaryButton(
                                 label = "Connect",
                                 icon = Icons.Rounded.Add,
-                                onClick = { showAddConnector = true },
+                                onClick = {
+                                    connectorSeed = null
+                                    showAddConnector = true
+                                },
                                 modifier = Modifier.testTag("add_integration_button")
                             )
                         }
@@ -263,6 +285,54 @@ fun DeviceIntegrationsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (categoryFilter == IntegrationCategoryFilter.ALL || categoryFilter == IntegrationCategoryFilter.CLOUD) {
+            item(key = "universal_plugin_catalog") {
+                PdaCard {
+                    PdaSectionHeader(
+                        title = "Universal Integration Plugin Catalog",
+                        subtitle = "Standardized adapters with real auth, scopes & docs"
+                    )
+                    Spacer(modifier = Modifier.height(PdaSpacing.xs))
+                    UniversalPluginRegistry.catalog.forEach { plugin ->
+                        PdaCard(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${plugin.displayName} (v${plugin.pluginVersion})", style = MaterialTheme.typography.titleSmall)
+                                    Text("${plugin.category} • ${plugin.authMethodLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                PdaStatusChip(
+                                    label = if (plugin.supportsDirectApiKey) "API Key / Token" else "OAuth / Handoff",
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(plugin.setupNotes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (settingsViewModel != null) {
+                                    OutlinedButton(onClick = {
+                                        connectorSeed = plugin
+                                        showAddConnector = true
+                                    }) { Text("Configure") }
+                                }
+                                OutlinedButton(onClick = {
+                                    deviceManager.openExternalUrl(plugin.documentationUrl)
+                                }) { Text("Docs") }
                             }
                         }
                     }
@@ -501,11 +571,13 @@ fun DeviceIntegrationsScreen(
     }
 
     if (showAddConnector && settingsViewModel != null) {
-        var name by remember { mutableStateOf("") }
-        var kind by remember { mutableStateOf(IntegrationKind.GITHUB_REST) }
-        var identifier by remember { mutableStateOf("") }
-        var endpointUrl by remember { mutableStateOf("") }
-        var token by remember { mutableStateOf("") }
+        var name by remember(connectorSeed) { mutableStateOf(connectorSeed?.displayName ?: "") }
+        var kind by remember(connectorSeed) { mutableStateOf(connectorSeed?.kind ?: IntegrationKind.GITHUB_REST) }
+        var identifier by remember(connectorSeed) { mutableStateOf("") }
+        var endpointUrl by remember(connectorSeed) { mutableStateOf(connectorSeed?.defaultBaseUrl ?: "") }
+        var token by remember(connectorSeed) { mutableStateOf("") }
+        val activeDesc = remember(kind) { UniversalPluginRegistry.descriptorFor(kind) }
+
         AlertDialog(
             onDismissRequest = { showAddConnector = false },
             title = { Text("Add Cloud Connector") },
@@ -516,19 +588,25 @@ fun DeviceIntegrationsScreen(
                 ) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IntegrationKind.entries.forEach { k ->
-                            FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) })
+                            FilterChip(
+                                selected = kind == k,
+                                onClick = {
+                                    kind = k
+                                    val d = UniversalPluginRegistry.descriptorFor(k)
+                                    endpointUrl = d.defaultBaseUrl
+                                },
+                                label = { Text(k.label) }
+                            )
                         }
                     }
+                    Text(activeDesc.setupNotes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Connector Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    if (kind == IntegrationKind.GITHUB_REST) {
-                        OutlinedTextField(value = identifier, onValueChange = { identifier = it }, label = { Text("GitHub Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        OutlinedTextField(value = endpointUrl, onValueChange = { endpointUrl = it }, label = { Text("HTTPS Webhook URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
+                    OutlinedTextField(value = identifier, onValueChange = { identifier = it }, label = { Text(activeDesc.identifierLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = endpointUrl, onValueChange = { endpointUrl = it }, label = { Text("HTTPS Base / Webhook URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(
                         value = token,
                         onValueChange = { token = it },
-                        label = { Text("Optional Bearer Token (Encrypted via Keystore)") },
+                        label = { Text("API Key / Bot Token (Encrypted via Keystore)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -540,11 +618,17 @@ fun DeviceIntegrationsScreen(
                     onClick = {
                         settingsViewModel.saveExternalIntegration(name, kind, identifier, endpointUrl, token)
                         showAddConnector = false
+                        connectorSeed = null
                     },
                     enabled = name.isNotBlank() && (identifier.isNotBlank() || endpointUrl.isNotBlank())
                 ) { Text("Connect") }
             },
-            dismissButton = { TextButton(onClick = { showAddConnector = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = {
+                    showAddConnector = false
+                    connectorSeed = null
+                }) { Text("Cancel") }
+            }
         )
     }
 

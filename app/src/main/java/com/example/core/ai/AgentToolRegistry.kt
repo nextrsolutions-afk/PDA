@@ -1,25 +1,38 @@
 package com.example.core.ai
 
+import com.example.core.dev.ControlledDevAdvisor
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.device.ScreenAwarenessHelper
+import com.example.core.dynamic.DynamicPageSchemaDefinition
+import com.example.core.dynamic.DynamicPageSchemaEngine
+import com.example.core.focus.FocusModeManager
+import com.example.core.integrations.ExternalConnectorService
+import com.example.core.integrations.UniversalPluginRegistry
+import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.notifications.ReminderScheduler
 import com.example.data.local.entity.AgentActionStatus
+import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.FinanceTransactionEntity
 import com.example.data.local.entity.GoalEntity
 import com.example.data.local.entity.MemoryCategory
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.PermissionTier
 import com.example.data.local.entity.PlannerEventEntity
+import com.example.data.local.entity.QueuedMessageChannel
 import com.example.data.local.entity.RecurrenceType
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.ResearchItemEntity
 import com.example.data.local.entity.TaskEntity
 import com.example.data.local.entity.TaskPriority
 import com.example.data.local.entity.TransactionType
+import com.example.data.preferences.AssistantLanguage
 import com.example.data.preferences.SearchProviderType
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
+import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import java.time.LocalDate
@@ -34,12 +47,14 @@ enum class ToolRiskLevel(val label: String) {
 data class ToolExecutionResult(
     val success: Boolean,
     val message: String,
-    val verified: Boolean = true
+    val verified: Boolean = true,
+    val requiresUiPrompt: String? = null,
+    val promptParams: Map<String, String> = emptyMap()
 )
 
 /**
- * Validated autonomous agent tool registry with risk levels, privacy permission gates,
- * explicit confirmation, post-execution verification, and audit logging.
+ * Validated autonomous agent tool registry with 4-tier PermissionPolicy governance,
+ * privacy permission gates, explicit confirmation, post-execution verification, and audit logging.
  */
 class AgentToolRegistry(
     private val productivityRepo: ProductivityRepository,
@@ -48,14 +63,30 @@ class AgentToolRegistry(
     private val searchProvider: SearchProvider,
     private val deviceManager: DeviceIntegrationManager,
     private val reminderScheduler: ReminderScheduler,
-    private val preferencesRepo: UserPreferencesRepository? = null
+    private val preferencesRepo: UserPreferencesRepository? = null,
+    private val queueManager: OfflineMessageQueueManager? = null,
+    private val focusModeManager: FocusModeManager? = null,
+    private val externalConnectorService: ExternalConnectorService? = null
 ) {
 
     fun riskLevelOf(toolName: String): ToolRiskLevel = when (toolName) {
-        "web_search", "create_note" -> ToolRiskLevel.LOW
+        "web_search", "create_note", "manage_integration", "set_offline_mode",
+        "start_focus_mode", "stop_focus_mode" -> ToolRiskLevel.LOW
         "create_task", "complete_task", "create_reminder", "create_goal",
-        "schedule_event", "log_expense_pkr", "log_income_pkr" -> ToolRiskLevel.MEDIUM
-        else -> ToolRiskLevel.HIGH // save_memory, launch_app, lookup_contact, open_device_settings, prepare_message
+        "schedule_event", "log_expense_pkr", "log_income_pkr", "create_dynamic_page",
+        "update_setting" -> ToolRiskLevel.MEDIUM
+        else -> ToolRiskLevel.HIGH
+    }
+
+    fun permissionScopeFor(toolName: String): String = when (toolName) {
+        "create_task", "complete_task", "create_reminder", "create_note",
+        "create_goal", "schedule_event", "log_expense_pkr", "log_income_pkr",
+        "start_focus_mode", "stop_focus_mode", "set_offline_mode", "update_setting" -> "local_routine_ops"
+        "create_dynamic_page" -> "local_dynamic_pages"
+        "web_search", "manage_integration", "configure_provider_prompt" -> "integration_read_sync"
+        "queue_message", "prepare_message" -> "external_messaging_send"
+        "launch_app", "lookup_contact", "open_device_settings", "launch_device_control" -> "device_accessibility_control"
+        else -> "high_impact_irreversible"
     }
 
     fun validateProposal(proposal: ToolProposal): Result<ToolProposal> {
@@ -63,7 +94,10 @@ class AgentToolRegistry(
             "create_task", "complete_task", "create_reminder", "create_note",
             "create_goal", "schedule_event", "log_expense_pkr", "log_income_pkr",
             "save_memory", "web_search", "launch_app", "lookup_contact",
-            "open_device_settings", "prepare_message"
+            "open_device_settings", "prepare_message",
+            "queue_message", "create_dynamic_page", "start_focus_mode", "stop_focus_mode",
+            "set_offline_mode", "update_setting", "configure_provider_prompt",
+            "manage_integration", "launch_device_control", "dev_inspect_proposal"
         )
         if (proposal.tool !in supportedTools) {
             return Result.failure(IllegalArgumentException("Unsupported tool '${proposal.tool}' rejected."))
@@ -73,10 +107,21 @@ class AgentToolRegistry(
 
     suspend fun canAutoApprove(proposal: ToolProposal): Boolean {
         val prefs = preferencesRepo?.preferencesFlow?.first() ?: return false
+        val scopeKey = permissionScopeFor(proposal.tool)
+        val policy = aiMemoryRepo.getPermissionPolicy(scopeKey)
+        if (policy != null) {
+            val tier = runCatching { PermissionTier.valueOf(policy.tier) }.getOrDefault(PermissionTier.LEVEL_4_HIGH_IMPACT)
+            if (tier == PermissionTier.LEVEL_3_SENSITIVE_EXTERNAL || tier == PermissionTier.LEVEL_4_HIGH_IMPACT) {
+                return false
+            }
+            if (policy.isGranted && policy.allowAutonomous && riskLevelOf(proposal.tool) == ToolRiskLevel.LOW) {
+                return true
+            }
+        }
         return when (riskLevelOf(proposal.tool)) {
             ToolRiskLevel.LOW -> prefs.autoApproveLowRiskTools
             ToolRiskLevel.MEDIUM -> prefs.autoApproveMediumRiskTools
-            ToolRiskLevel.HIGH -> false // High-risk tools always require explicit confirmation
+            ToolRiskLevel.HIGH -> false
         }
     }
 
@@ -164,6 +209,16 @@ class AgentToolRegistry(
                 "lookup_contact" -> execLookupContact(proposal.params)
                 "open_device_settings" -> execOpenSettings(proposal.params)
                 "prepare_message" -> execPrepareMessage(proposal.params)
+                "queue_message" -> execQueueMessage(proposal.params)
+                "create_dynamic_page" -> execCreateDynamicPage(proposal.params)
+                "start_focus_mode" -> execStartFocusMode(proposal.params)
+                "stop_focus_mode" -> execStopFocusMode()
+                "set_offline_mode" -> execSetOfflineMode(proposal.params)
+                "update_setting" -> execUpdateSetting(proposal.params)
+                "configure_provider_prompt" -> execConfigureProviderPrompt(proposal.params)
+                "manage_integration" -> execManageIntegration(proposal.params)
+                "launch_device_control" -> execLaunchDeviceControl(proposal.params)
+                "dev_inspect_proposal" -> execDevInspectProposal(proposal.params)
                 else -> ToolExecutionResult(false, "Unknown tool.", verified = false)
             }
         }.getOrElse { e ->
@@ -186,7 +241,7 @@ class AgentToolRegistry(
                         detail = "Blocked search '${proposal.params["query"].orEmpty()}'",
                         allowed = false
                     )
-                    "External web search is blocked by Privacy Center settings."
+                    "External web search is blocked by Privacy Center or Offline Mode."
                 } else null
             }
             "save_memory" -> {
@@ -235,6 +290,10 @@ class AgentToolRegistry(
             "save_memory" -> {
                 val title = proposal.params["title"].orEmpty().trim()
                 aiMemoryRepo.memories.first().any { it.title.equals(title, ignoreCase = true) }
+            }
+            "create_dynamic_page" -> {
+                val slug = DynamicPageSchemaEngine.generateSlug(proposal.params["title"].orEmpty())
+                aiMemoryRepo.getDynamicPageBySlug(slug) != null
             }
             else -> true
         }
@@ -510,6 +569,184 @@ class AgentToolRegistry(
         return res.fold(
             onSuccess = { ToolExecutionResult(true, it) },
             onFailure = { ToolExecutionResult(false, it.message ?: "Could not open draft composer.") }
+        )
+    }
+
+    private suspend fun execQueueMessage(params: Map<String, String>): ToolExecutionResult {
+        val mgr = queueManager ?: return ToolExecutionResult(false, "Offline Message Queue unavailable.")
+        val channel = runCatching {
+            QueuedMessageChannel.valueOf(params["channel"].orEmpty().uppercase())
+        }.getOrDefault(QueuedMessageChannel.SMS)
+        val recipient = params["recipient"].orEmpty().trim()
+        val body = params["body"].orEmpty().trim()
+        if (recipient.isBlank() || body.isBlank()) {
+            return ToolExecutionResult(false, "Recipient and message body are required.")
+        }
+        val delayMin = params["delayMinutes"]?.toLongOrNull()?.coerceIn(0L, 10080L) ?: 0L
+        val preApproved = params["preApproved"]?.toBooleanStrictOrNull() ?: false
+        val saved = mgr.enqueueMessage(
+            channel = channel,
+            recipient = recipient,
+            subject = params["subject"].orEmpty(),
+            body = body,
+            scheduledAtMillis = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(delayMin),
+            preApproved = preApproved
+        )
+        return ToolExecutionResult(
+            true,
+            "Queued ${channel.label} to \"$recipient\" (status: ${saved.status})."
+        )
+    }
+
+    private suspend fun execCreateDynamicPage(params: Map<String, String>): ToolExecutionResult {
+        val title = params["title"].orEmpty().trim()
+        if (title.isEmpty()) return ToolExecutionResult(false, "Page title is required.")
+        val fields = DynamicPageSchemaEngine.parseShorthandFields(params["fields"].orEmpty())
+        val schema = DynamicPageSchemaDefinition(fields = fields)
+        val valid = DynamicPageSchemaEngine.validateSchema(schema)
+            .getOrElse { return ToolExecutionResult(false, it.message ?: "Invalid schema") }
+        val slug = DynamicPageSchemaEngine.generateSlug(title)
+        val schemaJson = DynamicPageSchemaEngine.encodeSchema(valid)
+        aiMemoryRepo.saveDynamicPage(
+            DynamicPageEntity(
+                slug = slug,
+                title = title,
+                description = params["description"].orEmpty().ifBlank { "Created by PDA Assistant" },
+                schemaJson = schemaJson
+            )
+        )
+        return ToolExecutionResult(true, "Created Dynamic Page \"$title\" with ${fields.size} fields.")
+    }
+
+    private suspend fun execStartFocusMode(params: Map<String, String>): ToolExecutionResult {
+        val mgr = focusModeManager ?: return ToolExecutionResult(false, "Focus Mode manager unavailable.")
+        val title = params["title"].orEmpty().ifBlank { "Deep Focus" }
+        val mins = params["durationMinutes"]?.toIntOrNull()?.coerceIn(5, 480) ?: 30
+        val allowed = params["allowedActivities"].orEmpty().ifBlank { "Tasks, Notes, Offline Assistant" }
+        val res = mgr.startFocusSession(title, mins, allowed, enableSystemDndIfGranted = true)
+        return ToolExecutionResult(true, res.message)
+    }
+
+    private suspend fun execStopFocusMode(): ToolExecutionResult {
+        val mgr = focusModeManager ?: return ToolExecutionResult(false, "Focus Mode manager unavailable.")
+        val res = mgr.stopFocusSession()
+        return ToolExecutionResult(true, res.message)
+    }
+
+    private suspend fun execSetOfflineMode(params: Map<String, String>): ToolExecutionResult {
+        val repo = preferencesRepo ?: return ToolExecutionResult(false, "Preferences unavailable.")
+        val enabled = params["enabled"]?.toBooleanStrictOrNull() ?: true
+        repo.updateOfflineModeEnabled(enabled)
+        return ToolExecutionResult(
+            true,
+            if (enabled) "Offline Mode enabled. External AI & integrations paused." else "Offline Mode disabled."
+        )
+    }
+
+    private suspend fun execUpdateSetting(params: Map<String, String>): ToolExecutionResult {
+        val repo = preferencesRepo ?: return ToolExecutionResult(false, "Preferences unavailable.")
+        val setting = params["setting"].orEmpty().lowercase()
+        val value = params["value"].orEmpty().trim()
+        when (setting) {
+            "language" -> {
+                val lang = when {
+                    value.contains("roman", true) -> AssistantLanguage.ROMAN_URDU
+                    value.contains("urdu", true) -> AssistantLanguage.URDU
+                    else -> AssistantLanguage.ENGLISH
+                }
+                repo.updateLanguage(lang)
+                return ToolExecutionResult(true, "Language updated to ${lang.label}.")
+            }
+            "theme" -> {
+                val mode = when {
+                    value.contains("dark", true) -> ThemeMode.DARK
+                    value.contains("light", true) -> ThemeMode.LIGHT
+                    else -> ThemeMode.SYSTEM
+                }
+                repo.updateThemeMode(mode)
+                return ToolExecutionResult(true, "Theme set to ${mode.label}.")
+            }
+            "tts" -> {
+                val enabled = value.equals("true", true) || value.equals("on", true)
+                val rate = repo.preferencesFlow.first().ttsSpeechRate
+                repo.updateTtsSettings(enabled, rate)
+                return ToolExecutionResult(true, "Voice speech (TTS) ${if (enabled) "enabled" else "disabled"}.")
+            }
+            "notifications" -> {
+                val enabled = value.equals("true", true) || value.equals("on", true)
+                repo.updateNotificationsEnabled(enabled)
+                return ToolExecutionResult(true, "Notifications ${if (enabled) "enabled" else "disabled"}.")
+            }
+            "memory" -> {
+                val enabled = value.equals("true", true) || value.equals("on", true)
+                repo.updateMemoryEnabled(enabled)
+                return ToolExecutionResult(true, "Persistent Memory ${if (enabled) "enabled" else "disabled"}.")
+            }
+            "wake_phrase" -> {
+                val enabled = value.equals("true", true) || value.equals("on", true)
+                repo.updateInAppWakePhrase(enabled)
+                return ToolExecutionResult(true, "Wake phrase detection ${if (enabled) "enabled" else "disabled"}.")
+            }
+            else -> return ToolExecutionResult(false, "Unknown setting '$setting'.")
+        }
+    }
+
+    private fun execConfigureProviderPrompt(params: Map<String, String>): ToolExecutionResult {
+        return ToolExecutionResult(
+            success = true,
+            message = "Opened secure AI Provider Keystore form for ${params["providerName"].orEmpty().ifBlank { "new provider" }}. API keys are never stored in chat logs.",
+            requiresUiPrompt = "PROVIDER_KEY_SHEET",
+            promptParams = params
+        )
+    }
+
+    private suspend fun execManageIntegration(params: Map<String, String>): ToolExecutionResult {
+        val action = params["action"].orEmpty().lowercase()
+        val integrations = aiMemoryRepo.getExternalIntegrationsSync()
+        if (action == "list" || action.isEmpty()) {
+            val catalogSummary = UniversalPluginRegistry.catalog.joinToString("\n") { "• ${it.displayName} (${it.authMethodLabel})" }
+            val configured = if (integrations.isEmpty()) "None configured yet." else integrations.joinToString("\n") {
+                "• ${it.name} [${it.integrationType}]: ${it.lastStatusMessage}"
+            }
+            return ToolExecutionResult(true, "Configured Connectors:\n$configured\n\nAvailable Plugins:\n$catalogSummary")
+        }
+        val targetName = params["name"].orEmpty()
+        val match = integrations.firstOrNull { it.name.contains(targetName, true) || it.integrationType.contains(targetName, true) }
+            ?: return ToolExecutionResult(false, "No configured integration matching \"$targetName\".")
+        val svc = externalConnectorService ?: return ToolExecutionResult(false, "External connector unavailable.")
+        val res = svc.testConnection(match)
+        return ToolExecutionResult(res.success, res.message)
+    }
+
+    private fun execLaunchDeviceControl(params: Map<String, String>): ToolExecutionResult {
+        val action = params["action"].orEmpty().lowercase()
+        val query = params["query"].orEmpty()
+        return when (action) {
+            "whatsapp" -> deviceManager.openWhatsAppChat(query, params["body"].orEmpty())
+                .fold({ ToolExecutionResult(true, it) }, { ToolExecutionResult(false, it.message ?: "Failed") })
+            "youtube" -> deviceManager.openYouTubeSearch(query)
+                .fold({ ToolExecutionResult(true, it) }, { ToolExecutionResult(false, it.message ?: "Failed") })
+            "dialer" -> deviceManager.openDialer(query)
+                .fold({ ToolExecutionResult(true, it) }, { ToolExecutionResult(false, it.message ?: "Failed") })
+            else -> ToolExecutionResult(
+                true,
+                "Accessibility enabled: ${deviceManager.isAccessibilityEnabled()}, Notification listener enabled: ${deviceManager.isNotificationListenerEnabled()}. Open Phone Control screen to adjust."
+            )
+        }
+    }
+
+    private fun execDevInspectProposal(params: Map<String, String>): ToolExecutionResult {
+        val target = params["target"].orEmpty().ifBlank { "CustomSpecification" }
+        val desc = params["ruleDescription"].orEmpty().ifBlank { "New controlled rule" }
+        val proposal = ControlledDevAdvisor.createAndValidateProposal(
+            targetComponent = target,
+            objective = desc,
+            originalSnippet = "// Existing specification: $target",
+            proposedSnippet = "// Proposed specification for $target\n// Objective: $desc"
+        )
+        return ToolExecutionResult(
+            proposal.status != com.example.core.dev.DevProposalStatus.REJECTED,
+            "Level B Dev Proposal (${proposal.status.label}):\n${proposal.unifiedDiff}"
         )
     }
 }

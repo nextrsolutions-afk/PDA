@@ -9,9 +9,12 @@ import com.example.core.ai.RealSearchProvider
 import com.example.core.ai.SearchProvider
 import com.example.core.automation.AutomationEngine
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.focus.FocusModeManager
 import com.example.core.integrations.ExternalConnectorService
+import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.notifications.ReminderNotificationHelper
 import com.example.core.notifications.ReminderScheduler
+import com.example.core.offline.OfflineCommandProcessor
 import com.example.core.security.KeystoreCryptoManager
 import com.example.core.voice.VoiceController
 import com.example.data.local.PdaDatabase
@@ -26,7 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class PdaAppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     val database: PdaDatabase by lazy { PdaDatabase.getInstance(appContext) }
     val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(appContext) }
@@ -46,6 +49,29 @@ class PdaAppContainer(context: Context) {
     }
     val backupRepository: BackupRepository by lazy {
         BackupRepository(database)
+    }
+
+    val focusModeManager: FocusModeManager by lazy {
+        FocusModeManager(appContext, preferencesRepository)
+    }
+
+    val offlineMessageQueueManager: OfflineMessageQueueManager by lazy {
+        OfflineMessageQueueManager(
+            context = appContext,
+            aiMemoryRepo = aiAndMemoryRepository,
+            preferencesRepo = preferencesRepository,
+            keystoreCrypto = keystoreCryptoManager
+        )
+    }
+
+    val offlineCommandProcessor: OfflineCommandProcessor by lazy {
+        OfflineCommandProcessor(
+            productivityRepo = productivityRepository,
+            aiMemoryRepo = aiAndMemoryRepository,
+            preferencesRepo = preferencesRepository,
+            queueManager = offlineMessageQueueManager,
+            focusModeManager = focusModeManager
+        )
     }
 
     val searchProvider: SearchProvider by lazy {
@@ -88,7 +114,10 @@ class PdaAppContainer(context: Context) {
             searchProvider = searchProvider,
             deviceManager = deviceManager,
             reminderScheduler = reminderScheduler,
-            preferencesRepo = preferencesRepository
+            preferencesRepo = preferencesRepository,
+            queueManager = offlineMessageQueueManager,
+            focusModeManager = focusModeManager,
+            externalConnectorService = externalConnectorService
         )
     }
 }
@@ -105,6 +134,9 @@ class PdaApplication : Application() {
         ReminderNotificationHelper.ensureChannel(this)
         appScope.launch {
             container.aiAndMemoryRepository.ensureDefaultAiProvider()
+            container.aiAndMemoryRepository.ensureDefaultPermissionPolicies()
+            container.focusModeManager.recoverExpiredSessionOnStartup()
+            container.offlineMessageQueueManager.recoverPendingAfterRestart()
         }
         // App Check MUST be configured in MainActivity.onCreate() with launch Intent, never here.
     }

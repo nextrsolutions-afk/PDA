@@ -68,6 +68,11 @@ interface AiProviderAdapter {
         config: AiProviderConfigEntity,
         apiKey: String?
     ): ProviderConnectivityResult
+
+    suspend fun fetchAvailableModels(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<String> = emptyList()
 }
 
 object JsonPathExtractor {
@@ -241,6 +246,25 @@ class OpenAiCompatibleAdapter(
             )
         }
     }
+
+    override suspend fun fetchAvailableModels(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<String> = withContext(Dispatchers.IO) {
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(config.baseUrl)
+            .getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
+        val url = buildTargetUrl("$validatedBase/models", config.authMethod, apiKey)
+        val reqBuilder = Request.Builder().url(url).get()
+        applyAuthAndHeaders(reqBuilder, config, apiKey)
+        baseClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Model list HTTP ${resp.code}")
+            }
+            val raw = resp.body?.string().orEmpty()
+            val arr = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray ?: return@withContext emptyList()
+            arr.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }.sorted()
+        }
+    }
 }
 
 class GeminiRestAdapter(
@@ -355,6 +379,28 @@ class GeminiRestAdapter(
                 latencyMs = System.currentTimeMillis() - start,
                 message = e.message ?: "Gemini REST test failed"
             )
+        }
+    }
+
+    override suspend fun fetchAvailableModels(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<String> = withContext(Dispatchers.IO) {
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(
+            config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com/v1beta" }
+        ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
+        val url = buildTargetUrl("$validatedBase/models", config.authMethod, apiKey)
+        val reqBuilder = Request.Builder().url(url).get()
+        applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
+        baseClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Gemini model list HTTP ${resp.code}")
+            }
+            val raw = resp.body?.string().orEmpty()
+            val arr = Json.parseToJsonElement(raw).jsonObject["models"]?.jsonArray ?: return@withContext emptyList()
+            arr.mapNotNull {
+                it.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.removePrefix("models/")
+            }.sorted()
         }
     }
 }

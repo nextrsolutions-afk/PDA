@@ -107,17 +107,99 @@ class ExternalConnectorService(
                         }
                     }
 
-                    IntegrationKind.CUSTOM_WEBHOOK -> {
+                    IntegrationKind.TELEGRAM_BOT -> {
+                        if (secret.isNullOrBlank()) {
+                            updateStatus(integration, false, "Waiting for Bot Token")
+                            IntegrationResult(false, "Telegram Bot token is missing in Keystore.")
+                        } else {
+                            val endpoint = "https://api.telegram.org/bot${secret.trim()}/getMe"
+                            val (code, body) = executeHttpGet(endpoint, null)
+                            if (code in 200..299) {
+                                updateStatus(integration, true, "Telegram Bot verified (HTTP $code)")
+                                IntegrationResult(true, "Telegram Bot connected (getMe OK)", body.take(220))
+                            } else {
+                                updateStatus(integration, false, "Telegram HTTP $code")
+                                IntegrationResult(false, "Telegram API error HTTP $code: ${body.take(140)}")
+                            }
+                        }
+                    }
+
+                    IntegrationKind.WHATSAPP_CLOUD -> {
+                        val phoneNumberId = integration.accountIdentifier.trim()
+                        if (secret.isNullOrBlank() || phoneNumberId.isEmpty()) {
+                            updateStatus(integration, false, "Waiting for Phone Number ID & Token")
+                            IntegrationResult(false, "WhatsApp Cloud requires Meta Bearer token and Phone Number ID.")
+                        } else {
+                            val base = KeystoreCryptoManager.validateHttpsEndpoint(
+                                integration.baseUrl.ifBlank { "https://graph.facebook.com/v20.0" }
+                            ).getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid URL") }
+                            val endpoint = "$base/$phoneNumberId"
+                            val (code, body) = executeHttpGet(endpoint, secret)
+                            if (code in 200..299) {
+                                updateStatus(integration, true, "WhatsApp Cloud verified (HTTP $code)")
+                                IntegrationResult(true, "WhatsApp Business Cloud connected", body.take(200))
+                            } else {
+                                updateStatus(integration, false, "WhatsApp HTTP $code")
+                                IntegrationResult(false, "WhatsApp Cloud HTTP $code: ${body.take(140)}")
+                            }
+                        }
+                    }
+
+                    IntegrationKind.YOUTUBE_API -> {
+                        if (secret.isNullOrBlank()) {
+                            updateStatus(integration, false, "Waiting for YouTube API Key")
+                            IntegrationResult(false, "YouTube Data API v3 key is missing in Keystore.")
+                        } else {
+                            val q = integration.accountIdentifier.trim().ifBlank { "Android" }
+                            val encodedQ = java.net.URLEncoder.encode(q, "UTF-8")
+                            val endpoint = "https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=3&q=$encodedQ&key=${java.net.URLEncoder.encode(secret.trim(), "UTF-8")}"
+                            val (code, body) = executeHttpGet(endpoint, null)
+                            if (code in 200..299) {
+                                updateStatus(integration, true, "YouTube API verified (HTTP $code)")
+                                IntegrationResult(true, "YouTube Data API connected", body.take(200))
+                            } else {
+                                updateStatus(integration, false, "YouTube HTTP $code")
+                                IntegrationResult(false, "YouTube API HTTP $code: ${body.take(140)}")
+                            }
+                        }
+                    }
+
+                    IntegrationKind.GMAIL_API,
+                    IntegrationKind.GOOGLE_CALENDAR,
+                    IntegrationKind.GOOGLE_DRIVE,
+                    IntegrationKind.GOOGLE_TASKS -> {
+                        if (secret.isNullOrBlank()) {
+                            updateStatus(integration, false, "Waiting for OAuth 2.0 Bearer Token")
+                            IntegrationResult(
+                                false,
+                                "${kind.label} requires OAuth 2.0 user consent / Bearer token. Local Calendar/Document/Draft handoff remains available without OAuth."
+                            )
+                        } else {
+                            val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(integration.baseUrl)
+                                .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid HTTPS URL") }
+                            val (code, body) = executeHttpGet(validUrl, secret)
+                            if (code in 200..299) {
+                                updateStatus(integration, true, "Connected (HTTP $code)")
+                                IntegrationResult(true, "${kind.label} responded HTTP $code", body.take(200))
+                            } else {
+                                updateStatus(integration, false, "HTTP $code")
+                                IntegrationResult(false, "${kind.label} HTTP $code: ${body.take(140)}")
+                            }
+                        }
+                    }
+
+                    IntegrationKind.CUSTOM_WEBHOOK,
+                    IntegrationKind.CUSTOM_REST -> {
                         val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(integration.baseUrl)
                             .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid HTTPS webhook URL") }
                         val payload = """{"source":"PDA","event":"connection_test","timestamp":${System.currentTimeMillis()}}"""
                         val (code, body) = executeHttpPost(validUrl, secret, payload)
                         if (code in 200..299) {
-                            updateStatus(integration, true, "Webhook OK (HTTP $code)")
-                            IntegrationResult(true, "Webhook accepted test event (HTTP $code)", body.take(200))
+                            updateStatus(integration, true, "Endpoint OK (HTTP $code)")
+                            IntegrationResult(true, "Endpoint accepted test event (HTTP $code)", body.take(200))
                         } else {
                             updateStatus(integration, false, "HTTP $code")
-                            IntegrationResult(false, "Webhook failed HTTP $code: ${body.take(140)}")
+                            IntegrationResult(false, "Endpoint failed HTTP $code: ${body.take(140)}")
                         }
                     }
                 }

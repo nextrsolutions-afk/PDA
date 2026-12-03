@@ -439,14 +439,19 @@ internal fun ChatMessageBubble(
 @Composable
 internal fun AssistantHistorySheetContent(
     conversations: List<ConversationEntity>,
+    archivedConversations: List<ConversationEntity> = emptyList(),
+    showArchived: Boolean = false,
+    onToggleShowArchived: (Boolean) -> Unit = {},
     activeConversationId: Long?,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
     onNewChat: () -> Unit,
     onSelect: (Long) -> Unit,
     onRename: (ConversationEntity) -> Unit,
+    onArchiveToggle: (ConversationEntity) -> Unit = {},
     onDelete: (ConversationEntity) -> Unit
 ) {
+    val visibleList = if (showArchived) archivedConversations else conversations
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -458,12 +463,23 @@ internal fun AssistantHistorySheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Chat History (${conversations.size})", style = MaterialTheme.typography.titleLarge)
-            FilledTonalButton(
-                onClick = onNewChat,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Text("New Chat")
+            Text(
+                text = if (showArchived) "Archived (${archivedConversations.size})" else "Chat History (${conversations.size})",
+                style = MaterialTheme.typography.titleLarge
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { onToggleShowArchived(!showArchived) },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text(if (showArchived) "Active (${conversations.size})" else "Archived (${archivedConversations.size})")
+                }
+                FilledTonalButton(
+                    onClick = onNewChat,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text("New Chat")
+                }
             }
         }
         PdaSearchField(
@@ -472,9 +488,9 @@ internal fun AssistantHistorySheetContent(
             placeholder = "Search conversations...",
             testTag = "history_search_input"
         )
-        if (conversations.isEmpty()) {
+        if (visibleList.isEmpty()) {
             Text(
-                text = "No matching conversations yet.",
+                text = if (showArchived) "No archived conversations." else "No matching conversations yet.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = PdaSpacing.lg)
@@ -486,7 +502,7 @@ internal fun AssistantHistorySheetContent(
                     .heightIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
             ) {
-                items(items = conversations, key = { it.id }) { conv ->
+                items(items = visibleList, key = { it.id }) { conv ->
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -501,13 +517,27 @@ internal fun AssistantHistorySheetContent(
                             modifier = Modifier.padding(horizontal = PdaSpacing.sm, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = conv.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = conv.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (conv.modelName.isNotBlank()) {
+                                    Text(
+                                        text = conv.modelName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = { onArchiveToggle(conv) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(if (conv.isArchived) "Restore" else "Archive")
+                            }
                             IconButton(
                                 onClick = { onRename(conv) },
                                 modifier = Modifier.minimumInteractiveComponentSize()

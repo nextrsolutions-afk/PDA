@@ -169,15 +169,21 @@ class DeviceIntegrationManager(private val context: Context) {
     }
 
     fun getLastKnownCoarseLocation(): Result<Pair<Double, Double>> {
-        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
             return Result.failure(SecurityException("Location permission is not granted."))
         }
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             ?: return Result.failure(IllegalStateException("Location service unavailable."))
-        val location = runCatching {
+        val location = try {
             lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
-        }.getOrNull() ?: return Result.failure(IllegalStateException("No recent coarse location cached."))
+        } catch (_: SecurityException) {
+            return Result.failure(SecurityException("Location permission is not granted."))
+        } ?: return Result.failure(IllegalStateException("No recent coarse location cached."))
         return Result.success(location.latitude to location.longitude)
     }
 
@@ -281,6 +287,47 @@ class DeviceIntegrationManager(private val context: Context) {
             "Opened $label in browser"
         }
     }
+
+    fun openWhatsAppChat(phoneOrText: String, prefillText: String = ""): Result<String> = runCatching {
+        val cleanPhone = phoneOrText.filter { it.isDigit() }
+        val uri = if (cleanPhone.length >= 7) {
+            val encodedText = Uri.encode(prefillText)
+            Uri.parse("https://wa.me/$cleanPhone" + if (prefillText.isNotBlank()) "?text=$encodedText" else "")
+        } else {
+            val encoded = Uri.encode(prefillText.ifBlank { phoneOrText })
+            Uri.parse("https://wa.me/?text=$encoded")
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        "Opened WhatsApp chat handoff (user sends manually)."
+    }
+
+    fun openYouTubeSearch(query: String): Result<String> = runCatching {
+        val clean = query.trim().ifBlank { "music" }
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(clean)}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        "Opened YouTube search for \"$clean\"."
+    }
+
+    fun openDialer(phoneNumber: String): Result<String> = runCatching {
+        val clean = phoneNumber.trim()
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(clean)}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        "Opened Phone Dialer with \"$clean\" (not auto-called)."
+    }
+
+    fun isAccessibilityEnabled(): Boolean = ScreenAwarenessHelper.isAccessibilityServiceEnabled(context)
+
+    fun isNotificationListenerEnabled(): Boolean = ScreenAwarenessHelper.isNotificationListenerEnabled(context)
 
     fun takePersistableUriPermission(uri: Uri) {
         runCatching {

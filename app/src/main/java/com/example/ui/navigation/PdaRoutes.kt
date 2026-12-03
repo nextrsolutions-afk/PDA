@@ -9,7 +9,7 @@ sealed interface PdaRoute {
     @Serializable data object Tasks : PdaRoute
     @Serializable data object More : PdaRoute
 
-    // Secondary modules reachable from Home quick actions and More hub
+    // Secondary modules reachable from Home quick actions, chat overflow menu, and More hub
     @Serializable data object Goals : PdaRoute
     @Serializable data object Habits : PdaRoute
     @Serializable data object Notes : PdaRoute
@@ -29,4 +29,14 @@ sealed interface PdaRoute {
     @Serializable data object EditDashboard : PdaRoute
     @Serializable data object GlobalSearch : PdaRoute
     @Serializable data object HelpAbout : PdaRoute
+
+    // New personal assistant workspaces
+    @Serializable data object OfflineSystem : PdaRoute
+    @Serializable data object OfflineMessageQueue : PdaRoute
+    @Serializable data object FocusMode : PdaRoute
+    @Serializable data object DynamicPages : PdaRoute
+    @Serializable data class DynamicPageDetail(val pageId: Long) : PdaRoute
+    @Serializable data object ControlledDev : PdaRoute
+    @Serializable data object PhoneControl : PdaRoute
+    @Serializable data object PermissionsCenter : PdaRoute
 }

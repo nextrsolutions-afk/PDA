@@ -371,15 +371,22 @@ class KnowledgeAndSettingsViewModel(
                 keystoreCrypto.saveSecret(s, secretToken)
                 s
             } else ""
+            val desc = com.example.core.integrations.UniversalPluginRegistry.descriptorFor(kind)
             aiMemoryRepo.saveExternalIntegration(
                 ExternalIntegrationEntity(
                     name = name.trim(),
                     integrationType = kind.name,
-                    baseUrl = endpointUrl.trim().ifBlank { "https://api.github.com" },
+                    baseUrl = endpointUrl.trim().ifBlank { desc.defaultBaseUrl },
                     accountIdentifier = identifier.trim(),
                     secretSlot = slot,
-                    isConnected = true,
-                    lastStatusMessage = "Saved"
+                    isConnected = false,
+                    lastStatusMessage = if (desc.supportsDirectApiKey || secretToken.isNotBlank()) "Saved (Run Test)" else desc.authMethodLabel,
+                    authMethod = desc.authMethodLabel,
+                    scopes = desc.scopes,
+                    documentationUrl = desc.documentationUrl,
+                    pluginVersion = desc.pluginVersion,
+                    connectionStatus = if (secretToken.isNotBlank()) "CONFIGURED" else "WAITING_AUTH",
+                    enabled = true
                 )
             )
             _integrationMessage.value = "Connector \"${name.trim()}\" saved."
@@ -456,6 +463,14 @@ class KnowledgeAndSettingsViewModel(
         viewModelScope.launch { preferencesRepo.updateInAppWakePhrase(enabled) }
     }
 
+    fun updateHelloPdaBackground(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.updateHelloPdaBackgroundEnabled(enabled) }
+    }
+
+    fun updateOfflineMode(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.updateOfflineModeEnabled(enabled) }
+    }
+
     fun updateNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesRepo.updateNotificationsEnabled(enabled) }
     }
@@ -493,9 +508,9 @@ class KnowledgeAndSettingsViewModel(
 
     fun refreshStorageStats(context: Context) {
         viewModelScope.launch(Dispatchers.IO) {
-            val dbFile = context.getDatabasePath("pda_database")
-            val walFile = context.getDatabasePath("pda_database-wal")
-            val shmFile = context.getDatabasePath("pda_database-shm")
+            val dbFile = context.getDatabasePath("pda_database.db")
+            val walFile = context.getDatabasePath("pda_database.db-wal")
+            val shmFile = context.getDatabasePath("pda_database.db-shm")
             val bytes = listOf(dbFile, walFile, shmFile).sumOf { if (it.exists()) it.length() else 0L }
             val kb = bytes / 1024.0
             val label = if (kb >= 1024.0) {

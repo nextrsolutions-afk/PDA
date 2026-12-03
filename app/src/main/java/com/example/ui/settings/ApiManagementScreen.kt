@@ -293,6 +293,45 @@ fun ApiManagementScreen(
                     }
 
                     Spacer(modifier = Modifier.height(PdaSpacing.xs))
+                    val discoveredList = state.discoveredModels[provider.id].orEmpty()
+                    if (discoveredList.isNotEmpty()) {
+                        Text("Discovered Models (tap to select):", style = MaterialTheme.typography.labelSmall)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            discoveredList.take(10).forEach { modelId ->
+                                FilterChip(
+                                    selected = provider.modelName == modelId,
+                                    onClick = {
+                                        viewModel.saveProvider(
+                                            id = provider.id,
+                                            name = provider.name,
+                                            kind = kind,
+                                            baseUrl = provider.baseUrl,
+                                            endpointPath = provider.endpointPath,
+                                            modelName = modelId,
+                                            authMethod = runCatching { AiAuthMethod.valueOf(provider.authMethod) }
+                                                .getOrDefault(AiAuthMethod.BEARER_TOKEN),
+                                            authHeaderName = provider.authHeaderName,
+                                            customHeadersJson = provider.customHeadersJson,
+                                            requestTemplate = provider.requestBodyTemplate,
+                                            responseJsonPath = provider.responseJsonPath,
+                                            timeoutSeconds = provider.timeoutSeconds,
+                                            temperature = provider.temperature,
+                                            maxTokens = provider.maxTokens,
+                                            dailyRequestLimit = provider.dailyRequestLimit,
+                                            enabled = provider.enabled,
+                                            isDefault = provider.isDefault,
+                                            secretInput = ""
+                                        )
+                                    },
+                                    label = { Text(modelId) }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -308,6 +347,13 @@ fun ApiManagementScreen(
                                 Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Text(if (isTesting) " Testing..." else " Test Connection")
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.discoverModels(provider) },
+                            enabled = !isTesting,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("Discover Models")
                         }
                         if (!provider.isDefault && provider.enabled) {
                             OutlinedButton(

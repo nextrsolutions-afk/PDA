@@ -1,0 +1,484 @@
+package com.example.core.offline
+
+import android.app.ActivityManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import com.example.core.focus.FocusModeManager
+import com.example.core.messaging.OfflineMessageQueueManager
+import com.example.data.local.entity.DynamicPageEntity
+import com.example.data.local.entity.MemoryCategory
+import com.example.data.local.entity.MemoryEntity
+import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.QueuedMessageChannel
+import com.example.data.local.entity.RecurrenceType
+import com.example.data.local.entity.ReminderEntity
+import com.example.data.local.entity.ReminderStatus
+import com.example.data.local.entity.TaskEntity
+import com.example.data.local.entity.TaskPriority
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.AiAndMemoryRepository
+import com.example.data.repository.ProductivityRepository
+import kotlinx.coroutines.flow.first
+import java.time.LocalDate
+import java.util.concurrent.TimeUnit
+import kotlin.math.pow
+
+data class OfflineCommandResult(
+    val handled: Boolean,
+    val title: String,
+    val reply: String,
+    val category: String = "LOCAL"
+)
+
+data class OfflineCapabilityStatus(
+    val name: String,
+    val description: String,
+    val status: CapabilityAvailability,
+    val isLocal: Boolean
+)
+
+enum class CapabilityAvailability(val label: String) {
+    AVAILABLE_OFFLINE("Available Offline"),
+    AVAILABLE_ONLINE_ONLY("Online Only"),
+    WAITING_FOR_PERMISSION("Waiting for Permission"),
+    WAITING_FOR_AUTH("Waiting for Auth"),
+    NOT_INSTALLED("Not Installed"),
+    TEMPORARILY_UNAVAILABLE("Temporarily Unavailable")
+}
+
+data class DeviceAiCompatibilityReport(
+    val totalRamMb: Long,
+    val availableStorageMb: Long,
+    val primaryAbi: String,
+    val isArm64: Boolean,
+    val recommendedTier: String,
+    val canRunSmallModel: Boolean,
+    val summary: String,
+    val modelCatalog: List<LocalAiModelOption>
+)
+
+data class LocalAiModelOption(
+    val id: String,
+    val name: String,
+    val sizeMb: Int,
+    val minRamMb: Int,
+    val minStorageMb: Int,
+    val description: String,
+    val downloadUrl: String,
+    val compatible: Boolean,
+    val compatibilityReason: String
+)
+
+object OfflineCapabilityInspector {
+    fun isInternetAvailable(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    fun inspectDeviceAiCompatibility(context: Context): DeviceAiCompatibilityReport {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).coerceAtLeast(1024L)
+
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val availableStorageMb = (stat.availableBytes / (1024L * 1024L)).coerceAtLeast(0L)
+        val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "arm64-v8a" }
+        val isArm64 = primaryAbi.contains("arm64", ignoreCase = true) || primaryAbi.contains("x86_64", ignoreCase = true)
+
+        val candidates = listOf(
+            LocalAiModelOption(
+                id = "qwen2_5_0_5b_q4",
+                name = "Qwen 2.5 0.5B Instruct (Q4_K_M)",
+                sizeMb = 420,
+                minRamMb = 3072,
+                minStorageMb = 900,
+                description = "Ultra-light offline chat & summaries for mobile CPUs (~8–15 tok/s).",
+                downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+                compatible = isArm64 && totalRamMb >= 3072 && availableStorageMb >= 900,
+                compatibilityReason = buildReason(isArm64, totalRamMb, 3072, availableStorageMb, 900)
+            ),
+            LocalAiModelOption(
+                id = "gemma_3_1b_q4",
+                name = "Gemma 3 1B Instruct (Q4_K_M)",
+                sizeMb = 820,
+                minRamMb = 4096,
+                minStorageMb = 1600,
+                description = "Balanced reasoning and drafting; requires 4+ GB RAM and ~1.6 GB free space.",
+                downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT",
+                compatible = isArm64 && totalRamMb >= 4096 && availableStorageMb >= 1600,
+                compatibilityReason = buildReason(isArm64, totalRamMb, 4096, availableStorageMb, 1600)
+            ),
+            LocalAiModelOption(
+                id = "llama_3_2_3b_q4",
+                name = "Llama 3.2 3B Instruct (Q4_K_M)",
+                sizeMb = 2050,
+                minRamMb = 6144,
+                minStorageMb = 3500,
+                description = "Higher quality assistant responses; heavy memory and battery usage on mid-range phones.",
+                downloadUrl = "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF",
+                compatible = isArm64 && totalRamMb >= 6144 && availableStorageMb >= 3500,
+                compatibilityReason = buildReason(isArm64, totalRamMb, 6144, availableStorageMb, 3500)
+            )
+        )
+
+        val canRunSmall = candidates.any { it.compatible }
+        val tier = when {
+            totalRamMb >= 6144 && isArm64 -> "Capable (1B–3B quantized)"
+            totalRamMb >= 4096 && isArm64 -> "Standard (0.5B–1B quantized)"
+            else -> "Basic (Deterministic offline engine recommended)"
+        }
+        val summary = "RAM: ${totalRamMb} MB • Free storage: ${availableStorageMb} MB • ABI: $primaryAbi. " +
+            if (canRunSmall) "On-device quantized models can be downloaded manually with your consent; basic offline commands always run without any model."
+            else "Insufficient RAM/storage or unsupported ABI for local LLMs. PDA's deterministic offline system remains 100% functional."
+
+        return DeviceAiCompatibilityReport(
+            totalRamMb = totalRamMb,
+            availableStorageMb = availableStorageMb,
+            primaryAbi = primaryAbi,
+            isArm64 = isArm64,
+            recommendedTier = tier,
+            canRunSmallModel = canRunSmall,
+            summary = summary,
+            modelCatalog = candidates
+        )
+    }
+
+    private fun buildReason(
+        isArm64: Boolean,
+        ramMb: Long,
+        minRam: Int,
+        storageMb: Long,
+        minStorage: Int
+    ): String = when {
+        !isArm64 -> "Requires 64-bit ARM64/x86_64 ABI"
+        ramMb < minRam -> "Needs ${minRam} MB RAM (detected ${ramMb} MB)"
+        storageMb < minStorage -> "Needs ${minStorage} MB free storage (detected ${storageMb} MB)"
+        else -> "Compatible with this device (manual download required)"
+    }
+}
+
+/**
+ * Deterministic, zero-dependency local command engine so PDA works reliably offline
+ * without requiring cloud APIs or a downloaded local LLM.
+ */
+class OfflineCommandProcessor(
+    private val productivityRepo: ProductivityRepository,
+    private val aiMemoryRepo: AiAndMemoryRepository,
+    private val preferencesRepo: UserPreferencesRepository,
+    private val queueManager: OfflineMessageQueueManager? = null,
+    private val focusModeManager: FocusModeManager? = null
+) {
+
+    suspend fun process(rawInput: String): OfflineCommandResult {
+        val text = rawInput.trim()
+        if (text.isEmpty()) {
+            return OfflineCommandResult(false, "Empty input", "Enter a command or question.")
+        }
+        val lower = text.lowercase()
+
+        // 1. Offline Mode / Focus Mode toggles
+        if (lower.contains("enable offline mode") || lower == "offline mode on" || lower == "go offline") {
+            preferencesRepo.updateOfflineModeEnabled(true)
+            return OfflineCommandResult(true, "Offline Mode Enabled", "PDA is now in dedicated Offline Mode. External AI & API requests are paused.", "SETTINGS")
+        }
+        if (lower.contains("disable offline mode") || lower == "offline mode off" || lower == "go online") {
+            preferencesRepo.updateOfflineModeEnabled(false)
+            return OfflineCommandResult(true, "Offline Mode Disabled", "External requests are permitted again (subject to Privacy Center rules).", "SETTINGS")
+        }
+        if (lower.contains("stop focus") || lower.contains("exit focus") || lower.contains("end focus")) {
+            val msg = focusModeManager?.stopFocusSession()?.message ?: run {
+                preferencesRepo.clearFocusSession()
+                "Focus Mode ended and previous preferences restored."
+            }
+            return OfflineCommandResult(true, "Focus Mode Ended", msg, "FOCUS")
+        }
+        if (lower.contains("focus mode") && (lower.contains("enable") || lower.contains("start"))) {
+            val mins = Regex("(\\d+)\\s*(?:min|minute|minutes|m)\\b").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 30
+            val result = focusModeManager?.startFocusSession(
+                title = "Focus Session",
+                durationMinutes = mins.coerceIn(5, 480),
+                allowedActivities = "Tasks, Notes, Offline Assistant",
+                enableSystemDndIfGranted = true
+            )
+            val msg = result?.message ?: "Focus Mode active for $mins minutes."
+            return OfflineCommandResult(true, "Focus Mode Started", msg, "FOCUS")
+        }
+
+        // 2. Show pending tasks
+        if (lower.contains("pending tasks") || lower.contains("show tasks") || lower.contains("my tasks") || lower == "tasks") {
+            val tasks = productivityRepo.tasks.first().filter { !it.isCompleted }
+            val reply = if (tasks.isEmpty()) {
+                "You have no pending local tasks."
+            } else {
+                "Pending tasks (${tasks.size}):\n" + tasks.take(10).joinToString("\n") {
+                    "• [${it.priority}] ${it.title} (${it.category})"
+                }
+            }
+            return OfflineCommandResult(true, "Local Tasks", reply, "TASKS")
+        }
+
+        // 3. Complete a task
+        if (lower.startsWith("complete task ") || lower.startsWith("finish task ") || lower.startsWith("mark task ")) {
+            val query = text.substringAfter("task ").trim().removeSuffix("done").trim()
+            val match = productivityRepo.tasks.first().firstOrNull {
+                !it.isCompleted && it.title.contains(query, ignoreCase = true)
+            }
+            return if (match != null) {
+                productivityRepo.toggleTaskComplete(match)
+                OfflineCommandResult(true, "Task Completed", "Marked \"${match.title}\" as completed.", "TASKS")
+            } else {
+                OfflineCommandResult(true, "Task Not Found", "No open task matching \"$query\".", "TASKS")
+            }
+        }
+
+        // 4. Create task
+        if (lower.startsWith("create a task") || lower.startsWith("create task") || lower.startsWith("add task")) {
+            val cleaned = text
+                .replace(Regex("(?i)^(create a task|create task|add task)\\s*(for tomorrow|tomorrow|today|to|:)?\\s*"), "")
+                .trim()
+                .ifBlank { "Offline Task" }
+            val daysOffset = if (lower.contains("tomorrow")) 1L else 0L
+            val due = LocalDate.now().plusDays(daysOffset).toEpochDay()
+            productivityRepo.saveTask(
+                TaskEntity(
+                    title = cleaned,
+                    priority = TaskPriority.MEDIUM.name,
+                    category = "Personal",
+                    dueDateEpochDay = due
+                )
+            )
+            val dayLabel = if (daysOffset == 1L) "tomorrow" else "today"
+            return OfflineCommandResult(true, "Task Saved Locally", "Created task \"$cleaned\" due $dayLabel.", "TASKS")
+        }
+
+        // 5. Save note
+        if (lower.startsWith("save this note") || lower.startsWith("create a note") || lower.startsWith("create note") || lower.startsWith("note:")) {
+            val body = text
+                .replace(Regex("(?i)^(save this note|create a note|create note|note)[:\\s]*"), "")
+                .trim()
+            if (body.isBlank()) {
+                return OfflineCommandResult(true, "Note Empty", "Please provide note text after the command.", "NOTES")
+            }
+            val title = body.lineSequence().first().take(42)
+            productivityRepo.saveNote(NoteEntity(title = title, content = body, category = "Offline"))
+            return OfflineCommandResult(true, "Note Saved Locally", "Saved note \"$title\".", "NOTES")
+        }
+
+        // 6. Create reminder
+        if (lower.startsWith("remind me") || lower.startsWith("create a reminder") || lower.startsWith("create reminder")) {
+            val mins = Regex("in\\s+(\\d+)\\s*(?:min|minute|minutes)").find(lower)?.groupValues?.get(1)?.toLongOrNull()
+                ?: if (lower.contains("tomorrow")) 24L * 60L else 30L
+            val title = text
+                .replace(Regex("(?i)^(remind me to|remind me|create a reminder|create reminder)\\s*(later|tomorrow|in \\d+ minutes?)?\\s*"), "")
+                .trim()
+                .ifBlank { "PDA Reminder" }
+            val trigger = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(mins.coerceIn(1L, 525600L))
+            productivityRepo.saveReminder(
+                ReminderEntity(
+                    title = title,
+                    notes = "Created in Offline System",
+                    triggerAtMillis = trigger,
+                    recurrence = RecurrenceType.NONE.name,
+                    status = ReminderStatus.SCHEDULED.name
+                )
+            )
+            return OfflineCommandResult(true, "Reminder Scheduled", "Saved local reminder \"$title\" (${mins}m from now).", "REMINDERS")
+        }
+
+        // 7. Prepare / schedule offline message
+        if (lower.contains("prepare a message") || lower.contains("schedule a message") || lower.contains("schedule this message") || lower.contains("send ") && (lower.contains("whatsapp") || lower.contains("telegram") || lower.contains("sms") || lower.contains("email"))) {
+            val channel = when {
+                lower.contains("whatsapp") -> QueuedMessageChannel.WHATSAPP
+                lower.contains("telegram") -> QueuedMessageChannel.TELEGRAM
+                lower.contains("email") -> QueuedMessageChannel.EMAIL
+                else -> QueuedMessageChannel.SMS
+            }
+            val recipientMatch = Regex("(?i)(?:to|for|send)\\s+([A-Za-z0-9_+@. -]{2,32})").find(text)
+            val recipient = recipientMatch?.groupValues?.get(1)?.trim() ?: "Pending Recipient"
+            val bodyMatch = Regex("(?i)(?:saying|message|:)\\s+(.+)$").find(text)
+            val body = bodyMatch?.groupValues?.get(1)?.trim().orEmpty().ifBlank { text }
+            val scheduleAt = if (lower.contains("tomorrow")) {
+                System.currentTimeMillis() + TimeUnit.HOURS.toMillis(12)
+            } else {
+                System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(1)
+            }
+            val queued = queueManager?.enqueueMessage(
+                channel = channel,
+                recipient = recipient,
+                subject = if (channel == QueuedMessageChannel.EMAIL) "PDA Message" else "",
+                body = body,
+                scheduledAtMillis = scheduleAt,
+                preApproved = false
+            )
+            return if (queued != null) {
+                OfflineCommandResult(
+                    true,
+                    "Queued Locally (${queued.status})",
+                    "Saved ${channel.label} message for \"$recipient\" in Offline Message Queue (status: ${queued.status}). It will NOT be sent until approved and required connectivity/auth are available.",
+                    "QUEUE"
+                )
+            } else {
+                OfflineCommandResult(true, "Queue Unavailable", "Unable to enqueue message.", "QUEUE")
+            }
+        }
+
+        // 8. What do you remember?
+        if (lower.contains("what do you remember") || lower.contains("show memory") || lower.contains("my memories")) {
+            val memories = aiMemoryRepo.getApprovedMemories()
+            val reply = if (memories.isEmpty()) {
+                "No personal memories saved yet."
+            } else {
+                "Approved local memories (${memories.size}):\n" + memories.take(10).joinToString("\n") {
+                    "• [${it.category}] ${it.title}: ${it.content}"
+                }
+            }
+            return OfflineCommandResult(true, "Local Memory", reply, "MEMORY")
+        }
+
+        // 9. Local math calculation
+        if (lower.startsWith("calc ") || lower.startsWith("calculate ") || Regex("^[0-9+\\-*/().\\s^]+$").matches(text)) {
+            val expr = text.replace(Regex("(?i)^(calculate|calc)\\s+"), "").trim()
+            val evaluated = safeEvaluateMath(expr)
+            return if (evaluated != null) {
+                OfflineCommandResult(true, "Offline Calculator", "$expr = $evaluated", "CALCULATOR")
+            } else {
+                OfflineCommandResult(true, "Calculator Error", "Could not parse expression \"$expr\".", "CALCULATOR")
+            }
+        }
+
+        // 10. Local search across PDA records
+        if (lower.startsWith("search ") || lower.startsWith("find ")) {
+            val query = text.replace(Regex("(?i)^(search local|search|find)\\s+"), "").trim()
+            val results = searchLocalRecords(query)
+            return OfflineCommandResult(true, "Local Search: \"$query\"", results, "SEARCH")
+        }
+
+        return OfflineCommandResult(
+            handled = false,
+            title = "Offline Command Processor",
+            reply = "Offline mode supports local commands such as:\n" +
+                "• \"Create a task for tomorrow to review notes\"\n" +
+                "• \"Save this note: Meeting summary\"\n" +
+                "• \"Show my pending tasks\"\n" +
+                "• \"Remind me in 30 minutes to call Ali\"\n" +
+                "• \"Prepare a message to Ali saying I will call tomorrow\"\n" +
+                "• \"Calculate (1250 * 4) + 300\"\n" +
+                "• \"Search local project\"\n" +
+                "• \"What do you remember?\"",
+            category = "HELP"
+        )
+    }
+
+    suspend fun searchLocalRecords(query: String): String {
+        val q = query.trim()
+        if (q.isEmpty()) return "Enter a search keyword."
+        val tasks = productivityRepo.tasks.first().filter {
+            it.title.contains(q, true) || it.description.contains(q, true)
+        }
+        val notes = productivityRepo.notes.first().filter {
+            it.title.contains(q, true) || it.content.contains(q, true)
+        }
+        val memories = aiMemoryRepo.getApprovedMemories().filter {
+            it.title.contains(q, true) || it.content.contains(q, true)
+        }
+        val docs = aiMemoryRepo.getKnowledgeDocumentsSync().filter {
+            it.title.contains(q, true) || it.extractedText.contains(q, true)
+        }
+        val pages = aiMemoryRepo.getDynamicPagesSync().filter {
+            it.title.contains(q, true) || it.description.contains(q, true)
+        }
+        val lines = mutableListOf<String>()
+        tasks.take(4).forEach { lines += "• [Task] ${it.title}" }
+        notes.take(4).forEach { lines += "• [Note] ${it.title}" }
+        memories.take(4).forEach { lines += "• [Memory] ${it.title}: ${it.content.take(60)}" }
+        docs.take(4).forEach { lines += "• [Document] ${it.title} (${it.pageCount}p)" }
+        pages.take(3).forEach { lines += "• [Page] ${it.title}" }
+        return if (lines.isEmpty()) "No local records matched \"$q\"." else lines.joinToString("\n")
+    }
+
+    companion object {
+        fun safeEvaluateMath(expr: String): Double? {
+            val cleaned = expr.replace(" ", "")
+            if (cleaned.isEmpty() || !cleaned.all { it.isDigit() || it in "+-*/().^" }) return null
+            return runCatching { MathParser(cleaned).parse() }.getOrNull()
+        }
+    }
+
+    private class MathParser(private val s: String) {
+        private var pos = -1
+        private var ch = 0
+
+        private fun nextChar() {
+            pos++
+            ch = if (pos < s.length) s[pos].code else -1
+        }
+
+        private fun eat(charToEat: Int): Boolean {
+            while (ch == ' '.code) nextChar()
+            if (ch == charToEat) {
+                nextChar()
+                return true
+            }
+            return false
+        }
+
+        fun parse(): Double {
+            nextChar()
+            val x = parseExpression()
+            if (pos < s.length) throw IllegalArgumentException("Unexpected char")
+            return x
+        }
+
+        private fun parseExpression(): Double {
+            var x = parseTerm()
+            while (true) {
+                x = when {
+                    eat('+'.code) -> x + parseTerm()
+                    eat('-'.code) -> x - parseTerm()
+                    else -> return x
+                }
+            }
+        }
+
+        private fun parseTerm(): Double {
+            var x = parseFactor()
+            while (true) {
+                x = when {
+                    eat('*'.code) -> x * parseFactor()
+                    eat('/'.code) -> {
+                        val d = parseFactor()
+                        if (d == 0.0) throw ArithmeticException("Divide by zero")
+                        x / d
+                    }
+                    else -> return x
+                }
+            }
+        }
+
+        private fun parseFactor(): Double {
+            if (eat('+'.code)) return parseFactor()
+            if (eat('-'.code)) return -parseFactor()
+            var x: Double
+            val startPos = pos
+            if (eat('('.code)) {
+                x = parseExpression()
+                if (!eat(')'.code)) throw IllegalArgumentException("Missing ')'")
+            } else if ((ch in '0'.code..'9'.code) || ch == '.'.code) {
+                while ((ch in '0'.code..'9'.code) || ch == '.'.code) nextChar()
+                x = s.substring(startPos, pos).toDouble()
+            } else {
+                throw IllegalArgumentException("Unexpected char")
+            }
+            if (eat('^'.code)) x = x.pow(parseFactor())
+            return x
+        }
+    }
+}

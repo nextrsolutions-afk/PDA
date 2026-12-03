@@ -143,20 +143,31 @@ data class UserPreferences(
     val autoApproveMediumRiskTools: Boolean = false,
     val emergencyAutomationShutdown: Boolean = false,
     val modelRouting: ModelRoutingConfig = ModelRoutingConfig(),
+    val offlineModeEnabled: Boolean = false,
+    val focusModeActive: Boolean = false,
+    val focusModeTitle: String = "Deep Focus",
+    val focusModeEndMillis: Long = 0L,
+    val focusModeAllowedActivities: String = "Tasks, Notes, Offline Assistant",
+    val focusModePreviousInterruptionFilter: Int = -1,
+    val helloPdaBackgroundEnabled: Boolean = false,
+    val selectedLocalAiModelId: String = "",
     val dashboardWidgets: List<DashboardWidgetConfig> = defaultDashboardWidgets()
 ) {
     fun isExternalAiPermitted(): Boolean =
-        !masterExternalLockdown &&
+        !offlineModeEnabled &&
+            !masterExternalLockdown &&
             privacyMode != PrivacyMode.LOCAL_PRIVATE &&
             privacyCategories.allowExternalAi
 
     fun isExternalSearchPermitted(): Boolean =
-        !masterExternalLockdown &&
+        !offlineModeEnabled &&
+            !masterExternalLockdown &&
             privacyMode != PrivacyMode.LOCAL_PRIVATE &&
             privacyCategories.allowExternalSearch
 
     fun isExternalIntegrationPermitted(): Boolean =
-        !masterExternalLockdown &&
+        !offlineModeEnabled &&
+            !masterExternalLockdown &&
             privacyMode != PrivacyMode.LOCAL_PRIVATE &&
             privacyCategories.allowExternalIntegrations
 
@@ -200,6 +211,14 @@ class UserPreferencesRepository(context: Context) {
         val EMERGENCY_AUTOMATION_SHUTDOWN = booleanPreferencesKey("emergency_automation_shutdown")
         val MODEL_ROUTING = stringPreferencesKey("model_routing")
         val DEFAULT_CHAT_PROVIDER_ID = longPreferencesKey("default_chat_provider_id")
+        val OFFLINE_MODE_ENABLED = booleanPreferencesKey("offline_mode_enabled")
+        val FOCUS_MODE_ACTIVE = booleanPreferencesKey("focus_mode_active")
+        val FOCUS_MODE_TITLE = stringPreferencesKey("focus_mode_title")
+        val FOCUS_MODE_END_MILLIS = longPreferencesKey("focus_mode_end_millis")
+        val FOCUS_MODE_ALLOWED = stringPreferencesKey("focus_mode_allowed")
+        val FOCUS_MODE_PREV_FILTER = androidx.datastore.preferences.core.intPreferencesKey("focus_mode_prev_filter")
+        val HELLO_PDA_BG_ENABLED = booleanPreferencesKey("hello_pda_bg_enabled")
+        val SELECTED_LOCAL_MODEL_ID = stringPreferencesKey("selected_local_model_id")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { prefs ->
@@ -252,6 +271,14 @@ class UserPreferencesRepository(context: Context) {
             autoApproveMediumRiskTools = prefs[Keys.AUTO_APPROVE_MEDIUM_RISK] ?: false,
             emergencyAutomationShutdown = prefs[Keys.EMERGENCY_AUTOMATION_SHUTDOWN] ?: false,
             modelRouting = parsedRouting,
+            offlineModeEnabled = prefs[Keys.OFFLINE_MODE_ENABLED] ?: false,
+            focusModeActive = prefs[Keys.FOCUS_MODE_ACTIVE] ?: false,
+            focusModeTitle = prefs[Keys.FOCUS_MODE_TITLE] ?: "Deep Focus",
+            focusModeEndMillis = prefs[Keys.FOCUS_MODE_END_MILLIS] ?: 0L,
+            focusModeAllowedActivities = prefs[Keys.FOCUS_MODE_ALLOWED] ?: "Tasks, Notes, Offline Assistant",
+            focusModePreviousInterruptionFilter = prefs[Keys.FOCUS_MODE_PREV_FILTER] ?: -1,
+            helloPdaBackgroundEnabled = prefs[Keys.HELLO_PDA_BG_ENABLED] ?: false,
+            selectedLocalAiModelId = prefs[Keys.SELECTED_LOCAL_MODEL_ID] ?: "",
             dashboardWidgets = parsedWidgets
         )
     }
@@ -285,6 +312,41 @@ class UserPreferencesRepository(context: Context) {
 
     suspend fun updateInAppWakePhrase(enabled: Boolean) {
         dataStore.edit { it[Keys.IN_APP_WAKE_PHRASE] = enabled }
+    }
+
+    suspend fun updateHelloPdaBackgroundEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.HELLO_PDA_BG_ENABLED] = enabled }
+    }
+
+    suspend fun updateOfflineModeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.OFFLINE_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun updateSelectedLocalAiModelId(modelId: String) {
+        dataStore.edit { it[Keys.SELECTED_LOCAL_MODEL_ID] = modelId }
+    }
+
+    suspend fun startFocusSession(
+        title: String,
+        endMillis: Long,
+        allowedActivities: String,
+        previousInterruptionFilter: Int
+    ) {
+        dataStore.edit {
+            it[Keys.FOCUS_MODE_ACTIVE] = true
+            it[Keys.FOCUS_MODE_TITLE] = title.ifBlank { "Deep Focus" }
+            it[Keys.FOCUS_MODE_END_MILLIS] = endMillis
+            it[Keys.FOCUS_MODE_ALLOWED] = allowedActivities
+            it[Keys.FOCUS_MODE_PREV_FILTER] = previousInterruptionFilter
+        }
+    }
+
+    suspend fun clearFocusSession() {
+        dataStore.edit {
+            it[Keys.FOCUS_MODE_ACTIVE] = false
+            it[Keys.FOCUS_MODE_END_MILLIS] = 0L
+            it[Keys.FOCUS_MODE_PREV_FILTER] = -1
+        }
     }
 
     suspend fun updateNotificationsEnabled(enabled: Boolean) {

@@ -1,0 +1,249 @@
+package com.example.core.voice
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+object HelloPdaBus {
+    private val _isRunning = MutableStateFlow(false)
+    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    private val _lastHeardPhrase = MutableStateFlow("")
+    val lastHeardPhrase: StateFlow<String> = _lastHeardPhrase.asStateFlow()
+
+    private val _statusText = MutableStateFlow("Inactive")
+    val statusText: StateFlow<String> = _statusText.asStateFlow()
+
+    private val _wakeCommands = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val wakeCommands: SharedFlow<String> = _wakeCommands.asSharedFlow()
+
+    internal fun updateRunning(running: Boolean, status: String) {
+        _isRunning.value = running
+        _statusText.value = status
+    }
+
+    internal fun emitWakeCommand(transcript: String) {
+        _lastHeardPhrase.value = transcript
+        _wakeCommands.tryEmit(transcript)
+    }
+
+    internal fun updateHeard(text: String) {
+        _lastHeardPhrase.value = text
+    }
+}
+
+/**
+ * Explicit opt-in Foreground Service (microphone type) that listens for "Hello PDA"
+ * while displaying a persistent notification with a one-tap Stop action.
+ */
+class HelloPdaWakeService : Service() {
+
+    private var speechRecognizer: SpeechRecognizer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var shouldKeepListening = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopWakeService()
+            return START_NOT_STICKY
+        }
+
+        val hasAudio = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasAudio) {
+            HelloPdaBus.updateRunning(false, "Microphone permission required")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            HelloPdaBus.updateRunning(false, "SpeechRecognizer unavailable on this device")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        startForeground(NOTIFICATION_ID, buildNotification())
+        shouldKeepListening = true
+        HelloPdaBus.updateRunning(true, "Listening for \"Hello PDA\"")
+        mainHandler.post { startRecognitionCycle() }
+        return START_STICKY
+    }
+
+    private fun startRecognitionCycle() {
+        if (!shouldKeepListening) return
+        runCatching {
+            speechRecognizer?.destroy()
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = recognizer
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (partial.isNotBlank()) HelloPdaBus.updateHeard(partial)
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    handleSpokenPhrase(spoken)
+                    scheduleNextCycle(350L)
+                }
+
+                override fun onError(error: Int) {
+                    scheduleNextCycle(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 600L)
+                }
+            })
+
+            val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            recognizer.startListening(recIntent)
+        }.onFailure {
+            HelloPdaBus.updateRunning(false, it.localizedMessage ?: "Voice listener error")
+            stopWakeService()
+        }
+    }
+
+    private fun handleSpokenPhrase(spoken: String) {
+        if (spoken.isBlank()) return
+        HelloPdaBus.updateHeard(spoken)
+        val lower = spoken.lowercase()
+        val triggers = listOf("hello pda", "hey pda", "hi pda")
+        val matched = triggers.firstOrNull { it in lower } ?: return
+        val after = lower.substringAfter(matched).trim()
+        val command = if (after.isNotBlank()) {
+            val idx = lower.indexOf(matched) + matched.length
+            spoken.substring(idx).trim()
+        } else {
+            "Hello PDA"
+        }
+        HelloPdaBus.emitWakeCommand(command)
+        val launch = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_WAKE_COMMAND, command)
+        }
+        runCatching { startActivity(launch) }
+    }
+
+    private fun scheduleNextCycle(delayMs: Long) {
+        if (!shouldKeepListening) return
+        mainHandler.postDelayed({ startRecognitionCycle() }, delayMs)
+    }
+
+    private fun stopWakeService() {
+        shouldKeepListening = false
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.post {
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = null
+        }
+        HelloPdaBus.updateRunning(false, "Stopped")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        shouldKeepListening = false
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
+        HelloPdaBus.updateRunning(false, "Stopped")
+        super.onDestroy()
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "PDA Wake Listener",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Persistent notification shown while Hello PDA background microphone listener is active."
+            }
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            501,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            502,
+            Intent(this, HelloPdaWakeService::class.java).apply { action = ACTION_STOP },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Hello PDA Listener Active")
+            .setContentText("Microphone listening for \"Hello PDA\". Tap Stop to disable.")
+            .setContentIntent(openIntent)
+            .addAction(0, "Stop", stopIntent)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "pda_wake_service_channel"
+        const val NOTIFICATION_ID = 7701
+        const val ACTION_STOP = "com.example.action.STOP_HELLO_PDA"
+        const val EXTRA_WAKE_COMMAND = "extra_wake_command"
+
+        fun start(context: Context) {
+            val intent = Intent(context, HelloPdaWakeService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, HelloPdaWakeService::class.java).apply { action = ACTION_STOP }
+            context.startService(intent)
+        }
+    }
+}

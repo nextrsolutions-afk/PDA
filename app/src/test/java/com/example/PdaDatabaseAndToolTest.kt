@@ -24,6 +24,9 @@ import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AiProviderKind
 import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.MemoryCategory
+import com.example.data.local.entity.QueuedMessageChannel
+import com.example.data.local.entity.QueuedMessageEntity
+import com.example.data.local.entity.QueuedMessageStatus
 import com.example.data.local.entity.RecurrenceType
 import com.example.data.local.entity.TaskEntity
 import com.example.data.preferences.ModelRoutingConfig
@@ -299,5 +302,77 @@ class PdaDatabaseAndToolTest {
         }
         openHelper.close()
         dbFile.delete()
+    }
+
+    @Test
+    fun roomMigration2To3_preservesConversationsAndCreatesV3Tables() = runTest {
+        val dbFile = File(context.cacheDir, "migration_v2_to_v3_test.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val helper = object : SQLiteOpenHelper(context, dbFile.absolutePath, null, 2) {
+            override fun onCreate(sqlDb: SQLiteDatabase) {
+                sqlDb.execSQL("CREATE TABLE IF NOT EXISTS conversations (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, title TEXT NOT NULL, languageCode TEXT NOT NULL, createdAtMillis INTEGER NOT NULL, updatedAtMillis INTEGER NOT NULL)")
+                sqlDb.execSQL("CREATE TABLE IF NOT EXISTS external_integrations (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, integrationType TEXT NOT NULL, baseUrl TEXT NOT NULL, accountIdentifier TEXT NOT NULL, secretSlot TEXT NOT NULL, isConnected INTEGER NOT NULL, lastTestedAtMillis INTEGER, lastStatusMessage TEXT NOT NULL)")
+                sqlDb.execSQL("INSERT INTO conversations (title, languageCode, createdAtMillis, updatedAtMillis) VALUES ('Legacy Chat', 'ENGLISH', 1000, 1000)")
+                sqlDb.execSQL("INSERT INTO external_integrations (name, integrationType, baseUrl, accountIdentifier, secretSlot, isConnected, lastTestedAtMillis, lastStatusMessage) VALUES ('Webhook', 'WEBHOOK', 'https://example.com', 'acct', 'slot1', 1, 1000, 'OK')")
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        helper.writableDatabase.close()
+
+        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbFile.absolutePath)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(3) {
+                    override fun onCreate(db: SupportSQLiteDatabase) = Unit
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                        PdaDatabase.MIGRATION_2_3.migrate(db)
+                    }
+                })
+                .build()
+        )
+        val migratedDb = openHelper.writableDatabase
+        migratedDb.query("SELECT title, isArchived FROM conversations").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Legacy Chat", c.getString(0))
+            assertEquals(0, c.getInt(1))
+        }
+        listOf("queued_messages", "dynamic_pages", "dynamic_page_records", "permission_policies").forEach { table ->
+            migratedDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name='$table'").use { c ->
+                assertTrue("Expected table $table to exist", c.moveToFirst())
+            }
+        }
+        openHelper.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun conversationProviderIsolation_andQueuedMessageIdempotencyWork() = runTest {
+        val convA = aiRepo.createConversation("Chat A", "ENGLISH", providerId = 10L, modelName = "model-a")
+        val convB = aiRepo.createConversation("Chat B", "ENGLISH", providerId = 20L, modelName = "model-b")
+        aiRepo.updateConversationProvider(convA, providerId = 99L, modelName = "model-override")
+        assertEquals(99L, aiRepo.getConversationById(convA)?.providerId)
+        assertEquals(20L, aiRepo.getConversationById(convB)?.providerId)
+
+        aiRepo.setConversationArchived(convB, true)
+        assertEquals(1, aiRepo.conversations.first().size)
+        assertEquals(1, aiRepo.archivedConversations.first().size)
+
+        val msg = QueuedMessageEntity(
+            idempotencyKey = "unique-key-1",
+            channel = QueuedMessageChannel.SMS.name,
+            recipient = "03001234567",
+            subject = "",
+            body = "Reminder",
+            scheduledAtMillis = 1000L,
+            status = QueuedMessageStatus.PENDING.name,
+            preApproved = true,
+            requiresFinalConfirmation = false
+        )
+        val firstId = aiRepo.enqueueMessage(msg)
+        val secondId = aiRepo.enqueueMessage(msg)
+        assertEquals(firstId, secondId)
+        assertEquals(1, aiRepo.getQueuedMessagesSync().size)
     }
 }

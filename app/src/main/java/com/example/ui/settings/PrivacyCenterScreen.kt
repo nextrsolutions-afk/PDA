@@ -45,6 +45,7 @@ import com.example.ui.components.PdaSecondaryButton
 import com.example.ui.components.PdaSectionHeader
 import com.example.ui.components.PdaStatusChip
 import com.example.ui.components.PdaSwitchRow
+import com.example.ui.navigation.PdaRoute
 import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaSpacing
 import kotlinx.coroutines.launch
@@ -55,6 +56,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun PrivacyCenterScreen(
     viewModel: PrivacyAndApiViewModel,
+    onNavigate: ((PdaRoute) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -276,6 +278,13 @@ fun PrivacyCenterScreen(
                     PdaDestructiveButton(
                         label = "Clear Memories",
                         onClick = { confirmClearMemories = true }
+                    )
+                }
+                if (onNavigate != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    PdaSecondaryButton(
+                        label = "4-Tier Permissions Center (${state.permissionPolicies.size})",
+                        onClick = { onNavigate(PdaRoute.PermissionsCenter) }
                     )
                 }
             }

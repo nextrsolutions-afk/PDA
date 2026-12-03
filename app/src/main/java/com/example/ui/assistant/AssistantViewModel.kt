@@ -14,9 +14,16 @@ import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
 import com.example.core.knowledge.KnowledgeDocumentExtractor
+import com.example.core.offline.OfflineCapabilityInspector
+import com.example.core.offline.OfflineCommandProcessor
+import com.example.core.security.KeystoreCryptoManager
+import com.example.core.voice.HelloPdaBus
 import com.example.core.voice.VoiceController
 import com.example.core.voice.VoiceState
+import com.example.data.local.entity.AiAuthMethod
 import com.example.data.local.entity.AiProviderConfigEntity
+import com.example.data.local.entity.AiProviderKind
+import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.ReminderStatus
@@ -60,10 +67,19 @@ data class PendingToolAction(
     val isResolved: Boolean = false
 )
 
+data class ProviderKeyPromptRequest(
+    val providerName: String,
+    val kind: AiProviderKind,
+    val modelName: String,
+    val baseUrl: String
+)
+
 data class AssistantUiState(
     val preferences: UserPreferences = UserPreferences(),
     val conversations: List<ConversationEntity> = emptyList(),
+    val archivedConversations: List<ConversationEntity> = emptyList(),
     val activeConversationId: Long? = null,
+    val activeConversationProviderId: Long? = null,
     val messages: List<ChatMessageEntity> = emptyList(),
     val isTemporaryMode: Boolean = false,
     val availableProviders: List<AiProviderConfigEntity> = emptyList(),
@@ -78,35 +94,46 @@ data class AssistantUiState(
     val attachedLabel: String? = null,
     val attachedContextText: String? = null,
     val attachmentError: String? = null,
-    val messageFeedback: Map<Long, Boolean> = emptyMap()
+    val messageFeedback: Map<Long, Boolean> = emptyMap(),
+    val providerKeyPrompt: ProviderKeyPromptRequest? = null,
+    val showArchivedHistory: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AssistantViewModel(
+    private val appContext: Context? = null,
     private val aiProvider: AiProvider,
     private val toolRegistry: AgentToolRegistry,
     private val aiMemoryRepo: AiAndMemoryRepository,
     private val productivityRepo: ProductivityRepository,
     private val lifeModulesRepo: LifeModulesRepository,
     private val preferencesRepo: UserPreferencesRepository,
-    val voiceController: VoiceController
+    val voiceController: VoiceController,
+    private val offlineCommandProcessor: OfflineCommandProcessor? = null,
+    private val keystoreCrypto: KeystoreCryptoManager? = null
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val ephemeralIdGen = AtomicLong(-10L)
 
+    // Cold-start intentionally opens in a blank new chat (activeConversationId = null)
     private val _activeConversationId = MutableStateFlow<Long?>(null)
+    private val _pendingNewChatProviderId = MutableStateFlow<Long?>(null)
     private val _isTemporaryMode = MutableStateFlow(false)
     private val _ephemeralMessages = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
     private val _generationState = MutableStateFlow<GenerationUiState>(GenerationUiState.Idle)
     private val _searchQuery = MutableStateFlow("")
+    private val _showArchivedHistory = MutableStateFlow(false)
     private val _pendingTools = MutableStateFlow<Map<Long, PendingToolAction>>(emptyMap())
     private val _lastFailedPrompt = MutableStateFlow<String?>(null)
     private val _attachedLabel = MutableStateFlow<String?>(null)
     private val _attachedContextText = MutableStateFlow<String?>(null)
     private val _attachmentError = MutableStateFlow<String?>(null)
     private val _messageFeedback = MutableStateFlow<Map<Long, Boolean>>(emptyMap())
+    private val _providerKeyPrompt = MutableStateFlow<ProviderKeyPromptRequest?>(null)
     private var activeGenerationJob: Job? = null
+    private var lastWakeCommandText: String = ""
+    private var lastWakeCommandAtMillis: Long = 0L
 
     private val activeMessagesFlow = combine(_isTemporaryMode, _activeConversationId, _ephemeralMessages) { temp, id, ephem ->
         Triple(temp, id, ephem)
@@ -127,11 +154,20 @@ class AssistantViewModel(
     private val baseFlow = combine(
         preferencesRepo.preferencesFlow,
         aiMemoryRepo.conversations,
+        aiMemoryRepo.archivedConversations,
         _activeConversationId,
         activeMessagesFlow,
         _generationState
-    ) { prefs, convs, activeId, msgs, genState ->
-        BaseBundle(prefs, convs, activeId, msgs, genState)
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        BaseBundle(
+            prefs = arr[0] as UserPreferences,
+            conversations = arr[1] as List<ConversationEntity>,
+            archived = arr[2] as List<ConversationEntity>,
+            activeId = arr[3] as Long?,
+            messages = arr[4] as List<ChatMessageEntity>,
+            genState = arr[5] as GenerationUiState
+        )
     }
 
     private val extrasFlow = combine(
@@ -139,18 +175,30 @@ class AssistantViewModel(
         aiMemoryRepo.aiProviders,
         _searchQuery,
         _pendingTools,
-        _lastFailedPrompt
-    ) { temp, providers, query, pending, failed ->
-        ExtrasBundle(temp, providers, query, pending, failed)
+        _lastFailedPrompt,
+        _pendingNewChatProviderId,
+        _showArchivedHistory
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        ExtrasBundle(
+            isTemp = arr[0] as Boolean,
+            providers = arr[1] as List<AiProviderConfigEntity>,
+            query = arr[2] as String,
+            pending = arr[3] as Map<Long, PendingToolAction>,
+            failed = arr[4] as String?,
+            pendingProviderId = arr[5] as Long?,
+            showArchived = arr[6] as Boolean
+        )
     }
 
     private val composerExtrasFlow = combine(
         _attachedLabel,
         _attachedContextText,
         _attachmentError,
-        _messageFeedback
-    ) { label, ctx, err, feedback ->
-        ComposerExtrasBundle(label, ctx, err, feedback)
+        _messageFeedback,
+        _providerKeyPrompt
+    ) { label, ctx, err, feedback, keyPrompt ->
+        ComposerExtrasBundle(label, ctx, err, feedback, keyPrompt)
     }
 
     val uiState: StateFlow<AssistantUiState> = combine(
@@ -164,20 +212,36 @@ class AssistantViewModel(
         } else {
             base.conversations.filter { it.title.contains(ext.query, ignoreCase = true) }
         }
-        val enabledProviders = ext.providers.filter { it.enabled }
-        val activeProviderLabel = if (!base.prefs.isExternalAiPermitted()) {
-            "Local Private Mode (AI Off)"
+        val filteredArchived = if (ext.query.isBlank()) {
+            base.archived
         } else {
-            val selected = enabledProviders.firstOrNull { it.id == base.prefs.modelRouting.chatProviderId }
-                ?: enabledProviders.firstOrNull { it.isDefault }
-                ?: enabledProviders.firstOrNull()
-            selected?.let { "${it.name} (${it.modelName})" } ?: aiProvider.providerName
+            base.archived.filter { it.title.contains(ext.query, ignoreCase = true) }
+        }
+        val enabledProviders = ext.providers.filter { it.enabled }
+        val activeConv = (base.conversations + base.archived).firstOrNull { it.id == base.activeId }
+        val effectiveConvProviderId = activeConv?.providerId ?: ext.pendingProviderId
+
+        val activeProviderLabel = when {
+            base.prefs.offlineModeEnabled -> "Offline System (Local Engine)"
+            !base.prefs.isExternalAiPermitted() -> "Local Private Mode (AI Off)"
+            else -> {
+                val convPreferred = effectiveConvProviderId?.let { pid ->
+                    enabledProviders.firstOrNull { it.id == pid }
+                }
+                val selected = convPreferred
+                    ?: enabledProviders.firstOrNull { it.id == base.prefs.modelRouting.chatProviderId }
+                    ?: enabledProviders.firstOrNull { it.isDefault }
+                    ?: enabledProviders.firstOrNull()
+                selected?.let { "${it.name} (${it.modelName})" } ?: aiProvider.providerName
+            }
         }
 
         AssistantUiState(
             preferences = base.prefs,
             conversations = filteredConvs,
+            archivedConversations = filteredArchived,
             activeConversationId = base.activeId,
+            activeConversationProviderId = effectiveConvProviderId,
             messages = base.messages,
             isTemporaryMode = ext.isTemp,
             availableProviders = enabledProviders,
@@ -192,7 +256,9 @@ class AssistantViewModel(
             attachedLabel = composer.attachedLabel,
             attachedContextText = composer.attachedContextText,
             attachmentError = composer.attachmentError,
-            messageFeedback = composer.messageFeedback
+            messageFeedback = composer.messageFeedback,
+            providerKeyPrompt = composer.providerKeyPrompt,
+            showArchivedHistory = ext.showArchived
         )
     }.stateIn(
         scope = viewModelScope,
@@ -202,22 +268,35 @@ class AssistantViewModel(
 
     init {
         viewModelScope.launch {
-            val convs = aiMemoryRepo.conversations.first()
-            if (convs.isNotEmpty() && _activeConversationId.value == null) {
-                _activeConversationId.value = convs.first().id
+            HelloPdaBus.wakeCommands.collect { command ->
+                handleWakeCommand(command)
             }
         }
+    }
+
+    fun handleWakeCommand(command: String) {
+        val clean = command.trim()
+        if (clean.isEmpty() || clean == "Hello PDA") return
+        val now = System.currentTimeMillis()
+        if (clean == lastWakeCommandText && (now - lastWakeCommandAtMillis) < 2500L) {
+            return
+        }
+        lastWakeCommandText = clean
+        lastWakeCommandAtMillis = now
+        sendMessage(clean, speakResponse = true)
     }
 
     fun selectConversation(id: Long) {
         _isTemporaryMode.value = false
         _activeConversationId.value = id
+        _pendingNewChatProviderId.value = null
         _generationState.value = GenerationUiState.Idle
     }
 
     fun startNewConversation() {
         _ephemeralMessages.value = emptyList()
         _activeConversationId.value = null
+        _pendingNewChatProviderId.value = null
         _generationState.value = GenerationUiState.Idle
         _lastFailedPrompt.value = null
     }
@@ -230,11 +309,33 @@ class AssistantViewModel(
         _lastFailedPrompt.value = null
     }
 
+    /**
+     * Switches the AI provider ONLY for the current conversation (preserving context),
+     * falling back cleanly if the provider was removed/disabled later.
+     */
     fun selectChatProvider(providerId: Long) {
         viewModelScope.launch {
-            val currentRouting = preferencesRepo.preferencesFlow.first().modelRouting
-            preferencesRepo.updateModelRouting(currentRouting.copy(chatProviderId = providerId))
+            val provider = aiMemoryRepo.getAiProviderById(providerId) ?: return@launch
+            val activeId = _activeConversationId.value
+            if (activeId == null) {
+                _pendingNewChatProviderId.value = providerId
+            } else {
+                aiMemoryRepo.updateConversationProvider(activeId, providerId, provider.modelName)
+            }
         }
+    }
+
+    fun setConversationArchived(id: Long, archived: Boolean) {
+        viewModelScope.launch {
+            aiMemoryRepo.setConversationArchived(id, archived)
+            if (archived && _activeConversationId.value == id) {
+                _activeConversationId.value = null
+            }
+        }
+    }
+
+    fun toggleShowArchivedHistory(show: Boolean) {
+        _showArchivedHistory.value = show
     }
 
     fun updateSearchQuery(query: String) {
@@ -249,14 +350,66 @@ class AssistantViewModel(
         viewModelScope.launch {
             aiMemoryRepo.deleteConversation(id)
             if (_activeConversationId.value == id) {
-                val remaining = aiMemoryRepo.conversations.first()
-                _activeConversationId.value = remaining.firstOrNull()?.id
+                _activeConversationId.value = null
             }
         }
     }
 
     fun setLanguage(language: AssistantLanguage) {
         viewModelScope.launch { preferencesRepo.updateLanguage(language) }
+    }
+
+    fun toggleOfflineMode(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.updateOfflineModeEnabled(enabled) }
+    }
+
+    fun dismissProviderKeyPrompt() {
+        _providerKeyPrompt.value = null
+    }
+
+    fun saveConversationalProviderKey(
+        name: String,
+        kind: AiProviderKind,
+        modelName: String,
+        baseUrl: String,
+        apiKey: String
+    ) {
+        val crypto = keystoreCrypto ?: return
+        if (name.isBlank() || modelName.isBlank()) return
+        viewModelScope.launch {
+            val slot = if (apiKey.isNotBlank()) {
+                KeystoreCryptoManager.providerSlot(System.currentTimeMillis()).also {
+                    crypto.saveSecret(it, apiKey)
+                }
+            } else ""
+            val savedId = aiMemoryRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = name.trim(),
+                    providerType = kind.name,
+                    baseUrl = baseUrl.trim().trimEnd('/'),
+                    endpointPath = if (kind == AiProviderKind.OPENAI_COMPATIBLE) "/chat/completions" else "",
+                    authMethod = if (kind == AiProviderKind.GEMINI_REST) AiAuthMethod.API_KEY_HEADER.name else AiAuthMethod.BEARER_TOKEN.name,
+                    authHeaderName = if (kind == AiProviderKind.GEMINI_REST) "x-goog-api-key" else "Authorization",
+                    modelName = modelName.trim(),
+                    requestFormat = if (kind == AiProviderKind.GEMINI_REST) AiRequestFormat.GEMINI_GENERATE_CONTENT.name else AiRequestFormat.OPENAI_CHAT.name,
+                    apiKeySlot = slot,
+                    enabled = true,
+                    isDefault = false
+                )
+            )
+            selectChatProvider(savedId)
+            _providerKeyPrompt.value = null
+            val convId = _activeConversationId.value
+            if (convId != null) {
+                aiMemoryRepo.addMessage(
+                    ChatMessageEntity(
+                        conversationId = convId,
+                        role = "SYSTEM_TOOL",
+                        content = "✓ Securely stored API credentials for \"$name\" in Android Keystore and switched this chat to it."
+                    )
+                )
+            }
+        }
     }
 
     fun stopGeneration() {
@@ -339,6 +492,8 @@ class AssistantViewModel(
             try {
                 val prefs = preferencesRepo.preferencesFlow.first()
                 val temporary = _isTemporaryMode.value
+                val convProviderId = _activeConversationId.value?.let { aiMemoryRepo.getConversationById(it)?.providerId }
+                    ?: _pendingNewChatProviderId.value
                 val historyBefore = if (prefs.privacyCategories.shareConversationsWithAi) {
                     currentMessages.take(lastUserIdx)
                 } else emptyList()
@@ -349,6 +504,7 @@ class AssistantViewModel(
                     history = historyBefore,
                     userMessage = lastUserMsg.content,
                     systemInstructionText = systemContext,
+                    preferredProviderId = convProviderId,
                     onPartialText = { partial ->
                         if (partial.isNotBlank()) {
                             _generationState.value = GenerationUiState.Streaming(partial)
@@ -430,12 +586,24 @@ class AssistantViewModel(
             try {
                 val prefs = preferencesRepo.preferencesFlow.first()
                 val temporary = _isTemporaryMode.value
+                val pendingProviderId = _pendingNewChatProviderId.value
                 val convId = if (temporary) -1L else {
-                    _activeConversationId.value ?: aiMemoryRepo.createConversation(
-                        title = prompt.take(38),
-                        languageCode = prefs.language.name
-                    ).also { _activeConversationId.value = it }
+                    _activeConversationId.value ?: run {
+                        val prov = pendingProviderId?.let { aiMemoryRepo.getAiProviderById(it) }
+                        aiMemoryRepo.createConversation(
+                            title = prompt.take(38),
+                            languageCode = prefs.language.name,
+                            providerId = pendingProviderId,
+                            modelName = prov?.modelName.orEmpty()
+                        ).also {
+                            _activeConversationId.value = it
+                            _pendingNewChatProviderId.value = null
+                        }
+                    }
                 }
+
+                val activeConv = if (!temporary && convId > 0L) aiMemoryRepo.getConversationById(convId) else null
+                val preferredProviderId = activeConv?.providerId ?: pendingProviderId
 
                 val historyBefore = when {
                     !prefs.privacyCategories.shareConversationsWithAi -> emptyList()
@@ -473,12 +641,38 @@ class AssistantViewModel(
                     )
                 }
 
+                // Route through deterministic OfflineCommandProcessor when Offline Mode or no internet
+                val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
+                if ((prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted()) &&
+                    offlineCommandProcessor != null
+                ) {
+                    val offlineResult = offlineCommandProcessor.process(prompt)
+                    val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                    if (temporary) {
+                        appendEphemeralMessage("ASSISTANT", offlineText)
+                    } else {
+                        aiMemoryRepo.addMessage(
+                            ChatMessageEntity(
+                                conversationId = convId,
+                                role = "ASSISTANT",
+                                content = offlineText
+                            )
+                        )
+                    }
+                    _generationState.value = GenerationUiState.Idle
+                    if (speakResponse || prefs.ttsEnabled) {
+                        voiceController.speak(offlineResult.reply, prefs.language, prefs.ttsSpeechRate)
+                    }
+                    return@launch
+                }
+
                 val systemContext = buildSystemPrompt(prefs, temporary)
                 val (fullRawReply, _) = aiProvider.streamForTask(
                     taskKind = AiTaskKind.CHAT,
                     history = historyBefore,
                     userMessage = aiUserMessage,
                     systemInstructionText = systemContext,
+                    preferredProviderId = preferredProviderId,
                     onPartialText = { partial ->
                         if (partial.isNotBlank()) {
                             _generationState.value = GenerationUiState.Streaming(partial)
@@ -513,6 +707,9 @@ class AssistantViewModel(
                     val risks = validProposals.map { toolRegistry.riskLevelOf(it.tool) }
                     if (validProposals.size == 1 && toolRegistry.canAutoApprove(validProposals.first())) {
                         val res = toolRegistry.executeProposal(validProposals.first(), prefs.searchProvider, auditIds.first())
+                        if (res.requiresUiPrompt == "PROVIDER_KEY_SHEET") {
+                            openProviderPromptFromParams(res.promptParams)
+                        }
                         _pendingTools.value = _pendingTools.value + (
                             assistantMsgId to PendingToolAction(
                                 messageId = assistantMsgId,
@@ -544,12 +741,49 @@ class AssistantViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Assistant chat failed", e)
+                // If online call fails due to network, try deterministic local fallback gracefully
+                if (offlineCommandProcessor != null) {
+                    val fallbackRes = offlineCommandProcessor.process(prompt)
+                    if (fallbackRes.handled) {
+                        val msg = "**[Local Fallback: ${fallbackRes.title}]**\n${fallbackRes.reply}"
+                        val convId = _activeConversationId.value
+                        if (_isTemporaryMode.value) {
+                            appendEphemeralMessage("ASSISTANT", msg)
+                        } else if (convId != null) {
+                            aiMemoryRepo.addMessage(
+                                ChatMessageEntity(
+                                    conversationId = convId,
+                                    role = "ASSISTANT",
+                                    content = msg
+                                )
+                            )
+                        }
+                        _generationState.value = GenerationUiState.Idle
+                        return@launch
+                    }
+                }
                 _lastFailedPrompt.value = prompt
                 _generationState.value = GenerationUiState.Error(
                     e.localizedMessage ?: "Failed to connect to AI provider. Check Privacy Center or network."
                 )
             }
         }
+    }
+
+    private fun openProviderPromptFromParams(params: Map<String, String>) {
+        val kind = runCatching { AiProviderKind.valueOf(params["kind"].orEmpty().uppercase()) }
+            .getOrDefault(AiProviderKind.OPENAI_COMPATIBLE)
+        _providerKeyPrompt.value = ProviderKeyPromptRequest(
+            providerName = params["providerName"].orEmpty().ifBlank { "Custom AI Provider" },
+            kind = kind,
+            modelName = params["modelName"].orEmpty().ifBlank {
+                if (kind == AiProviderKind.GEMINI_REST) "gemini-2.5-flash" else "gpt-4o-mini"
+            },
+            baseUrl = params["baseUrl"].orEmpty().ifBlank {
+                if (kind == AiProviderKind.GEMINI_REST) "https://generativelanguage.googleapis.com/v1beta"
+                else "https://api.openai.com/v1"
+            }
+        )
     }
 
     fun approveToolAction(messageId: Long) {
@@ -562,6 +796,11 @@ class AssistantViewModel(
                 searchProviderType = prefs.searchProvider,
                 auditIds = pending.auditIds
             )
+            outcomes.forEach { (_, r) ->
+                if (r.requiresUiPrompt == "PROVIDER_KEY_SHEET") {
+                    openProviderPromptFromParams(r.promptParams)
+                }
+            }
             val outcomeStrings = outcomes.map { (p, r) ->
                 val badge = if (r.success) "✓" else "✗"
                 "$badge ${p.tool}: ${r.message}"
@@ -634,6 +873,9 @@ class AssistantViewModel(
 
         val liveSummary = buildString {
             appendLine("Date: ${LocalDate.now()}")
+            if (prefs.focusModeActive) {
+                appendLine("Focus Mode: ACTIVE ('${prefs.focusModeTitle}', allowed: ${prefs.focusModeAllowedActivities})")
+            }
             if (prefs.privacyCategories.shareTasksAndSchedule) {
                 val todayEpoch = LocalDate.now().toEpochDay()
                 val tasks = productivityRepo.tasks.first()
@@ -669,6 +911,7 @@ class AssistantViewModel(
     private data class BaseBundle(
         val prefs: UserPreferences,
         val conversations: List<ConversationEntity>,
+        val archived: List<ConversationEntity>,
         val activeId: Long?,
         val messages: List<ChatMessageEntity>,
         val genState: GenerationUiState
@@ -679,35 +922,44 @@ class AssistantViewModel(
         val providers: List<AiProviderConfigEntity>,
         val query: String,
         val pending: Map<Long, PendingToolAction>,
-        val failed: String?
+        val failed: String?,
+        val pendingProviderId: Long?,
+        val showArchived: Boolean
     )
 
     private data class ComposerExtrasBundle(
         val attachedLabel: String?,
         val attachedContextText: String?,
         val attachmentError: String?,
-        val messageFeedback: Map<Long, Boolean>
+        val messageFeedback: Map<Long, Boolean>,
+        val providerKeyPrompt: ProviderKeyPromptRequest?
     )
 
     class Factory(
+        private val appContext: Context? = null,
         private val aiProvider: AiProvider,
         private val toolRegistry: AgentToolRegistry,
         private val aiMemoryRepo: AiAndMemoryRepository,
         private val productivityRepo: ProductivityRepository,
         private val lifeModulesRepo: LifeModulesRepository,
         private val preferencesRepo: UserPreferencesRepository,
-        private val voiceController: VoiceController
+        private val voiceController: VoiceController,
+        private val offlineCommandProcessor: OfflineCommandProcessor? = null,
+        private val keystoreCrypto: KeystoreCryptoManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             AssistantViewModel(
+                appContext,
                 aiProvider,
                 toolRegistry,
                 aiMemoryRepo,
                 productivityRepo,
                 lifeModulesRepo,
                 preferencesRepo,
-                voiceController
+                voiceController,
+                offlineCommandProcessor,
+                keystoreCrypto
             ) as T
     }
 

@@ -16,12 +16,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
@@ -30,10 +35,12 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Outbox
 import androidx.compose.material.icons.rounded.PermDeviceInformation
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,7 +72,9 @@ fun MoreHubScreen(
     val workspaceShortcuts = listOf(
         MoreModuleItem("Edit Home Dashboard", "Reorder, resize & toggle home widgets", Icons.Rounded.DashboardCustomize, PdaRoute.EditDashboard, "more_edit_dashboard"),
         MoreModuleItem("Global Search", "Find tasks, notes, chats, events & docs", Icons.Rounded.Search, PdaRoute.GlobalSearch, "more_global_search"),
-        MoreModuleItem("Library Hub", "Documents, web research, notes & study", Icons.AutoMirrored.Rounded.MenuBook, PdaRoute.Library, "more_library")
+        MoreModuleItem("Library Hub", "Documents, web research, notes & study", Icons.AutoMirrored.Rounded.MenuBook, PdaRoute.Library, "more_library"),
+        MoreModuleItem("Dynamic Pages (Level A)", "Create custom trackers & validated local tables", Icons.Rounded.DynamicFeed, PdaRoute.DynamicPages, "more_dynamic_pages"),
+        MoreModuleItem("Focus Mode", "Block distractions & optional system DND", Icons.Rounded.DoNotDisturbOn, PdaRoute.FocusMode, "more_focus_mode")
     )
 
     val productivityModules = listOf(
@@ -85,12 +94,17 @@ fun MoreHubScreen(
     )
 
     val intelligenceModules = listOf(
+        MoreModuleItem("Offline System & Local AI", "Offline capability matrix, command runner & device check", Icons.Rounded.CloudOff, PdaRoute.OfflineSystem, "more_offline_system"),
+        MoreModuleItem("Offline Message Queue", "Queued SMS, Telegram, Email, Webhook & WhatsApp drafts", Icons.Rounded.Outbox, PdaRoute.OfflineMessageQueue, "more_message_queue"),
+        MoreModuleItem("Phone Control Services", "Accessibility, Notification Reader, MediaProjection & Hello PDA", Icons.Rounded.AccessibilityNew, PdaRoute.PhoneControl, "more_phone_control"),
         MoreModuleItem("AI & API Management", "Providers, models, routing, limits & live tests", Icons.Rounded.Hub, PdaRoute.ApiManagement, "more_api_management"),
+        MoreModuleItem("Permissions Center", "4-tier execution governance & autonomy rules", Icons.Rounded.Shield, PdaRoute.PermissionsCenter, "more_permissions_center"),
+        MoreModuleItem("Controlled Dev (Level B)", "Rule-checked patch proposals & unified diff export", Icons.Rounded.Code, PdaRoute.ControlledDev, "more_controlled_dev"),
         MoreModuleItem("Privacy & Security Center", "Private mode, PII redaction, lockdown & logs", Icons.Rounded.Lock, PdaRoute.PrivacyCenter, "more_privacy_center"),
         MoreModuleItem("Personal Memory", "User-approved facts, sensitive flag & review", Icons.Rounded.Memory, PdaRoute.Memory, "more_memory"),
         MoreModuleItem("Knowledge Base & Research", "PDF/text document Q&A & verifiable web search", Icons.Rounded.Search, PdaRoute.Research, "more_research"),
         MoreModuleItem("Agent Action Log", "Approval history & autonomous tool audit", Icons.Rounded.FactCheck, PdaRoute.AuditLog, "more_audit"),
-        MoreModuleItem("Integrations & Device Tools", "Email/SMS drafts, GitHub, webhooks & permissions", Icons.Rounded.PermDeviceInformation, PdaRoute.Integrations, "more_integrations"),
+        MoreModuleItem("Integrations & Device Tools", "Plugin catalog, GitHub, Telegram, webhooks & intents", Icons.Rounded.PermDeviceInformation, PdaRoute.Integrations, "more_integrations"),
         MoreModuleItem("Settings & Backup", "Themes, accent, Keystore keys & JSON backup", Icons.Rounded.Settings, PdaRoute.Settings, "more_settings"),
         MoreModuleItem("Help & About PDA", "Voice guide, privacy overview & version info", Icons.AutoMirrored.Rounded.HelpOutline, PdaRoute.HelpAbout, "more_help_about")
     )

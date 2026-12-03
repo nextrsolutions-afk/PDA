@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AutomationRuleEntity
+import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.FinanceBudgetEntity
 import com.example.data.local.entity.FinanceTransactionEntity
@@ -15,8 +16,10 @@ import com.example.data.local.entity.LearningSessionEntity
 import com.example.data.local.entity.LearningSubjectEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.PermissionPolicyEntity
 import com.example.data.local.entity.PlannerEventEntity
 import com.example.data.local.entity.ProjectEntity
+import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.TaskEntity
@@ -26,7 +29,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class PdaBackupSnapshot(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val exportedAtMillis: Long = System.currentTimeMillis(),
     val tasks: List<TaskEntity> = emptyList(),
     val goals: List<GoalEntity> = emptyList(),
@@ -46,7 +49,10 @@ data class PdaBackupSnapshot(
     val aiProviders: List<AiProviderConfigEntity> = emptyList(),
     val automationRules: List<AutomationRuleEntity> = emptyList(),
     val knowledgeDocuments: List<KnowledgeDocumentEntity> = emptyList(),
-    val externalIntegrations: List<ExternalIntegrationEntity> = emptyList()
+    val externalIntegrations: List<ExternalIntegrationEntity> = emptyList(),
+    val queuedMessages: List<QueuedMessageEntity> = emptyList(),
+    val dynamicPages: List<DynamicPageEntity> = emptyList(),
+    val permissionPolicies: List<PermissionPolicyEntity> = emptyList()
 )
 
 class BackupRepository(private val database: PdaDatabase) {
@@ -78,7 +84,10 @@ class BackupRepository(private val database: PdaDatabase) {
             aiProviders = aiDao.getAiProvidersSync(),
             automationRules = aiDao.getAutomationRulesSync(),
             knowledgeDocuments = aiDao.getKnowledgeDocumentsSync(),
-            externalIntegrations = aiDao.getExternalIntegrationsSync()
+            externalIntegrations = aiDao.getExternalIntegrationsSync(),
+            queuedMessages = aiDao.getQueuedMessagesSync(),
+            dynamicPages = aiDao.getDynamicPagesSync(),
+            permissionPolicies = aiDao.getPermissionPoliciesSync()
         )
         return json.encodeToString(snapshot)
     }
@@ -114,6 +123,9 @@ class BackupRepository(private val database: PdaDatabase) {
             snapshot.automationRules.forEach { aiDao.insertAutomationRule(it); restoredCount++ }
             snapshot.knowledgeDocuments.forEach { aiDao.insertKnowledgeDocument(it); restoredCount++ }
             snapshot.externalIntegrations.forEach { aiDao.insertExternalIntegration(it); restoredCount++ }
+            snapshot.queuedMessages.forEach { aiDao.insertQueuedMessage(it); restoredCount++ }
+            snapshot.dynamicPages.forEach { aiDao.insertDynamicPage(it); restoredCount++ }
+            snapshot.permissionPolicies.forEach { aiDao.upsertPermissionPolicy(it); restoredCount++ }
         }
         restoredCount
     }

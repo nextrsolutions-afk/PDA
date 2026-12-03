@@ -15,6 +15,8 @@ import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.AutomationRunLogEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
+import com.example.data.local.entity.DynamicPageEntity
+import com.example.data.local.entity.DynamicPageRecordEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.FinanceBudgetEntity
 import com.example.data.local.entity.FinanceTransactionEntity
@@ -29,10 +31,12 @@ import com.example.data.local.entity.LearningSessionEntity
 import com.example.data.local.entity.LearningSubjectEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.PermissionPolicyEntity
 import com.example.data.local.entity.PlannerEventEntity
 import com.example.data.local.entity.PrivacyAccessLogEntity
 import com.example.data.local.entity.ProjectEntity
 import com.example.data.local.entity.ProjectMilestoneEntity
+import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.ResearchItemEntity
 import com.example.data.local.entity.SavingsGoalEntity
@@ -69,9 +73,13 @@ import com.example.data.local.entity.TaskEntity
         AutomationRunLogEntity::class,
         PrivacyAccessLogEntity::class,
         KnowledgeDocumentEntity::class,
-        ExternalIntegrationEntity::class
+        ExternalIntegrationEntity::class,
+        QueuedMessageEntity::class,
+        DynamicPageEntity::class,
+        DynamicPageRecordEntity::class,
+        PermissionPolicyEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PdaDatabase : RoomDatabase() {
@@ -238,6 +246,93 @@ abstract class PdaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `conversations` ADD COLUMN `providerId` INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE `conversations` ADD COLUMN `modelName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `conversations` ADD COLUMN `isArchived` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `external_integrations` ADD COLUMN `authMethod` TEXT NOT NULL DEFAULT 'BEARER_TOKEN'")
+                db.execSQL("ALTER TABLE `external_integrations` ADD COLUMN `scopes` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `external_integrations` ADD COLUMN `documentationUrl` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `external_integrations` ADD COLUMN `pluginVersion` TEXT NOT NULL DEFAULT '1.0.0'")
+                db.execSQL("ALTER TABLE `external_integrations` ADD COLUMN `connectionStatus` TEXT NOT NULL DEFAULT 'WAITING_AUTH'")
+                db.execSQL("ALTER TABLE `external_integrations` ADD COLUMN `enabled` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `external_integrations` ADD COLUMN `configSchemaJson` TEXT NOT NULL DEFAULT '{}'")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `queued_messages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL,
+                        `channel` TEXT NOT NULL,
+                        `recipient` TEXT NOT NULL,
+                        `subject` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `scheduledAtMillis` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `preApproved` INTEGER NOT NULL,
+                        `requiresFinalConfirmation` INTEGER NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `maxRetries` INTEGER NOT NULL,
+                        `externalMessageId` TEXT NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_queued_messages_idempotencyKey` ON `queued_messages` (`idempotencyKey`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `dynamic_pages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `slug` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `iconName` TEXT NOT NULL,
+                        `schemaJson` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_dynamic_pages_slug` ON `dynamic_pages` (`slug`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `dynamic_page_records` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `pageId` INTEGER NOT NULL,
+                        `dataJson` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        FOREIGN KEY(`pageId`) REFERENCES `dynamic_pages`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_dynamic_page_records_pageId` ON `dynamic_page_records` (`pageId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `permission_policies` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `scopeKey` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `tier` TEXT NOT NULL,
+                        `isGranted` INTEGER NOT NULL,
+                        `allowAutonomous` INTEGER NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_permission_policies_scopeKey` ON `permission_policies` (`scopeKey`)")
+            }
+        }
+
         fun getInstance(context: Context): PdaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -245,7 +340,7 @@ abstract class PdaDatabase : RoomDatabase() {
                     PdaDatabase::class.java,
                     "pda_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

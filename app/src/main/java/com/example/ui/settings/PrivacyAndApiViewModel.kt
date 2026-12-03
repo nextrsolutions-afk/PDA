@@ -30,6 +30,8 @@ data class PrivacyAndApiUiState(
     val providers: List<AiProviderConfigEntity> = emptyList(),
     val maskedSecrets: Map<Long, String> = emptyMap(),
     val privacyLogs: List<PrivacyAccessLogEntity> = emptyList(),
+    val permissionPolicies: List<com.example.data.local.entity.PermissionPolicyEntity> = emptyList(),
+    val discoveredModels: Map<Long, List<String>> = emptyMap(),
     val enabledAutomationsCount: Int = 0,
     val memoriesCount: Int = 0,
     val testingProviderId: Long? = null,
@@ -49,6 +51,7 @@ class PrivacyAndApiViewModel(
     private val _lastTestResult = MutableStateFlow<Pair<Long, ProviderConnectivityResult>?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
     private val _secretTick = MutableStateFlow(0)
+    private val _discoveredModels = MutableStateFlow<Map<Long, List<String>>>(emptyMap())
 
     private val dataFlow = combine(
         preferencesRepo.preferencesFlow,
@@ -60,13 +63,26 @@ class PrivacyAndApiViewModel(
         DataSnapshot(prefs, providers, logs, rules.count { it.isEnabled }, memories.size)
     }
 
+    private val extrasFlow = combine(
+        aiMemoryRepo.permissionPolicies,
+        _discoveredModels
+    ) { policies, models -> policies to models }
+
     val uiState: StateFlow<PrivacyAndApiUiState> = combine(
         dataFlow,
         _testingProviderId,
         _lastTestResult,
         _statusMessage,
-        _secretTick
-    ) { snap, testingId, testResult, statusMsg, _ ->
+        _secretTick,
+        extrasFlow
+    ) { array ->
+        val snap = array[0] as DataSnapshot
+        val testingId = array[1] as Long?
+        @Suppress("UNCHECKED_CAST")
+        val testResult = array[2] as Pair<Long, ProviderConnectivityResult>?
+        val statusMsg = array[3] as String?
+        @Suppress("UNCHECKED_CAST")
+        val extras = array[5] as Pair<List<com.example.data.local.entity.PermissionPolicyEntity>, Map<Long, List<String>>>
         val masks = snap.providers.associate { p ->
             val preview = if (p.apiKeySlot.isNotBlank()) keystoreCrypto.getMaskedPreview(p.apiKeySlot) else "App Check"
             p.id to preview
@@ -76,6 +92,8 @@ class PrivacyAndApiViewModel(
             providers = snap.providers,
             maskedSecrets = masks,
             privacyLogs = snap.logs,
+            permissionPolicies = extras.first,
+            discoveredModels = extras.second,
             enabledAutomationsCount = snap.enabledAutos,
             memoriesCount = snap.memoriesCount,
             testingProviderId = testingId,
@@ -202,6 +220,34 @@ class PrivacyAndApiViewModel(
             _lastTestResult.value = provider.id to result
             _testingProviderId.value = null
             _statusMessage.value = "${provider.name}: ${result.message}"
+        }
+    }
+
+    fun discoverModels(provider: AiProviderConfigEntity) {
+        if (_testingProviderId.value != null) return
+        viewModelScope.launch {
+            _testingProviderId.value = provider.id
+            aiRouter.fetchAvailableModels(provider).fold(
+                onSuccess = { list ->
+                    _discoveredModels.value = _discoveredModels.value + (provider.id to list)
+                    _statusMessage.value = if (list.isEmpty()) {
+                        "${provider.name}: No model catalog returned by endpoint."
+                    } else {
+                        "${provider.name}: Discovered ${list.size} models."
+                    }
+                },
+                onFailure = { e ->
+                    _statusMessage.value = "${provider.name} model discovery failed: ${e.message}"
+                }
+            )
+            _testingProviderId.value = null
+        }
+    }
+
+    fun updatePermissionPolicy(policy: com.example.data.local.entity.PermissionPolicyEntity) {
+        viewModelScope.launch {
+            aiMemoryRepo.upsertPermissionPolicy(policy)
+            _statusMessage.value = "Updated permission policy: ${policy.displayName}"
         }
     }
 
