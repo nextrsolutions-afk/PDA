@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -59,7 +61,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.device.DeviceAppInfo
 import com.example.core.device.DeviceContactInfo
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.integrations.ExternalConnectorService
 import com.example.core.integrations.IntegrationPluginDescriptor
+import com.example.core.integrations.OAuthCallbackBus
 import com.example.core.integrations.UniversalPluginRegistry
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.IntegrationKind
@@ -91,7 +95,15 @@ fun DeviceIntegrationsScreen(
     onNavigate: ((PdaRoute) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val settingsState = settingsViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val pendingOAuthRedirect by OAuthCallbackBus.pendingRedirectUri.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingOAuthRedirect, settingsViewModel) {
+        val uri = pendingOAuthRedirect
+        if (uri != null && settingsViewModel != null) {
+            settingsViewModel.handleOAuthRedirectUri(uri)
+        }
+    }
     var categoryFilter by remember { mutableStateOf(IntegrationCategoryFilter.ALL) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var contactQuery by remember { mutableStateOf("") }
@@ -101,6 +113,7 @@ fun DeviceIntegrationsScreen(
     var appFilter by remember { mutableStateOf("") }
     var confirmLaunchApp by remember { mutableStateOf<DeviceAppInfo?>(null) }
     var disconnectTarget by remember { mutableStateOf<ExternalIntegrationEntity?>(null) }
+    var oauthPromptTarget by remember { mutableStateOf<ExternalIntegrationEntity?>(null) }
 
     var draftRecipient by remember { mutableStateOf("") }
     var draftSubject by remember { mutableStateOf("") }
@@ -314,9 +327,19 @@ fun DeviceIntegrationsScreen(
                                             IntegrationKind.GOOGLE_DRIVE.name,
                                             IntegrationKind.GOOGLE_TASKS.name -> {
                                                 OutlinedButton(
+                                                    onClick = { oauthPromptTarget = integ },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) { Text("OAuth Sign-In") }
+                                                OutlinedButton(
                                                     onClick = { settingsViewModel.runConnectorAction(integ) },
                                                     modifier = Modifier.minimumInteractiveComponentSize()
                                                 ) { Text("Sync Data") }
+                                                if (integ.isConnected || integ.secretSlot.isNotBlank()) {
+                                                    OutlinedButton(
+                                                        onClick = { settingsViewModel.revokeIntegration(integ) },
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    ) { Text("Revoke") }
+                                                }
                                             }
                                             IntegrationKind.WHATSAPP_CLOUD.name -> {
                                                 OutlinedButton(
@@ -723,6 +746,46 @@ fun DeviceIntegrationsScreen(
                 }) { Text("Cancel") }
             }
         )
+    }
+
+    oauthPromptTarget?.let { target ->
+        if (settingsViewModel != null) {
+            var clientIdInput by remember(target.id) {
+                mutableStateOf(settingsViewModel.readStoredClientId(target))
+            }
+            AlertDialog(
+                onDismissRequest = { oauthPromptTarget = null },
+                title = { Text("OAuth 2.0 PKCE Sign-In") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
+                        Text(
+                            text = "Enter your Google OAuth 2.0 Installed/Android Client ID configured with redirect URI ${ExternalConnectorService.OAUTH_REDIRECT_URI}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = clientIdInput,
+                            onValueChange = { clientIdInput = it },
+                            label = { Text("OAuth 2.0 Client ID") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            settingsViewModel.startOAuthSignIn(context, target, clientIdInput)
+                            oauthPromptTarget = null
+                        },
+                        enabled = clientIdInput.isNotBlank()
+                    ) { Text("Authorize in Browser") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { oauthPromptTarget = null }) { Text("Cancel") }
+                }
+            )
+        }
     }
 
     disconnectTarget?.let { target ->

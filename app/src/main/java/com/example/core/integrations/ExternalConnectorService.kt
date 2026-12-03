@@ -24,6 +24,13 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import android.net.Uri
+import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 data class IntegrationResult(
     val success: Boolean,
@@ -44,8 +51,33 @@ data class OAuthCredentialBundle(
     val accessToken: String = "",
     val refreshToken: String = "",
     val clientId: String = "",
+    val tokenEndpoint: String = "https://oauth2.googleapis.com/token",
+    val revokeEndpoint: String = "https://oauth2.googleapis.com/revoke"
+)
+
+data class OAuthPkceSession(
+    val integrationId: Long,
+    val clientId: String,
+    val codeVerifier: String,
+    val state: String,
+    val redirectUri: String = ExternalConnectorService.OAUTH_REDIRECT_URI,
     val tokenEndpoint: String = "https://oauth2.googleapis.com/token"
 )
+
+object OAuthCallbackBus {
+    private val _pendingRedirectUri = MutableStateFlow<Uri?>(null)
+    val pendingRedirectUri: StateFlow<Uri?> = _pendingRedirectUri.asStateFlow()
+
+    fun postRedirectUri(uri: Uri?) {
+        if (uri != null) {
+            _pendingRedirectUri.value = uri
+        }
+    }
+
+    fun consumeRedirectUri() {
+        _pendingRedirectUri.value = null
+    }
+}
 
 class ExternalConnectorService(
     private val aiMemoryRepo: AiAndMemoryRepository,
@@ -163,6 +195,219 @@ class ExternalConnectorService(
         } finally {
             conn.disconnect()
         }
+    }
+
+    fun createOAuthPkceAuthorizationRequest(
+        integration: ExternalIntegrationEntity,
+        clientId: String,
+        authEndpoint: String = "https://accounts.google.com/o/oauth2/v2/auth",
+        tokenEndpoint: String = "https://oauth2.googleapis.com/token"
+    ): Result<Pair<String, OAuthPkceSession>> {
+        val cleanClientId = clientId.trim()
+        if (cleanClientId.isBlank()) {
+            return Result.failure(IllegalArgumentException("OAuth 2.0 Client ID is required to start sign-in."))
+        }
+        val validAuth = KeystoreCryptoManager.validateHttpsEndpoint(authEndpoint).getOrElse {
+            return Result.failure(it)
+        }
+        val validToken = KeystoreCryptoManager.validateHttpsEndpoint(tokenEndpoint).getOrElse {
+            return Result.failure(it)
+        }
+        val verifierBytes = ByteArray(48)
+        SecureRandom().nextBytes(verifierBytes)
+        val codeVerifier = Base64.encodeToString(verifierBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val digest = MessageDigest.getInstance("SHA-256").digest(codeVerifier.toByteArray(Charsets.US_ASCII))
+        val codeChallenge = Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val stateBytes = ByteArray(24)
+        SecureRandom().nextBytes(stateBytes)
+        val state = Base64.encodeToString(stateBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+        val scopeList = resolveOAuthScopes(integration)
+        val url = buildString {
+            append(validAuth)
+            append(if (validAuth.contains("?")) "&" else "?")
+            append("response_type=code")
+            append("&client_id=").append(URLEncoder.encode(cleanClientId, "UTF-8"))
+            append("&redirect_uri=").append(URLEncoder.encode(OAUTH_REDIRECT_URI, "UTF-8"))
+            append("&scope=").append(URLEncoder.encode(scopeList, "UTF-8"))
+            append("&state=").append(URLEncoder.encode(state, "UTF-8"))
+            append("&code_challenge=").append(URLEncoder.encode(codeChallenge, "UTF-8"))
+            append("&code_challenge_method=S256")
+            append("&access_type=offline")
+            append("&prompt=consent")
+        }
+        return Result.success(
+            url to OAuthPkceSession(
+                integrationId = integration.id,
+                clientId = cleanClientId,
+                codeVerifier = codeVerifier,
+                state = state,
+                redirectUri = OAUTH_REDIRECT_URI,
+                tokenEndpoint = validToken
+            )
+        )
+    }
+
+    suspend fun exchangeAuthorizationCode(
+        integration: ExternalIntegrationEntity,
+        session: OAuthPkceSession,
+        callbackUri: Uri
+    ): IntegrationResult = withContext(Dispatchers.IO) {
+        try {
+            enforcePermission(integration.name, "OAuth authorization code exchange")
+            val errorParam = callbackUri.getQueryParameter("error")
+            if (!errorParam.isNullOrBlank()) {
+                val desc = callbackUri.getQueryParameter("error_description").orEmpty()
+                updateStatus(integration, false, "WAITING_AUTH", "OAuth denied: $errorParam")
+                return@withContext IntegrationResult(false, "OAuth sign-in rejected: $errorParam $desc".trim())
+            }
+            val returnedState = callbackUri.getQueryParameter("state").orEmpty()
+            if (returnedState != session.state) {
+                return@withContext IntegrationResult(false, "OAuth state mismatch; aborted to prevent CSRF.")
+            }
+            val code = callbackUri.getQueryParameter("code").orEmpty()
+            if (code.isBlank()) {
+                return@withContext IntegrationResult(false, "OAuth callback missing authorization code.")
+            }
+            val validTokenUrl = KeystoreCryptoManager.validateHttpsEndpoint(session.tokenEndpoint)
+                .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid token endpoint") }
+
+            val formBody = buildString {
+                append("grant_type=authorization_code")
+                append("&code=").append(URLEncoder.encode(code, "UTF-8"))
+                append("&client_id=").append(URLEncoder.encode(session.clientId, "UTF-8"))
+                append("&code_verifier=").append(URLEncoder.encode(session.codeVerifier, "UTF-8"))
+                append("&redirect_uri=").append(URLEncoder.encode(session.redirectUri, "UTF-8"))
+            }
+            val conn = (URL(validTokenUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15_000
+                readTimeout = 15_000
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("User-Agent", "PDA-Android-Assistant")
+            }
+            val (httpCode, respBody) = try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                    it.write(formBody)
+                    it.flush()
+                }
+                val rc = conn.responseCode
+                val stream = if (rc in 200..299) conn.inputStream else conn.errorStream
+                rc to stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            } finally {
+                conn.disconnect()
+            }
+            if (httpCode !in 200..299) {
+                updateStatus(integration, false, "ERROR", "OAuth exchange HTTP $httpCode")
+                return@withContext IntegrationResult(false, "Token exchange failed HTTP $httpCode: ${respBody.take(140)}")
+            }
+            val obj = json.parseToJsonElement(respBody).jsonObject
+            val accessToken = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (accessToken.isBlank()) {
+                return@withContext IntegrationResult(false, "Token response missing access_token.")
+            }
+            val refreshToken = obj["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val slot = integration.secretSlot.ifBlank { KeystoreCryptoManager.integrationSlot(System.currentTimeMillis()) }
+            val previous = readCredentialBundle(slot)
+            saveCredentialBundle(
+                slot,
+                OAuthCredentialBundle(
+                    accessToken = accessToken,
+                    refreshToken = refreshToken.ifBlank { previous.refreshToken },
+                    clientId = session.clientId,
+                    tokenEndpoint = session.tokenEndpoint
+                )
+            )
+            if (integration.id > 0L) {
+                aiMemoryRepo.saveExternalIntegration(
+                    integration.copy(
+                        secretSlot = slot,
+                        isConnected = true,
+                        connectionStatus = "CONNECTED",
+                        lastTestedAtMillis = System.currentTimeMillis(),
+                        lastStatusMessage = "OAuth 2.0 PKCE connected"
+                    )
+                )
+            }
+            aiMemoryRepo.logPrivacyAccess("EXTERNAL_INTEGRATION", integration.name, "OAuth 2.0 PKCE token stored", true)
+            IntegrationResult(true, "${integration.name} authorized via OAuth 2.0 PKCE.")
+        } catch (e: PrivacyBlockedException) {
+            IntegrationResult(false, e.message ?: "Blocked by Privacy Center.")
+        } catch (e: Exception) {
+            IntegrationResult(false, e.localizedMessage ?: "OAuth token exchange failed.")
+        }
+    }
+
+    suspend fun revokeCredentials(integration: ExternalIntegrationEntity): IntegrationResult = withContext(Dispatchers.IO) {
+        try {
+            val bundle = readCredentialBundle(integration.secretSlot)
+            val tokenToRevoke = bundle.refreshToken.ifBlank { bundle.accessToken }
+            var remoteNote = "Local credentials wiped from Keystore"
+            if (tokenToRevoke.isNotBlank() && bundle.revokeEndpoint.isNotBlank()) {
+                val validRevoke = KeystoreCryptoManager.validateHttpsEndpoint(bundle.revokeEndpoint).getOrNull()
+                val kind = runCatching { IntegrationKind.valueOf(integration.integrationType) }.getOrNull()
+                val supportsGoogleRevoke = kind in setOf(
+                    IntegrationKind.GMAIL_API,
+                    IntegrationKind.GOOGLE_CALENDAR,
+                    IntegrationKind.GOOGLE_DRIVE,
+                    IntegrationKind.GOOGLE_TASKS
+                ) || bundle.revokeEndpoint.contains("127.0.0.1") || bundle.revokeEndpoint.contains("localhost")
+                if (validRevoke != null && supportsGoogleRevoke) {
+                    val conn = (URL(validRevoke).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 10_000
+                        readTimeout = 10_000
+                        setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    }
+                    runCatching {
+                        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                            it.write("token=" + URLEncoder.encode(tokenToRevoke, "UTF-8"))
+                            it.flush()
+                        }
+                        val rc = conn.responseCode
+                        remoteNote = if (rc in 200..299) {
+                            "OAuth token revoked remotely (HTTP $rc) and wiped from Keystore"
+                        } else {
+                            "Keystore cleared (remote revoke HTTP $rc)"
+                        }
+                    }.also { conn.disconnect() }
+                }
+            }
+            if (integration.secretSlot.isNotBlank()) {
+                keystoreCrypto.saveSecret(integration.secretSlot, "")
+            }
+            if (integration.id > 0L) {
+                aiMemoryRepo.saveExternalIntegration(
+                    integration.copy(
+                        isConnected = false,
+                        connectionStatus = "REVOKED",
+                        lastTestedAtMillis = System.currentTimeMillis(),
+                        lastStatusMessage = remoteNote
+                    )
+                )
+            }
+            aiMemoryRepo.logPrivacyAccess("EXTERNAL_INTEGRATION", integration.name, remoteNote, true)
+            IntegrationResult(true, remoteNote)
+        } catch (e: Exception) {
+            IntegrationResult(false, e.localizedMessage ?: "Credential revocation failed.")
+        }
+    }
+
+    private fun resolveOAuthScopes(integration: ExternalIntegrationEntity): String {
+        val kind = runCatching { IntegrationKind.valueOf(integration.integrationType) }.getOrNull()
+        return when (kind) {
+            IntegrationKind.GMAIL_API -> "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose"
+            IntegrationKind.GOOGLE_CALENDAR -> "https://www.googleapis.com/auth/calendar.events"
+            IntegrationKind.GOOGLE_DRIVE -> "https://www.googleapis.com/auth/drive.readonly"
+            IntegrationKind.GOOGLE_TASKS -> "https://www.googleapis.com/auth/tasks"
+            else -> integration.scopes.ifBlank { "openid email profile" }
+        }
+    }
+
+    companion object {
+        const val OAUTH_REDIRECT_URI = "com.nextr.pda:/oauth2redirect"
     }
 
     suspend fun testConnection(integration: ExternalIntegrationEntity): IntegrationResult =

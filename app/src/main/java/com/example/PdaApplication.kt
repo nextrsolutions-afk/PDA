@@ -143,7 +143,7 @@ class PdaApplication : Application() {
             container.aiAndMemoryRepository.ensureDefaultAiProvider()
             container.aiAndMemoryRepository.ensureDefaultPermissionPolicies()
             container.focusModeManager.recoverExpiredSessionOnStartup()
-            container.offlineMessageQueueManager.recoverPendingAfterRestart()
+            container.offlineMessageQueueManager.recoverPendingAfterRestart(staleProcessingAgeMs = 60_000L)
             val prefs = container.preferencesRepository.preferencesFlow.first()
             if (prefs.helloPdaBackgroundEnabled &&
                 ContextCompat.checkSelfPermission(this@PdaApplication, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

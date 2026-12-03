@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -28,12 +29,14 @@ import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class CapturedDeviceNotification(
     val key: String,
@@ -93,6 +96,40 @@ object PdaDeviceServiceBridge {
             if (clickNodeOrParent(node)) return true
         }
         return false
+    }
+
+    fun readVisibleWindowSummary(): String {
+        val svc = accessibilityInstance
+            ?: return "Accessibility service is not connected. Enable PDA in Android Accessibility Settings first."
+        val root = svc.rootInActiveWindow
+            ?: return "No active window tree exposed right now."
+        val items = mutableListOf<String>()
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.add(root to 0)
+        while (queue.isNotEmpty() && items.size < 20) {
+            val (node, depth) = queue.removeFirst()
+            val label = sequenceOf(
+                node.text?.toString(),
+                node.contentDescription?.toString()
+            ).mapNotNull { it?.trim() }.firstOrNull { it.isNotEmpty() }
+            if (label != null) {
+                val tag = if (node.isClickable) "[clickable] " else ""
+                items += "$tag${label.take(70)}"
+            }
+            if (depth < 8) {
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { child ->
+                        queue.add(child to (depth + 1))
+                    }
+                }
+            }
+        }
+        val pkg = root.packageName?.toString().orEmpty().ifBlank { "unknown" }
+        return if (items.isEmpty()) {
+            "Window $pkg has no readable text or content-description labels."
+        } else {
+            "Window: $pkg\n" + items.distinct().joinToString("\n") { "• $it" }
+        }
     }
 
     private fun clickNodeOrParent(node: AccessibilityNodeInfo?): Boolean {
@@ -185,9 +222,19 @@ object ScreenCaptureBus {
     private val _status = MutableStateFlow("Inactive")
     val status: StateFlow<String> = _status.asStateFlow()
 
-    internal fun update(active: Boolean, message: String) {
+    private val _lastFrameSummary = MutableStateFlow("")
+    val lastFrameSummary: StateFlow<String> = _lastFrameSummary.asStateFlow()
+
+    private val _lastCapturedAtMillis = MutableStateFlow<Long?>(null)
+    val lastCapturedAtMillis: StateFlow<Long?> = _lastCapturedAtMillis.asStateFlow()
+
+    internal fun update(active: Boolean, message: String, frameSummary: String? = null) {
         _isCapturing.value = active
         _status.value = message
+        if (frameSummary != null) {
+            _lastFrameSummary.value = frameSummary
+            _lastCapturedAtMillis.value = System.currentTimeMillis()
+        }
     }
 }
 
@@ -198,9 +245,11 @@ object ScreenCaptureBus {
 class PdaScreenCaptureService : Service() {
 
     private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val isTearingDown = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -227,7 +276,14 @@ class PdaScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification())
+        isTearingDown.set(false)
+        releaseResourcesOnly()
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgsType)
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
         val projection = mgr?.getMediaProjection(resultCode, data)
         if (projection == null) {
@@ -235,11 +291,13 @@ class PdaScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
         mediaProjection = projection
-        projection.registerCallback(object : MediaProjection.Callback() {
+        val callback = object : MediaProjection.Callback() {
             override fun onStop() {
                 tearDown("Screen capture ended by OS")
             }
-        }, mainHandler)
+        }
+        projectionCallback = callback
+        projection.registerCallback(callback, mainHandler)
 
         val metrics = resources.displayMetrics
         val width = metrics.widthPixels.coerceAtLeast(360)
@@ -254,8 +312,10 @@ class PdaScreenCaptureService : Service() {
                 if (img != null) {
                     val w = img.width
                     val h = img.height
+                    val timestampNs = img.timestamp
                     img.close()
-                    ScreenCaptureBus.update(true, "Screen frame ready (${w}x${h}) — Tap Stop to release")
+                    val summary = "RGBA_8888 frame ${w}x${h} captured (ts=${timestampNs / 1_000_000}ms)"
+                    ScreenCaptureBus.update(true, "Screen frame ready (${w}x${h}) — Tap Stop to release", summary)
                     r.setOnImageAvailableListener(null, null)
                 }
             }, mainHandler)
@@ -276,22 +336,33 @@ class PdaScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun tearDown(message: String) {
+    private fun releaseResourcesOnly() {
+        runCatching { imageReader?.setOnImageAvailableListener(null, null) }
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
         runCatching { imageReader?.close() }
         imageReader = null
-        runCatching { mediaProjection?.stop() }
+        val proj = mediaProjection
+        val cb = projectionCallback
         mediaProjection = null
+        projectionCallback = null
+        if (proj != null && cb != null) {
+            runCatching { proj.unregisterCallback(cb) }
+        }
+        runCatching { proj?.stop() }
+    }
+
+    private fun tearDown(message: String) {
+        if (!isTearingDown.compareAndSet(false, true)) return
+        releaseResourcesOnly()
         ScreenCaptureBus.update(false, message)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        runCatching { virtualDisplay?.release() }
-        runCatching { imageReader?.close() }
-        runCatching { mediaProjection?.stop() }
+        isTearingDown.set(true)
+        releaseResourcesOnly()
         if (ScreenCaptureBus.isCapturing.value) {
             ScreenCaptureBus.update(false, "Stopped")
         }

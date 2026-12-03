@@ -1,6 +1,7 @@
 package com.example.ui.settings
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -12,7 +13,9 @@ import com.example.core.ai.SearchOutcome
 import com.example.core.ai.SearchProvider
 import com.example.core.integrations.ExternalConnectorService
 import com.example.core.integrations.GithubRepoSummary
+import com.example.core.integrations.OAuthCallbackBus
 import com.example.core.integrations.OAuthCredentialBundle
+import com.example.core.integrations.OAuthPkceSession
 import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.entity.ActionAuditEntity
@@ -91,6 +94,7 @@ class KnowledgeAndSettingsViewModel(
     private val _integrationMessage = MutableStateFlow<String?>(null)
     private val _integrationPayloadPreview = MutableStateFlow("")
     private val _localStorageLabel = MutableStateFlow("Calculating...")
+    private var pendingOAuthSession: OAuthPkceSession? = null
 
     private val baseData = combine(
         preferencesRepo.preferencesFlow,
@@ -455,6 +459,67 @@ class KnowledgeAndSettingsViewModel(
             val res = svc.sendWebhookEvent(integration, "pda_manual_ping", "Triggered from PDA Integrations")
             _integrationMessage.value = res.message
             _integrationPayloadPreview.value = res.payloadPreview
+        }
+    }
+
+    fun readStoredClientId(integration: ExternalIntegrationEntity): String =
+        externalConnector?.readCredentialBundle(integration.secretSlot)?.clientId.orEmpty()
+
+    fun startOAuthSignIn(
+        context: Context,
+        integration: ExternalIntegrationEntity,
+        clientId: String
+    ) {
+        val svc = externalConnector ?: return
+        svc.createOAuthPkceAuthorizationRequest(integration, clientId).fold(
+            onSuccess = { (authUrl, session) ->
+                pendingOAuthSession = session
+                val launched = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }
+                if (launched.isSuccess) {
+                    _integrationMessage.value = "Opened browser for ${integration.name} OAuth 2.0 PKCE sign-in."
+                } else {
+                    pendingOAuthSession = null
+                    _integrationMessage.value = "No browser app available to open OAuth sign-in URL."
+                }
+            },
+            onFailure = { e ->
+                _integrationMessage.value = e.message ?: "Unable to start OAuth 2.0 PKCE flow."
+            }
+        )
+    }
+
+    fun handleOAuthRedirectUri(uri: Uri) {
+        OAuthCallbackBus.consumeRedirectUri()
+        val svc = externalConnector ?: return
+        val session = pendingOAuthSession
+        if (session == null) {
+            _integrationMessage.value = "Received OAuth callback without an active PDA sign-in session."
+            return
+        }
+        val integration = uiState.value.integrations.firstOrNull { it.id == session.integrationId }
+        if (integration == null) {
+            pendingOAuthSession = null
+            _integrationMessage.value = "Matching integration for OAuth callback no longer exists."
+            return
+        }
+        viewModelScope.launch {
+            val res = svc.exchangeAuthorizationCode(integration, session, uri)
+            pendingOAuthSession = null
+            _integrationMessage.value = res.message
+            _integrationPayloadPreview.value = res.payloadPreview
+        }
+    }
+
+    fun revokeIntegration(integration: ExternalIntegrationEntity) {
+        val svc = externalConnector ?: return
+        viewModelScope.launch {
+            val res = svc.revokeCredentials(integration)
+            _integrationMessage.value = res.message
         }
     }
 

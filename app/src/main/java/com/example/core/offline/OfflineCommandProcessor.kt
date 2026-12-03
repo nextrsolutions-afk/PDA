@@ -298,7 +298,7 @@ class OfflineCommandProcessor(
             lower.startsWith("kaam shamil") || lower.startsWith("نیا کام")
         ) {
             val cleaned = text
-                .replace(Regex("^(?i)(create a task|create task|add task|naya kam|naya kaam|task banao|kaam shamil karo|kaam shamil|نیا کام)\\s*(for tomorrow|tomorrow|kal ke liye|kal|today|aaj|to|:)?\\s*"), "")
+                .replace(Regex("^(?i)(create a task|create task|add task|naya kam|naya kaam|task banao|kaam shamil karo|kaam shamil|نیا کام)\\s*(?:for tomorrow|tomorrow|kal ke liye|kal|today|aaj|to)?[:\\s]*"), "")
                 .trim()
                 .ifBlank { "Offline Task" }
             val daysOffset = if (lower.contains("tomorrow") || lower.contains("kal") || lower.contains("کل")) 1L else 0L

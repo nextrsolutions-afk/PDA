@@ -75,7 +75,7 @@ android {
           "robolectric.dependency.repo.id",
           "robolectric.logging.enabled"
         ).forEach { prop ->
-          System.getProperty(prop)?.let { value ->
+          providers.systemProperty(prop).orNull?.let { value ->
             it.systemProperty(prop, value)
           }
         }
@@ -97,6 +97,43 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+abstract class SyncDevInspectorSourcesTask : DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val sourceFiles: ConfigurableFileCollection
+
+  @get:OutputDirectory
+  abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun copySources() {
+    val targetDir = outputDir.get().asFile.resolve("dev_sources")
+    targetDir.deleteRecursively()
+    targetDir.mkdirs()
+    sourceFiles.files.forEach { file ->
+      file.copyTo(targetDir.resolve(file.name), overwrite = true)
+    }
+  }
+}
+
+val syncDevSourcesProvider = tasks.register<SyncDevInspectorSourcesTask>("syncDevInspectorSources") {
+  sourceFiles.from(
+    "src/main/java/com/example/core/offline/OfflineCommandProcessor.kt",
+    "src/main/java/com/example/core/messaging/OfflineMessageQueueManager.kt",
+    "src/main/java/com/example/core/integrations/ExternalConnectorService.kt",
+    "src/main/java/com/example/core/dynamic/DynamicPageSchema.kt"
+  )
+}
+
+androidComponents {
+  onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(
+      syncDevSourcesProvider,
+      SyncDevInspectorSourcesTask::outputDir
+    )
+  }
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

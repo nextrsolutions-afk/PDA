@@ -7,6 +7,8 @@ import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
@@ -38,6 +40,12 @@ import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.LifeModulesRepository
 import android.app.Activity
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import com.example.core.dev.ControlledDevAdvisor
 import com.example.core.dynamic.DynamicFieldType
 import com.example.core.dynamic.DynamicPageSchemaDefinition
 import com.example.core.dynamic.DynamicPageSchemaEngine
@@ -83,6 +91,11 @@ class PdaDatabaseAndToolTest {
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
+        if (!WorkManager.isInitialized()) {
+            runCatching {
+                WorkManager.initialize(context, Configuration.Builder().build())
+            }
+        }
         db = Room.inMemoryDatabaseBuilder(context, PdaDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -546,5 +559,221 @@ class PdaDatabaseAndToolTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun offlineMessageQueue_dispatchesGmailWithRefreshTelegramAndPreservesFutureScheduled() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/oauth/token") { ex ->
+                val resp = """{"access_token":"fresh-gmail-token","token_type":"Bearer"}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.createContext("/gmail/users/me/messages/send") { ex ->
+                val auth = ex.requestHeaders.getFirst("Authorization").orEmpty()
+                if (auth == "Bearer fresh-gmail-token") {
+                    val resp = """{"id":"gmail-msg-42"}""".toByteArray()
+                    ex.sendResponseHeaders(200, resp.size.toLong())
+                    ex.responseBody.use { it.write(resp) }
+                } else {
+                    val resp = """{"error":"expired"}""".toByteArray()
+                    ex.sendResponseHeaders(401, resp.size.toLong())
+                    ex.responseBody.use { it.write(resp) }
+                }
+            }
+            server.createContext("/botsecret123/sendMessage") { ex ->
+                val resp = """{"ok":true,"result":{"message_id":777}}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val connector = ExternalConnectorService(aiRepo, prefsRepo, keystore)
+
+            val gmailSlot = KeystoreCryptoManager.integrationSlot(9101L)
+            connector.saveCredentialBundle(
+                gmailSlot,
+                OAuthCredentialBundle(
+                    accessToken = "stale-gmail-token",
+                    refreshToken = "gmail-refresh-abc",
+                    clientId = "pda-client",
+                    tokenEndpoint = "http://127.0.0.1:$port/oauth/token"
+                )
+            )
+            aiRepo.saveExternalIntegration(
+                ExternalIntegrationEntity(
+                    name = "Gmail Queue",
+                    integrationType = IntegrationKind.GMAIL_API.name,
+                    baseUrl = "http://127.0.0.1:$port/gmail",
+                    accountIdentifier = "me@example.com",
+                    secretSlot = gmailSlot,
+                    enabled = true
+                )
+            )
+
+            val tgSlot = KeystoreCryptoManager.integrationSlot(9102L)
+            connector.saveCredentialBundle(tgSlot, OAuthCredentialBundle(accessToken = "secret123"))
+            aiRepo.saveExternalIntegration(
+                ExternalIntegrationEntity(
+                    name = "Telegram Queue",
+                    integrationType = IntegrationKind.TELEGRAM_BOT.name,
+                    baseUrl = "http://127.0.0.1:$port",
+                    accountIdentifier = "123456",
+                    secretSlot = tgSlot,
+                    enabled = true
+                )
+            )
+
+            val now = System.currentTimeMillis()
+            val emailId = aiRepo.enqueueMessage(
+                QueuedMessageEntity(
+                    idempotencyKey = "email-q-1",
+                    channel = QueuedMessageChannel.EMAIL.name,
+                    recipient = "friend@example.com",
+                    subject = "PDA Update",
+                    body = "Queued email test",
+                    scheduledAtMillis = now - 1_000L,
+                    status = QueuedMessageStatus.WAITING_FOR_INTERNET.name,
+                    preApproved = true,
+                    requiresFinalConfirmation = false
+                )
+            )
+            val tgMsgId = aiRepo.enqueueMessage(
+                QueuedMessageEntity(
+                    idempotencyKey = "tg-q-1",
+                    channel = QueuedMessageChannel.TELEGRAM.name,
+                    recipient = "123456",
+                    subject = "",
+                    body = "Queued TG message",
+                    scheduledAtMillis = now - 1_000L,
+                    status = QueuedMessageStatus.WAITING_FOR_INTERNET.name,
+                    preApproved = true,
+                    requiresFinalConfirmation = false
+                )
+            )
+            val futureId = aiRepo.enqueueMessage(
+                QueuedMessageEntity(
+                    idempotencyKey = "tg-q-future",
+                    channel = QueuedMessageChannel.TELEGRAM.name,
+                    recipient = "123456",
+                    subject = "",
+                    body = "Future scheduled",
+                    scheduledAtMillis = now + 600_000L,
+                    status = QueuedMessageStatus.WAITING_FOR_INTERNET.name,
+                    preApproved = true,
+                    requiresFinalConfirmation = false
+                )
+            )
+
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val nc = ShadowNetworkCapabilities.newInstance()
+            Shadows.shadowOf(nc).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            Shadows.shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, nc)
+
+            val queueMgr = OfflineMessageQueueManager(context, aiRepo, prefsRepo, keystore)
+            queueMgr.onConnectivityRestored()
+            queueMgr.processSingleMessage(emailId)
+            queueMgr.processSingleMessage(tgMsgId)
+
+            val emailRow = aiRepo.getQueuedMessageById(emailId)!!
+            assertEquals(QueuedMessageStatus.SENT.name, emailRow.status)
+            assertEquals("gmail-msg-42", emailRow.externalMessageId)
+
+            val tgRow = aiRepo.getQueuedMessageById(tgMsgId)!!
+            assertEquals(QueuedMessageStatus.SENT.name, tgRow.status)
+            assertEquals("777", tgRow.externalMessageId)
+
+            val futureRow = aiRepo.getQueuedMessageById(futureId)!!
+            assertEquals(QueuedMessageStatus.SCHEDULED.name, futureRow.status)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun externalConnectorService_pkceAuthUrlExchangeAndRevokeLifecycle() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        var revokeCalled = false
+        try {
+            server.createContext("/oauth/token") { ex ->
+                val resp = """{"access_token":"pkce-access-1","refresh_token":"pkce-refresh-1","token_type":"Bearer"}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.createContext("/oauth/revoke") { ex ->
+                revokeCalled = true
+                val resp = """{}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val connector = ExternalConnectorService(aiRepo, prefsRepo, keystore)
+            val id = aiRepo.saveExternalIntegration(
+                ExternalIntegrationEntity(
+                    name = "Google Drive OAuth",
+                    integrationType = IntegrationKind.GOOGLE_DRIVE.name,
+                    baseUrl = "https://www.googleapis.com/drive/v3",
+                    accountIdentifier = "owner@example.com"
+                )
+            )
+            val entity = aiRepo.getExternalIntegrationsSync().first { it.id == id }
+            val (authUrl, session) = connector.createOAuthPkceAuthorizationRequest(
+                integration = entity,
+                clientId = "demo-client-id",
+                tokenEndpoint = "http://127.0.0.1:$port/oauth/token"
+            ).getOrThrow()
+
+            assertTrue(authUrl.contains("code_challenge_method=S256"))
+            assertTrue(authUrl.contains("com.nextr.pda"))
+            assertTrue(authUrl.contains("drive.readonly"))
+
+            // Mismatched CSRF state must reject
+            val badCallback = Uri.parse("${ExternalConnectorService.OAUTH_REDIRECT_URI}?code=abc&state=wrong")
+            val badRes = connector.exchangeAuthorizationCode(entity, session, badCallback)
+            assertFalse(badRes.success)
+
+            // Valid callback exchanges code and stores tokens
+            val okCallback = Uri.parse("${ExternalConnectorService.OAUTH_REDIRECT_URI}?code=authcode123&state=${session.state}")
+            val okRes = connector.exchangeAuthorizationCode(entity, session, okCallback)
+            assertTrue(okRes.success)
+
+            val connected = aiRepo.getExternalIntegrationsSync().first { it.id == id }
+            assertTrue(connected.isConnected)
+            assertEquals("CONNECTED", connected.connectionStatus)
+            val stored = connector.readCredentialBundle(connected.secretSlot)
+            assertEquals("pkce-access-1", stored.accessToken)
+            assertEquals("pkce-refresh-1", stored.refreshToken)
+
+            // Revoke wipes Keystore and sends revoke request
+            connector.saveCredentialBundle(
+                connected.secretSlot,
+                stored.copy(revokeEndpoint = "http://127.0.0.1:$port/oauth/revoke")
+            )
+            val revokeRes = connector.revokeCredentials(connected)
+            assertTrue(revokeRes.success)
+            assertTrue(revokeCalled)
+            val revoked = aiRepo.getExternalIntegrationsSync().first { it.id == id }
+            assertFalse(revoked.isConnected)
+            assertEquals("REVOKED", revoked.connectionStatus)
+            assertEquals("", connector.readCredentialBundle(revoked.secretSlot).accessToken)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun controlledDevAdvisor_loadsRealBundledKotlinSourceFromAssets() {
+        val mod = ControlledDevAdvisor.inspectedModules.first()
+        val loaded = ControlledDevAdvisor.loadRealModuleSource(context, mod)
+        assertTrue(loaded.isSuccess)
+        val source = loaded.getOrThrow()
+        assertTrue(source.contains("class OfflineCommandProcessor"))
+        assertTrue(source.lines().size > 50)
     }
 }

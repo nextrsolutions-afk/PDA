@@ -5,10 +5,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.core.security.KeystoreCryptoManager
+import com.example.core.voice.HelloPdaBus
 import com.example.core.voice.HelloPdaWakeService
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.QueuedMessageStatus
@@ -92,13 +94,23 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     preferencesRepo = prefsRepo,
                     keystoreCrypto = KeystoreCryptoManager(context)
                 )
-                queueManager.recoverPendingAfterRestart()
+                queueManager.recoverPendingAfterRestart(staleProcessingAgeMs = 0L)
 
                 val prefs = prefsRepo.preferencesFlow.first()
                 if (prefs.helloPdaBackgroundEnabled &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 ) {
-                    runCatching { HelloPdaWakeService.start(context) }
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        HelloPdaBus.updateRunning(
+                            false,
+                            "Android 15+ restricts microphone services on boot; tap Start Listener when ready"
+                        )
+                    } else {
+                        runCatching { HelloPdaWakeService.start(context) }
+                            .onFailure {
+                                HelloPdaBus.updateRunning(false, "Tap Start Listener to resume after reboot")
+                            }
+                    }
                 }
             } finally {
                 pendingResult.finish()

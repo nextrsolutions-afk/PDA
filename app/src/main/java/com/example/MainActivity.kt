@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import com.example.core.ai.configureAppCheck
+import com.example.core.integrations.OAuthCallbackBus
 import com.example.core.voice.HelloPdaWakeService
 import com.example.ui.PdaApp
 
@@ -18,7 +19,7 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Configure Firebase App Check with launch intent BEFORE UI or ViewModels.
         configureAppCheck(this, intent)
-        wakeCommandState.value = intent?.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
+        handleIncomingIntent(intent)
 
         // STEP 2: Enable edge-to-edge layout and render PDA UI.
         enableEdgeToEdge()
@@ -35,9 +36,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val cmd = intent.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        val cmd = incoming?.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
         if (!cmd.isNullOrBlank()) {
             wakeCommandState.value = cmd
+        }
+        val data = incoming?.data
+        if (data?.scheme == "com.nextr.pda") {
+            OAuthCallbackBus.postRedirectUri(data)
         }
     }
 }

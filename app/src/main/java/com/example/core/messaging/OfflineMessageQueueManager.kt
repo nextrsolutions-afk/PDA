@@ -134,7 +134,7 @@ class OfflineMessageQueueManager(
             return false
         }
         aiMemoryRepo.updateQueuedMessage(msg.copy(status = QueuedMessageStatus.CANCELLED.name))
-        WorkManager.getInstance(appContext).cancelUniqueWork(workName(messageId))
+        runCatching { WorkManager.getInstance(appContext).cancelUniqueWork(workName(messageId)) }
         return true
     }
 
@@ -169,11 +169,13 @@ class OfflineMessageQueueManager(
             .setInputData(data)
             .addTag(TAG_QUEUE_WORK)
             .build()
-        WorkManager.getInstance(appContext).enqueueUniqueWork(
-            workName(msg.id),
-            ExistingWorkPolicy.REPLACE,
-            request
-        )
+        runCatching {
+            WorkManager.getInstance(appContext).enqueueUniqueWork(
+                workName(msg.id),
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
     }
 
     /**
@@ -205,13 +207,19 @@ class OfflineMessageQueueManager(
 
     suspend fun onConnectivityRestored() {
         if (!isNetworkConnected()) return
+        val now = System.currentTimeMillis()
         val all = aiMemoryRepo.getQueuedMessagesSync()
         all.filter {
             it.preApproved && !it.requiresFinalConfirmation &&
                 (it.status == QueuedMessageStatus.WAITING_FOR_INTERNET.name ||
                     (it.status == QueuedMessageStatus.FAILED.name && it.retryCount < it.maxRetries))
         }.forEach { msg ->
-            val reset = msg.copy(status = QueuedMessageStatus.PENDING.name)
+            val nextStatus = if (msg.scheduledAtMillis > now + 5_000L) {
+                QueuedMessageStatus.SCHEDULED
+            } else {
+                QueuedMessageStatus.PENDING
+            }
+            val reset = msg.copy(status = nextStatus.name)
             aiMemoryRepo.updateQueuedMessage(reset)
             scheduleProcessing(reset)
         }
@@ -444,7 +452,9 @@ class OfflineMessageQueueManager(
         if (chatId.isBlank()) {
             return QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Telegram chat_id recipient is missing.")
         }
-        val endpoint = "https://api.telegram.org/bot$token/sendMessage"
+        val base = KeystoreCryptoManager.validateHttpsEndpoint(tg.baseUrl.ifBlank { "https://api.telegram.org" })
+            .getOrElse { return QueueDispatchOutcome(QueuedMessageStatus.FAILED, it.message ?: "Invalid Telegram base URL.") }
+        val endpoint = "$base/bot$token/sendMessage"
         val payload = JsonObject(
             mapOf(
                 "chat_id" to JsonPrimitive(chatId),
@@ -462,6 +472,8 @@ class OfflineMessageQueueManager(
                 } else {
                     QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Telegram API rejected payload.")
                 }
+            } else if (code == 401 || code == 403) {
+                QueueDispatchOutcome(QueuedMessageStatus.WAITING_FOR_AUTHENTICATION, "Telegram Bot token unauthorized (HTTP $code).")
             } else {
                 QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Telegram HTTP $code: ${respBody.take(120)}")
             }
@@ -530,23 +542,55 @@ class OfflineMessageQueueManager(
         } else null
 
         if (gmail != null) {
-            val token = extractAccessToken(keystoreCrypto.readSecret(gmail.secretSlot))
-            if (token.isBlank()) {
+            val rawSecret = keystoreCrypto.readSecret(gmail.secretSlot)
+            val bundle = runCatching {
+                val raw = rawSecret?.trim().orEmpty()
+                if (raw.startsWith("{")) {
+                    json.decodeFromString<com.example.core.integrations.OAuthCredentialBundle>(raw)
+                } else {
+                    com.example.core.integrations.OAuthCredentialBundle(accessToken = raw)
+                }
+            }.getOrDefault(com.example.core.integrations.OAuthCredentialBundle())
+
+            if (bundle.accessToken.isBlank()) {
                 return QueueDispatchOutcome(
                     QueuedMessageStatus.WAITING_FOR_AUTHENTICATION,
                     "Gmail API requires an OAuth 2.0 Bearer token."
                 )
             }
+            val gmailBase = KeystoreCryptoManager.validateHttpsEndpoint(
+                gmail.baseUrl.ifBlank { "https://gmail.googleapis.com/gmail/v1" }
+            ).getOrElse {
+                return QueueDispatchOutcome(QueuedMessageStatus.FAILED, it.message ?: "Invalid Gmail API URL.")
+            }
+            val sendEndpoint = if (gmailBase.endsWith("/messages/send")) gmailBase else "$gmailBase/users/me/messages/send"
             val mime = "To: ${msg.recipient}\r\nSubject: ${msg.subject.ifBlank { "PDA Message" }}\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\n\r\n${msg.body}"
             val raw = Base64.encodeToString(mime.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
             val payload = JsonObject(mapOf("raw" to JsonPrimitive(raw))).toString()
             return runCatching {
-                val (code, respBody) = postJson("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", token, payload)
+                var (code, respBody) = postJson(sendEndpoint, bundle.accessToken, payload)
+                if (code == 401 && bundle.refreshToken.isNotBlank() && bundle.clientId.isNotBlank()) {
+                    val refreshed = refreshOAuthBundle(bundle)
+                    if (refreshed != null) {
+                        keystoreCrypto.saveSecret(
+                            gmail.secretSlot,
+                            kotlinx.serialization.json.Json.encodeToString(
+                                com.example.core.integrations.OAuthCredentialBundle.serializer(),
+                                refreshed
+                            )
+                        )
+                        val retry = postJson(sendEndpoint, refreshed.accessToken, payload)
+                        code = retry.first
+                        respBody = retry.second
+                    }
+                }
                 if (code in 200..299) {
                     val sentId = runCatching {
                         json.parseToJsonElement(respBody).jsonObject["id"]?.jsonPrimitive?.content.orEmpty()
                     }.getOrDefault("")
                     QueueDispatchOutcome(QueuedMessageStatus.SENT, "Gmail API sent email.", sentId.ifBlank { msg.idempotencyKey })
+                } else if (code == 401 || code == 403) {
+                    QueueDispatchOutcome(QueuedMessageStatus.WAITING_FOR_AUTHENTICATION, "Gmail OAuth unauthorized (HTTP $code).")
                 } else {
                     QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Gmail HTTP $code: ${respBody.take(120)}")
                 }
@@ -583,6 +627,44 @@ class OfflineMessageQueueManager(
             }
         }.getOrElse { e ->
             QueueDispatchOutcome(QueuedMessageStatus.FAILED, e.localizedMessage ?: "HTTP dispatch failed.")
+        }
+    }
+
+    private fun refreshOAuthBundle(
+        bundle: com.example.core.integrations.OAuthCredentialBundle
+    ): com.example.core.integrations.OAuthCredentialBundle? {
+        val validEndpoint = KeystoreCryptoManager.validateHttpsEndpoint(
+            bundle.tokenEndpoint.ifBlank { "https://oauth2.googleapis.com/token" }
+        ).getOrNull() ?: return null
+        val formBody = buildString {
+            append("client_id=").append(java.net.URLEncoder.encode(bundle.clientId.trim(), "UTF-8"))
+            append("&refresh_token=").append(java.net.URLEncoder.encode(bundle.refreshToken.trim(), "UTF-8"))
+            append("&grant_type=refresh_token")
+        }
+        val conn = (URL(validEndpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            setRequestProperty("User-Agent", "PDA-Android-Assistant")
+        }
+        return try {
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                it.write(formBody)
+                it.flush()
+            }
+            if (conn.responseCode !in 200..299) return null
+            val text = conn.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val obj = json.parseToJsonElement(text).jsonObject
+            val newAccess = obj["access_token"]?.jsonPrimitive?.content.orEmpty()
+            if (newAccess.isBlank()) return null
+            val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.content.orEmpty().ifBlank { bundle.refreshToken }
+            bundle.copy(accessToken = newAccess, refreshToken = nextRefresh)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
         }
     }
 

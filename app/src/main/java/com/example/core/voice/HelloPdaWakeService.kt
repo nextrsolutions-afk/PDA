@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,6 +19,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -105,15 +107,22 @@ class HelloPdaWakeService : Service() {
             return START_NOT_STICKY
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification())
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgsType)
         shouldKeepListening = true
         serviceScope.launch {
             preferredLocaleTag = runCatching {
                 UserPreferencesRepository(applicationContext).preferencesFlow.first().language.localeTag
             }.getOrDefault("en-US")
-            mainHandler.post { startRecognitionCycle() }
+            mainHandler.post {
+                HelloPdaBus.updateRunning(true, "Listening for \"Hello PDA\" ($preferredLocaleTag)")
+                startRecognitionCycle()
+            }
         }
-        HelloPdaBus.updateRunning(true, "Listening for \"Hello PDA\" ($preferredLocaleTag)")
         return START_REDELIVER_INTENT
     }
 
@@ -143,13 +152,28 @@ class HelloPdaWakeService : Service() {
                 }
 
                 override fun onError(error: Int) {
-                    if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
-                    ) {
-                        HelloPdaBus.updateRunning(true, "Offline pack missing for $preferredLocaleTag; using default locale")
-                        preferredLocaleTag = "en-US"
+                    when (error) {
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                            HelloPdaBus.updateRunning(false, "Microphone permission revoked; stopped.")
+                            stopWakeService()
+                        }
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                            HelloPdaBus.updateRunning(true, "Offline pack missing for $preferredLocaleTag; using en-US")
+                            preferredLocaleTag = "en-US"
+                            scheduleNextCycle(700L)
+                        }
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                            HelloPdaBus.updateRunning(
+                                true,
+                                "OS speech service needs network unless offline pack is downloaded"
+                            )
+                            scheduleNextCycle(2500L)
+                        }
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleNextCycle(1200L)
+                        else -> scheduleNextCycle(550L)
                     }
-                    scheduleNextCycle(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 600L)
                 }
             })
 

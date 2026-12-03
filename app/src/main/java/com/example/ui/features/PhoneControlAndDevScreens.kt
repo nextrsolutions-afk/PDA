@@ -66,6 +66,8 @@ import com.example.core.voice.HelloPdaBus
 import com.example.core.voice.HelloPdaWakeService
 import androidx.compose.material3.AssistChip
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.runtime.LaunchedEffect
+import com.example.core.dev.DevModuleSpec
 import com.example.data.local.entity.AgentActionStatus
 import com.example.data.local.entity.PermissionTier
 import com.example.data.preferences.UserPreferences
@@ -81,7 +83,9 @@ import com.example.ui.settings.PrivacyAndApiViewModel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaSpacing
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -103,6 +107,7 @@ fun PhoneControlScreen(
 
     var resumeTick by remember { mutableIntStateOf(0) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
+    var visibleUiSummary by remember { mutableStateOf("") }
     var screenCaptureConsentStatus by remember { mutableStateOf("Not requested") }
     var quickTargetInput by remember { mutableStateOf("") }
 
@@ -116,6 +121,7 @@ fun PhoneControlScreen(
 
     val screenCaptureActive by ScreenCaptureBus.isCapturing.collectAsStateWithLifecycle()
     val screenCaptureStatus by ScreenCaptureBus.status.collectAsStateWithLifecycle()
+    val lastFrameSummary by ScreenCaptureBus.lastFrameSummary.collectAsStateWithLifecycle()
 
     val accEnabledInSettings = remember(resumeTick, accConnected) {
         ScreenAwarenessHelper.isAccessibilityServiceEnabled(context)
@@ -257,6 +263,15 @@ fun PhoneControlScreen(
                         OutlinedButton(onClick = { PdaDeviceServiceBridge.performGlobalNavigationAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }) {
                             Text("Recents")
                         }
+                        OutlinedButton(onClick = { visibleUiSummary = PdaDeviceServiceBridge.readVisibleWindowSummary() }) {
+                            Text("Inspect Visible UI")
+                        }
+                    }
+                }
+                if (visibleUiSummary.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    PdaCard(containerColor = MaterialTheme.colorScheme.surface) {
+                        Text(visibleUiSummary, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -330,6 +345,14 @@ fun PhoneControlScreen(
                         )
                     }
                 }
+                if (lastFrameSummary.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = lastFrameSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = quickTargetInput,
@@ -364,12 +387,27 @@ fun ControlledDevScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    var selectedModule by remember { mutableStateOf(ControlledDevAdvisor.inspectedModules.first()) }
     var targetComponent by remember { mutableStateOf(ControlledDevAdvisor.inspectedModules.first().path) }
-    var objective by remember { mutableStateOf("Add custom greeting rule") }
-    var originalSnippet by remember { mutableStateOf(ControlledDevAdvisor.inspectedModules.first().sampleBefore) }
-    var proposedSnippet by remember { mutableStateOf(ControlledDevAdvisor.inspectedModules.first().sampleAfter) }
+    var objective by remember { mutableStateOf("Inspect & enhance ${ControlledDevAdvisor.inspectedModules.first().name}") }
+    var originalSnippet by remember { mutableStateOf("") }
+    var proposedSnippet by remember { mutableStateOf("") }
     var proposal by remember { mutableStateOf<ControlledDevProposal?>(null) }
     var devStatus by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedModule) {
+        val loaded = withContext(Dispatchers.IO) {
+            ControlledDevAdvisor.loadRealModuleSource(context, selectedModule)
+        }
+        loaded.onSuccess { src ->
+            originalSnippet = src
+            proposedSnippet = src
+            proposal = null
+            devStatus = "Loaded real source (${src.lines().size} lines) — ${selectedModule.summary}"
+        }.onFailure { err ->
+            devStatus = "Could not load bundled source for ${selectedModule.name}: ${err.localizedMessage}"
+        }
+    }
 
     val patchExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/x-diff")
@@ -400,7 +438,7 @@ fun ControlledDevScreen(
                     Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     PdaSectionHeader(
                         title = "Controlled Self-Development (Level B)",
-                        subtitle = "Inspects declared PDA module specs, enforces security/policy rules, and exports review-gated unified .patch diffs via SAF. APK bytecode is never modified or loaded at runtime.",
+                        subtitle = "Loads bundled PDA Kotlin source files, runs policy + brace checks, generates real LCS unified .patch diffs, and exports via SAF. APK bytecode is immutable at runtime.",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -410,24 +448,26 @@ fun ControlledDevScreen(
         item(key = "dev_module_inspector") {
             PdaCard {
                 PdaSectionHeader(
-                    title = "Declared PDA Module Inspector",
-                    subtitle = "Tap a whitelisted module to load its path & draft template"
+                    title = "Bundled PDA Module Source Inspector",
+                    subtitle = "Tap a whitelisted module to load its live compiled source file"
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ControlledDevAdvisor.inspectedModules.forEach { mod ->
                         AssistChip(
                             onClick = {
+                                selectedModule = mod
                                 targetComponent = mod.path
                                 objective = "Enhance ${mod.name}"
-                                originalSnippet = mod.sampleBefore
-                                proposedSnippet = mod.sampleAfter
-                                devStatus = mod.summary
                             },
                             label = { Text(mod.name) },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         )
                     }
+                }
+                devStatus?.let {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -452,33 +492,54 @@ fun ControlledDevScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = originalSnippet,
-                    onValueChange = { originalSnippet = it },
-                    label = { Text("Original Code / Config") },
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Baseline Source (Read-Only • ${originalSnippet.lines().size} lines)") },
                     minLines = 3,
+                    maxLines = 8,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = proposedSnippet,
                     onValueChange = { proposedSnippet = it },
-                    label = { Text("Proposed Code / Config") },
-                    minLines = 3,
+                    label = { Text("Proposed Source Edit (${proposedSnippet.lines().size} lines)") },
+                    minLines = 4,
+                    maxLines = 12,
                     modifier = Modifier.fillMaxWidth().testTag("dev_proposed_snippet_input")
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                PdaPrimaryButton(
-                    label = "Validate Rules & Preview Diff",
-                    onClick = {
-                        proposal = ControlledDevAdvisor.createAndValidateProposal(
-                            targetComponent = targetComponent,
-                            objective = objective,
-                            originalSnippet = originalSnippet,
-                            proposedSnippet = proposedSnippet
-                        )
-                        devStatus = null
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("validate_dev_proposal_button")
-                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PdaPrimaryButton(
+                        label = "Validate Rules & Preview Diff",
+                        onClick = {
+                            proposal = ControlledDevAdvisor.createAndValidateProposal(
+                                targetComponent = targetComponent,
+                                objective = objective,
+                                originalSnippet = originalSnippet,
+                                proposedSnippet = proposedSnippet
+                            )
+                            devStatus = null
+                        },
+                        modifier = Modifier.testTag("validate_dev_proposal_button")
+                    )
+                    PdaSecondaryButton(
+                        label = "Reload Real Source",
+                        onClick = {
+                            scope.launch {
+                                val reloaded = withContext(Dispatchers.IO) {
+                                    ControlledDevAdvisor.loadRealModuleSource(context, selectedModule)
+                                }
+                                reloaded.onSuccess { src ->
+                                    originalSnippet = src
+                                    proposedSnippet = src
+                                    proposal = null
+                                    devStatus = "Reloaded baseline ${selectedModule.assetFileName}."
+                                }
+                            }
+                        }
+                    )
+                }
             }
         }
 

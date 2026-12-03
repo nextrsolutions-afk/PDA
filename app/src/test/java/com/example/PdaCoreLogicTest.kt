@@ -247,17 +247,61 @@ class PdaCoreLogicTest {
     }
 
     @Test
-    fun controlledDevAdvisor_inspectedModulesAreValidCleanDraftsAndPermissionTiersOrdered() {
+    fun controlledDevAdvisor_lcsDiffBraceValidationAndInspectedModulesWork() {
         assertTrue(ControlledDevAdvisor.inspectedModules.size >= 4)
         ControlledDevAdvisor.inspectedModules.forEach { mod ->
-            val prop = ControlledDevAdvisor.createAndValidateProposal(
-                targetComponent = mod.path,
-                objective = mod.summary,
-                originalSnippet = mod.sampleBefore,
-                proposedSnippet = mod.sampleAfter
-            )
-            assertEquals(DevProposalStatus.VALIDATED, prop.status)
+            assertTrue(mod.assetFileName.endsWith(".kt"))
+            assertTrue(mod.path.endsWith(mod.assetFileName))
         }
+
+        // LCS diff outputs real hunk headers and unchanged context lines
+        val before = """
+            package com.example
+            fun greet(name: String): String {
+                val label = "Hi"
+                val json = "{\"ok\":true}"
+                return "${'$'}label ${'$'}name"
+            }
+        """.trimIndent()
+        val after = """
+            package com.example
+            fun greet(name: String): String {
+                val label = "Salam"
+                val json = "{\"ok\":true}"
+                return "${'$'}label ${'$'}name"
+            }
+        """.trimIndent()
+        val prop = ControlledDevAdvisor.createAndValidateProposal(
+            targetComponent = "Sample.kt",
+            objective = "Localized greeting",
+            originalSnippet = before,
+            proposedSnippet = after
+        )
+        assertEquals(DevProposalStatus.VALIDATED, prop.status)
+        assertTrue(prop.unifiedDiff.contains("@@ "))
+        assertTrue(prop.unifiedDiff.contains("-    val label = \"Hi\""))
+        assertTrue(prop.unifiedDiff.contains("+    val label = \"Salam\""))
+        assertFalse(prop.unifiedDiff.contains("-package com.example"))
+
+        // Unbalanced braces in .kt files must be rejected cleanly
+        val unbalanced = ControlledDevAdvisor.createAndValidateProposal(
+            targetComponent = "Broken.kt",
+            objective = "Missing closing brace",
+            originalSnippet = "fun f() { }",
+            proposedSnippet = "fun f() { if (true) { "
+        )
+        assertEquals(DevProposalStatus.REJECTED, unbalanced.status)
+        assertTrue(unbalanced.rejectionReason.contains("brace", ignoreCase = true))
+
+        // Identical source must be rejected with zero diff
+        val unchanged = ControlledDevAdvisor.createAndValidateProposal(
+            targetComponent = "Sample.kt",
+            objective = "No-op",
+            originalSnippet = before,
+            proposedSnippet = before
+        )
+        assertEquals(DevProposalStatus.REJECTED, unchanged.status)
+
         assertEquals(4, PermissionTier.LEVEL_4_HIGH_IMPACT.level)
         assertEquals(1, PermissionTier.LEVEL_1_LOCAL_ROUTINE.level)
     }
