@@ -1,10 +1,12 @@
 # PDA — Personal Digital Assistant
 
-**PDA** is a native Android personal management, privacy-first automation, and provider-independent AI assistant application built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Room** (non-destructive v1→v2 migration), **DataStore**, **WorkManager**, **AlarmManager**, **Android Keystore**, and **Firebase AI Logic**.
+**PDA** is a native Android personal management, privacy-first automation, offline-capable command assistant, and provider-independent AI application built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Room** (non-destructive v1→v2→v3 migrations), **DataStore**, **WorkManager**, **AlarmManager**, **Android Keystore**, and **Firebase AI Logic**.
 
 - **App Name:** PDA (Personal Digital Assistant)
-- **Package / Application ID:** `com.nextr.pda`
-- **Architecture:** MVVM + Repository Pattern + Multi-AI Provider Router (`AiRouter` / `AiProviderAdapter`) + Unidirectional Data Flow (`StateFlow` / `collectAsStateWithLifecycle`)
+- **Application ID:** `com.nextr.pda`
+- **Target Device:** Modern Android (compiled/tested against Android SDK 36, `minSdk 24`)
+- **Distribution:** Personal APK build (`app-debug.apk`), not configured for Google Play publishing
+- **Architecture:** MVVM + Repository Pattern + Multi-AI Provider Router (`AiRouter`) + Unidirectional Data Flow (`StateFlow` / `collectAsStateWithLifecycle`)
 
 ---
 
@@ -12,16 +14,17 @@
 
 | Module | Status | Implementation Notes |
 | :--- | :--- | :--- |
-| **Home Dashboard** | Implemented | Greeting, live clock, AI quick input & voice trigger, Today's overview, Quick actions, Productivity/Finance/Learning snapshots, Automation & Privacy status widget, and persistent widget customization (show/hide, reorder, resize, subtitle toggle, restore default). |
-| **PDA AI Assistant** | Implemented | Provider-independent streaming chat via `AiRouter` (Built-in Firebase Gemini, Google Gemini REST, OpenAI-Compatible, Custom HTTPS REST), quick provider switcher in toolbar, English / Urdu / Roman Urdu support, **Temporary Incognito Mode** (RAM-only, unpersisted), conversation history CRUD + search, copy, retry, and stop generation. |
-| **AI & API Management Center** | Implemented | Add/edit/enable/disable/delete AI providers, Android Keystore AES-256-GCM secret encryption with masked previews, HTTPS validation, timeouts, daily quota limits, real connectivity tests (`OK` / `ERROR` / latency), and per-task routing (Chat, Research, Summaries, Reasoning, Fallback). |
-| **Privacy & Security Center** | Implemented | **Master External Lockdown** kill switch, 3 operating modes (`Local Private Mode`, `AI Processing Mode`, `Controlled Cloud Mode`), PII redaction (email, phone, CNIC, card), granular per-category sharing switches, tool approval risk policies, memory wipe/export, and external access audit logs (`PrivacyAccessLogEntity`). |
-| **Automation Engine** | Implemented | Persistent WorkManager + optional AlarmManager (`setExactAndAllowWhileIdle` when permitted, safe OS fallback otherwise) scheduled & manual rules (`Manual`, `One-Time`, `Daily`, `Weekly`, `Monthly`, `App Event`), rule condition evaluator, NLP rule drafting preview, duplicate/pause/resume/delete, **Emergency Automation Shutdown**, and execution history with retry. |
-| **Hello PDA Voice** | Implemented (Foreground) | Push-to-talk `SpeechRecognizer` + `TextToSpeech` with listening/processing/speaking states and optional in-app "Hello PDA" wake-phrase mode when mic is active. *Limitation:* Always-on background hotword DSP is restricted by Android OS to privileged system/OEM apps. |
-| **Autonomous Agent Tools** | Implemented | Validated `AgentToolRegistry` supporting single `<tool_call>` and multi-step `<tool_calls>` workflows with risk badges (`LOW`, `MEDIUM`, `HIGH`), privacy permission checks, explicit user approval (High risk always prompts), Room post-execution verification, and persistent audit log (`ActionAuditEntity`). |
-| **Knowledge Base & Research** | Implemented | Storage Access Framework (`OpenDocument`) PDF/Markdown/CSV/Text import & local text extraction (`KnowledgeDocumentExtractor`), search, AI summaries & Q&A with `<untrusted_external_document>` prompt-injection isolation, plus real Open Knowledge (Wikipedia) / Tavily / Google CSE web search with timestamps. |
-| **Productivity, Notes, Finance (PKR), Learning & Projects** | Implemented | Tasks (subtasks, priorities, recurrence), Goals & Milestones, Habits & Streaks, Planner + Gemini structured schedule suggestions + Device Calendar sync, Notes with formatting chips & SAF attachments, Reminders, Finance PKR ledger + Canvas chart + budgets + savings goals, Learning chapters + flashcards + AI Study Tutor, and Projects with linked tasks, notes, and shareable reports. |
-| **Integrations & Messaging** | Implemented | Runtime-permission-gated Contacts lookup, Calendar sync, Coarse Location, App Launcher (with confirm dialog), Share Sheet, standard `ACTION_SENDTO` (`mailto:` / `smsto:`) Email & SMS Draft Composer (never auto-sends), Google Workspace app shortcuts, and real GitHub REST API + Custom HTTPS Webhook connectors. |
+| **PDA AI Assistant (Default Launch)** | Implemented | Opens to a clean blank chat thread with bottom navigation (`Chat`, `Home`, `Tasks`, `Notes`, `More`). Provider-independent streaming chat via `AiRouter`, quick provider switcher, English / Urdu / Roman Urdu support, **Temporary Incognito Mode** (RAM-only), conversation CRUD + archive + search, copy, retry, and stop generation. |
+| **Home Dashboard** | Implemented | Greeting, live clock, AI quick input & voice trigger, Today's overview, Quick actions, Productivity/Finance/Learning snapshots, Automation & Privacy status widget, and persistent widget customization. |
+| **Dedicated Offline System** | Implemented | Live `NetworkCallback` connectivity detection, dedicated **Offline Mode** toggle, deterministic `OfflineCommandProcessor` supporting **English, Urdu, and Roman Urdu** (tasks, notes, reminders, memories, focus mode, queued messages, local search, safe math evaluator), capability matrix, and honest device RAM/storage compatibility inspection for optional external `.gguf` models. |
+| **Offline Message Queue** | Implemented | Persistent Room + WorkManager outbox with idempotency keys, atomic DB `PROCESSING` claims, crash-recovery reconciliation, exponential backoff retries, boot & connectivity restoration, and Android `SmsManager` `sentIntent` / `deliveryIntent` callbacks (`SENT` vs `DELIVERED`), plus Gmail API / Telegram Bot API / WhatsApp & Email draft handoffs. |
+| **Phone Control & Screen Awareness** | Implemented | User-enabled `PdaAccessibilityService` (Back, Home, Recents, click assist), `PdaNotificationListenerService` (recent alert feed + clear), Foreground `HelloPdaWakeService` (`microphone` type, language-aware, battery optimization shortcut), and consent-gated `PdaScreenCaptureService` (`mediaProjection` foreground service with persistent Stop control). |
+| **Dynamic Personal Pages (Level A)** | Implemented | Create, **edit schema/title** (preserving child records), delete, search, and **add/edit/delete** records in typed Compose pages (`TEXT`, `NUMBER`, `DATE`, `CHECKBOX`, `SELECT`, `NOTE`) backed by Room v3 (`dynamic_pages`, `dynamic_page_records`) with zero dynamic code execution. |
+| **Controlled Development (Level B)** | Implemented | Declared PDA module inspector, security & policy validator (blocks `DexClassLoader`, shell `exec`, hardcoded secrets, broad storage), unified diff viewer, audit-logged approval workflow, and Storage Access Framework (`.patch` export via `CreateDocument`). APK bytecode is never modified at runtime. |
+| **4-Tier Permissions & Privacy Center** | Implemented | 4 permission levels (`Level 1` local routine through `Level 4` high-impact locked off from autonomous execution), **Master External Lockdown**, 3 privacy modes, PII redaction, and local `PrivacyAccessLogEntity` + `ActionAuditEntity` logs. |
+| **External API & OAuth Connectors** | Implemented | Keystore-encrypted credentials (`OAuthCredentialBundle`) with automatic OAuth 2.0 refresh-token exchange on HTTP 401 for Google Workspace (`Gmail`, `Calendar`, `Drive`, `Tasks`), plus real HTTPS endpoints for GitHub REST, Telegram Bot (`getMe`/`getUpdates`), WhatsApp Cloud, YouTube Data API, and Custom Webhooks. |
+| **Focus Mode** | Implemented | Configurable focus sessions with WorkManager auto-stop, startup expiry recovery, optional Android Priority DND integration, and automatic restoration of the prior interruption filter. |
+| **Automation Engine** | Preserved | Existing WorkManager + AlarmManager scheduled/manual rules, rule condition checks, execution logs, and Emergency Automation Shutdown. |
 
 ---
 
@@ -29,27 +32,32 @@
 
 1. **Multi-Provider AI & Keystore Protection:**
    - Default built-in AI uses **Firebase AI Logic** (`Firebase.ai`) + **Firebase App Check** (no embedded Gemini API key).
-   - Optional external provider keys (OpenAI-compatible, Gemini REST, Custom REST, Tavily, Google CSE, GitHub PAT, Webhook tokens) are encrypted using **Android Keystore AES-256-GCM** (`KeystoreCryptoManager`) and never included in backups, UI in plaintext, or error logs.
-   - *Security disclosure:* Keystore encryption protects secrets at rest from casual extraction; however, no client-side secret is completely immune on a rooted or OS-compromised device.
+   - Optional external provider keys, OAuth access/refresh tokens, and connector secrets are encrypted using **Android Keystore AES-256-GCM** (`KeystoreCryptoManager`) and excluded from plaintext UI and JSON backups.
 2. **Privacy Enforcement (`AiRouter`, `ExternalConnectorService`, `AgentToolRegistry`):**
-   - When **Local Private Mode** or **Master External Lockdown** is active, external AI calls, web searches, and external webhooks are blocked at the router/service layer and logged as `BLOCKED` in the local Privacy Access Log.
+   - When **Local Private Mode**, **Dedicated Offline Mode**, or **Master External Lockdown** is active, external AI calls, web searches, and external connectors are blocked at the service/router layer and recorded in the Privacy Access Log.
 
 ---
 
-## Android Permissions (Least-Privilege & Play Policy Compliant)
+## Personal APK Permissions Disclosure
 
-- `INTERNET`, `ACCESS_NETWORK_STATE`, `VIBRATE`, `RECEIVE_BOOT_COMPLETED` (install-time)
-- `RECORD_AUDIO`, `POST_NOTIFICATIONS`, `READ_CALENDAR`, `WRITE_CALENDAR`, `READ_CONTACTS`, `ACCESS_COARSE_LOCATION` (requested on-demand when invoked)
-- Zero broad storage permissions (`READ_EXTERNAL_STORAGE`, `READ_MEDIA_*`) and zero prohibited Accessibility Service / silent SMS permissions. Document/note attachments and JSON backups use Android Storage Access Framework (`OpenDocument` / `CreateDocument`).
+Built strictly for personal installation on the owner's device (e.g., Samsung Galaxy A25, Android 16):
+
+- Install-time: `INTERNET`, `ACCESS_NETWORK_STATE`, `VIBRATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION`, `RECEIVE_BOOT_COMPLETED`.
+- Runtime (contextual): `RECORD_AUDIO`, `POST_NOTIFICATIONS`, `READ_CALENDAR`, `WRITE_CALENDAR`, `READ_CONTACTS`, `ACCESS_COARSE_LOCATION`, `SEND_SMS`.
+- Special user-enabled OS toggles: `PdaAccessibilityService`, `PdaNotificationListenerService`, Notification Policy Access (DND), and one-time `MediaProjection` screen capture consent.
 
 ---
 
-## Build, Verification & CI
+## Build, Verification & GitHub Actions CI
+
+`.github/workflows/android-ci.yml` runs **two independent jobs** (`test` and `build-apk`):
+- **`test` job:** Pre-caches and verifies `org.robolectric:android-all-instrumented:16-robolectric-13921718-i7` in `.robolectric-cache` and executes `./gradlew :app:testDebugUnitTest -Drobolectric.offline=true ...`, uploading `PDA-test-reports`.
+- **`build-apk` job:** Runs `./gradlew :app:assembleDebug` independently of test outcomes and uploads `PDA-debug-apk` (`app/build/outputs/apk/debug/app-debug.apk`).
 
 ```bash
-# Run unit, Room MIGRATION_1_2, HTTP adapter, privacy gate, tool registry, and Robolectric Compose UI tests
+# Run unit & Robolectric tests
 gradle :app:testDebugUnitTest
 
-# Build debug APK
+# Build personal debug APK
 gradle :app:assembleDebug
 ```

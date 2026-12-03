@@ -211,12 +211,24 @@ fun DeviceIntegrationsScreen(
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
+                        if (settingsState.integrationPayloadPreview.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            PdaCard(containerColor = MaterialTheme.colorScheme.surface) {
+                                Text("Latest API Response Preview", style = MaterialTheme.typography.labelLarge)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = settingsState.integrationPayloadPreview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         if (settingsState.integrations.isEmpty()) {
                             Spacer(modifier = Modifier.height(PdaSpacing.xs))
                             PdaEmptyState(
                                 icon = Icons.Rounded.Extension,
                                 title = "No cloud services connected",
-                                description = "Connect GitHub or an HTTPS webhook to fetch repos or send automated events.",
+                                description = "Connect GitHub, Telegram, WhatsApp Cloud, YouTube, Google Workspace, or an HTTPS webhook.",
                                 actionLabel = "Add Service",
                                 onAction = { showAddConnector = true }
                             )
@@ -244,33 +256,80 @@ fun DeviceIntegrationsScreen(
                                                 )
                                             }
                                         }
-                                        IconButton(
-                                            onClick = { disconnectTarget = integ },
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Disconnect ${integ.name}",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (integ.connectionStatus.isNotBlank()) {
+                                                PdaStatusChip(
+                                                    label = integ.connectionStatus,
+                                                    containerColor = if (integ.isConnected) {
+                                                        LocalPdaColors.current.successContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceVariant
+                                                    },
+                                                    contentColor = if (integ.isConnected) {
+                                                        LocalPdaColors.current.success
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    }
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { disconnectTarget = integ },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Disconnect ${integ.name}",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         OutlinedButton(
                                             onClick = { settingsViewModel.testIntegration(integ) },
                                             modifier = Modifier.minimumInteractiveComponentSize()
                                         ) { Text("Test") }
-                                        if (integ.integrationType == IntegrationKind.GITHUB_REST.name) {
-                                            OutlinedButton(
-                                                onClick = { settingsViewModel.fetchGithubRepos(integ) },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) { Text("Fetch Repos") }
-                                        } else {
-                                            OutlinedButton(
-                                                onClick = { settingsViewModel.sendTestWebhook(integ) },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) { Text("Send Ping") }
+                                        when (integ.integrationType) {
+                                            IntegrationKind.GITHUB_REST.name -> {
+                                                OutlinedButton(
+                                                    onClick = { settingsViewModel.fetchGithubRepos(integ) },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) { Text("Fetch Repos") }
+                                            }
+                                            IntegrationKind.TELEGRAM_BOT.name -> {
+                                                OutlinedButton(
+                                                    onClick = { settingsViewModel.runConnectorAction(integ) },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) { Text("Get Updates") }
+                                            }
+                                            IntegrationKind.YOUTUBE_API.name -> {
+                                                OutlinedButton(
+                                                    onClick = { settingsViewModel.runConnectorAction(integ) },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) { Text("Search Videos") }
+                                            }
+                                            IntegrationKind.GMAIL_API.name,
+                                            IntegrationKind.GOOGLE_CALENDAR.name,
+                                            IntegrationKind.GOOGLE_DRIVE.name,
+                                            IntegrationKind.GOOGLE_TASKS.name -> {
+                                                OutlinedButton(
+                                                    onClick = { settingsViewModel.runConnectorAction(integ) },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) { Text("Sync Data") }
+                                            }
+                                            IntegrationKind.WHATSAPP_CLOUD.name -> {
+                                                OutlinedButton(
+                                                    onClick = { settingsViewModel.runConnectorAction(integ) },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) { Text("Verify Node") }
+                                            }
+                                            else -> {
+                                                OutlinedButton(
+                                                    onClick = { settingsViewModel.sendTestWebhook(integ) },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) { Text("Send Ping") }
+                                            }
                                         }
                                     }
                                 }
@@ -576,7 +635,16 @@ fun DeviceIntegrationsScreen(
         var identifier by remember(connectorSeed) { mutableStateOf("") }
         var endpointUrl by remember(connectorSeed) { mutableStateOf(connectorSeed?.defaultBaseUrl ?: "") }
         var token by remember(connectorSeed) { mutableStateOf("") }
+        var refreshToken by remember(connectorSeed) { mutableStateOf("") }
+        var clientId by remember(connectorSeed) { mutableStateOf("") }
         val activeDesc = remember(kind) { UniversalPluginRegistry.descriptorFor(kind) }
+        val supportsOAuthRefresh = kind in setOf(
+            IntegrationKind.GMAIL_API,
+            IntegrationKind.GOOGLE_CALENDAR,
+            IntegrationKind.GOOGLE_DRIVE,
+            IntegrationKind.GOOGLE_TASKS,
+            IntegrationKind.CUSTOM_REST
+        )
 
         AlertDialog(
             onDismissRequest = { showAddConnector = false },
@@ -606,17 +674,42 @@ fun DeviceIntegrationsScreen(
                     OutlinedTextField(
                         value = token,
                         onValueChange = { token = it },
-                        label = { Text("API Key / Bot Token (Encrypted via Keystore)") },
+                        label = { Text(if (supportsOAuthRefresh) "Access Token / Bearer (Keystore)" else "API Key / Bot Token (Keystore)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (supportsOAuthRefresh) {
+                        OutlinedTextField(
+                            value = refreshToken,
+                            onValueChange = { refreshToken = it },
+                            label = { Text("OAuth Refresh Token (Optional, Keystore)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = clientId,
+                            onValueChange = { clientId = it },
+                            label = { Text("OAuth Client ID (Optional for 401 refresh)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        settingsViewModel.saveExternalIntegration(name, kind, identifier, endpointUrl, token)
+                        settingsViewModel.saveExternalIntegration(
+                            name = name,
+                            kind = kind,
+                            identifier = identifier,
+                            endpointUrl = endpointUrl,
+                            secretToken = token,
+                            refreshToken = refreshToken,
+                            clientId = clientId
+                        )
                         showAddConnector = false
                         connectorSeed = null
                     },

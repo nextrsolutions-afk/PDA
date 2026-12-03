@@ -73,9 +73,11 @@ fun OfflineSystemScreen(
     val memories by container.aiAndMemoryRepository.memories.collectAsStateWithLifecycle(emptyList())
     val queuedMessages by container.aiAndMemoryRepository.queuedMessages.collectAsStateWithLifecycle(emptyList())
 
-    val isOnline = remember(prefs.offlineModeEnabled) {
-        OfflineCapabilityInspector.isInternetAvailable(context)
-    }
+    val isOnline by remember(context) {
+        OfflineCapabilityInspector.observeConnectivity(context)
+    }.collectAsStateWithLifecycle(
+        initialValue = OfflineCapabilityInspector.isInternetAvailable(context)
+    )
     val deviceReport = remember {
         OfflineCapabilityInspector.inspectDeviceAiCompatibility(context)
     }
@@ -233,6 +235,8 @@ fun OfflineSystemScreen(
                 ) {
                     listOf(
                         "Show my pending tasks",
+                        "Naya kaam kal ke liye: Review bills",
+                        "Note likho: Quick backup done",
                         "What do you remember?",
                         "Calculate (1250 * 4) + 300",
                         "Search local project",
@@ -363,6 +367,12 @@ fun OfflineSystemScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(deviceReport.summary, style = MaterialTheme.typography.bodySmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Runtime note: This personal APK keeps size light by not bundling a native .gguf LLM engine. Selecting a profile records device compatibility and opens the model download page; deterministic offline commands above execute immediately without downloading a model.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 modelActionMessage?.let { msg ->
                     Spacer(modifier = Modifier.height(6.dp))
                     PdaStatusChip(

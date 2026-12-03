@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Runtime permissions (requested contextually with explicit user consent) -->
@@ -93,12 +94,21 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name="com.example.core.device.PdaScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <receiver
             android:name="com.example.core.notifications.ReminderActionReceiver"
             android:exported="false" />
 
         <receiver
             android:name="com.example.core.automation.AutomationAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.example.core.messaging.SmsStatusReceiver"
             android:exported="false" />
 
         <receiver

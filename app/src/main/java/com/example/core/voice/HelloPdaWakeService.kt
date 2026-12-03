@@ -21,12 +21,19 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.preferences.UserPreferencesRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 object HelloPdaBus {
     private val _isRunning = MutableStateFlow(false)
@@ -64,7 +71,10 @@ class HelloPdaWakeService : Service() {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var shouldKeepListening = false
+    @Volatile
+    private var preferredLocaleTag: String = "en-US"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -97,9 +107,14 @@ class HelloPdaWakeService : Service() {
 
         startForeground(NOTIFICATION_ID, buildNotification())
         shouldKeepListening = true
-        HelloPdaBus.updateRunning(true, "Listening for \"Hello PDA\"")
-        mainHandler.post { startRecognitionCycle() }
-        return START_STICKY
+        serviceScope.launch {
+            preferredLocaleTag = runCatching {
+                UserPreferencesRepository(applicationContext).preferencesFlow.first().language.localeTag
+            }.getOrDefault("en-US")
+            mainHandler.post { startRecognitionCycle() }
+        }
+        HelloPdaBus.updateRunning(true, "Listening for \"Hello PDA\" ($preferredLocaleTag)")
+        return START_REDELIVER_INTENT
     }
 
     private fun startRecognitionCycle() {
@@ -128,12 +143,20 @@ class HelloPdaWakeService : Service() {
                 }
 
                 override fun onError(error: Int) {
+                    if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+                    ) {
+                        HelloPdaBus.updateRunning(true, "Offline pack missing for $preferredLocaleTag; using default locale")
+                        preferredLocaleTag = "en-US"
+                    }
                     scheduleNextCycle(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 600L)
                 }
             })
 
             val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, preferredLocaleTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
@@ -185,6 +208,7 @@ class HelloPdaWakeService : Service() {
     override fun onDestroy() {
         shouldKeepListening = false
         mainHandler.removeCallbacksAndMessages(null)
+        serviceScope.cancel()
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
         HelloPdaBus.updateRunning(false, "Stopped")

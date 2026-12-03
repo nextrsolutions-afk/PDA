@@ -9,8 +9,12 @@ import com.example.data.repository.AiAndMemoryRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -19,6 +23,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 data class IntegrationResult(
     val success: Boolean,
@@ -34,12 +39,20 @@ data class GithubRepoSummary(
     val htmlUrl: String
 )
 
+@Serializable
+data class OAuthCredentialBundle(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val clientId: String = "",
+    val tokenEndpoint: String = "https://oauth2.googleapis.com/token"
+)
+
 class ExternalConnectorService(
     private val aiMemoryRepo: AiAndMemoryRepository,
     private val preferencesRepo: UserPreferencesRepository,
     private val keystoreCrypto: KeystoreCryptoManager
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private suspend fun enforcePermission(actor: String, detail: String) {
         val prefs = preferencesRepo.preferencesFlow.first()
@@ -62,16 +75,93 @@ class ExternalConnectorService(
     private suspend fun updateStatus(
         integration: ExternalIntegrationEntity,
         connected: Boolean,
+        connectionStatus: String,
         message: String
     ) {
         if (integration.id > 0L) {
             aiMemoryRepo.saveExternalIntegration(
                 integration.copy(
                     isConnected = connected,
+                    connectionStatus = connectionStatus,
                     lastTestedAtMillis = System.currentTimeMillis(),
                     lastStatusMessage = message.take(200)
                 )
             )
+        }
+    }
+
+    fun readCredentialBundle(secretSlot: String): OAuthCredentialBundle {
+        if (secretSlot.isBlank()) return OAuthCredentialBundle()
+        val raw = keystoreCrypto.readSecret(secretSlot)?.trim().orEmpty()
+        if (raw.isEmpty()) return OAuthCredentialBundle()
+        if (raw.startsWith("{")) {
+            return runCatching { json.decodeFromString<OAuthCredentialBundle>(raw) }
+                .getOrDefault(OAuthCredentialBundle(accessToken = raw))
+        }
+        return OAuthCredentialBundle(accessToken = raw)
+    }
+
+    fun saveCredentialBundle(secretSlot: String, bundle: OAuthCredentialBundle) {
+        if (secretSlot.isBlank()) return
+        if (bundle.refreshToken.isBlank() && bundle.clientId.isBlank()) {
+            keystoreCrypto.saveSecret(secretSlot, bundle.accessToken.trim())
+        } else {
+            keystoreCrypto.saveSecret(secretSlot, json.encodeToString(bundle))
+        }
+    }
+
+    /**
+     * Executes an authenticated GET and refreshes OAuth 2.0 access tokens once if HTTP 401 occurs
+     * and refreshToken + clientId are stored in Android Keystore.
+     */
+    private fun executeAuthenticatedGetWithRefresh(
+        urlString: String,
+        secretSlot: String
+    ): Triple<Int, String, Boolean> {
+        val bundle = readCredentialBundle(secretSlot)
+        val first = executeHttpGet(urlString, bundle.accessToken.ifBlank { null })
+        if (first.first != 401 || bundle.refreshToken.isBlank() || bundle.clientId.isBlank()) {
+            return Triple(first.first, first.second, false)
+        }
+        val refreshed = refreshOAuthAccessToken(bundle) ?: return Triple(first.first, first.second, false)
+        saveCredentialBundle(secretSlot, refreshed)
+        val retry = executeHttpGet(urlString, refreshed.accessToken)
+        return Triple(retry.first, retry.second, true)
+    }
+
+    private fun refreshOAuthAccessToken(bundle: OAuthCredentialBundle): OAuthCredentialBundle? {
+        val validEndpoint = KeystoreCryptoManager.validateHttpsEndpoint(
+            bundle.tokenEndpoint.ifBlank { "https://oauth2.googleapis.com/token" }
+        ).getOrNull() ?: return null
+        val formBody = buildString {
+            append("client_id=").append(URLEncoder.encode(bundle.clientId.trim(), "UTF-8"))
+            append("&refresh_token=").append(URLEncoder.encode(bundle.refreshToken.trim(), "UTF-8"))
+            append("&grant_type=refresh_token")
+        }
+        val conn = (URL(validEndpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            setRequestProperty("User-Agent", "PDA-Android-Assistant")
+        }
+        return try {
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                it.write(formBody)
+                it.flush()
+            }
+            if (conn.responseCode !in 200..299) return null
+            val text = conn.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val obj = json.parseToJsonElement(text).jsonObject
+            val newAccess = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (newAccess.isBlank()) return null
+            val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { bundle.refreshToken }
+            bundle.copy(accessToken = newAccess, refreshToken = nextRefresh)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -81,9 +171,8 @@ class ExternalConnectorService(
                 enforcePermission(integration.name, "Connectivity test")
                 val kind = runCatching { IntegrationKind.valueOf(integration.integrationType) }
                     .getOrDefault(IntegrationKind.CUSTOM_WEBHOOK)
-                val secret = if (integration.secretSlot.isNotBlank()) {
-                    keystoreCrypto.readSecret(integration.secretSlot)
-                } else null
+                val bundle = readCredentialBundle(integration.secretSlot)
+                val secret = bundle.accessToken.ifBlank { null }
 
                 val result = when (kind) {
                     IntegrationKind.GITHUB_REST -> {
@@ -99,26 +188,35 @@ class ExternalConnectorService(
                             .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid URL") }
                         val (code, body) = executeHttpGet(validUrl, secret)
                         if (code in 200..299) {
-                            updateStatus(integration, true, "Connected (HTTP $code)")
-                            IntegrationResult(true, "GitHub responded HTTP $code", body.take(240))
+                            updateStatus(integration, true, "CONNECTED", "Connected (HTTP $code)")
+                            IntegrationResult(true, "GitHub responded HTTP $code", body.take(280))
                         } else {
-                            updateStatus(integration, false, "HTTP $code")
+                            updateStatus(integration, false, "ERROR", "HTTP $code")
                             IntegrationResult(false, "GitHub error HTTP $code: ${body.take(140)}")
                         }
                     }
 
                     IntegrationKind.TELEGRAM_BOT -> {
                         if (secret.isNullOrBlank()) {
-                            updateStatus(integration, false, "Waiting for Bot Token")
+                            updateStatus(integration, false, "WAITING_AUTH", "Waiting for Bot Token")
                             IntegrationResult(false, "Telegram Bot token is missing in Keystore.")
                         } else {
-                            val endpoint = "https://api.telegram.org/bot${secret.trim()}/getMe"
+                            val base = KeystoreCryptoManager.validateHttpsEndpoint(
+                                integration.baseUrl.ifBlank { "https://api.telegram.org" }
+                            ).getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid URL") }
+                            val endpoint = "$base/bot${secret.trim()}/getMe"
                             val (code, body) = executeHttpGet(endpoint, null)
                             if (code in 200..299) {
-                                updateStatus(integration, true, "Telegram Bot verified (HTTP $code)")
-                                IntegrationResult(true, "Telegram Bot connected (getMe OK)", body.take(220))
+                                val ok = runCatching { json.parseToJsonElement(body).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true }.getOrDefault(true)
+                                if (ok) {
+                                    updateStatus(integration, true, "CONNECTED", "Telegram Bot verified (getMe OK)")
+                                    IntegrationResult(true, "Telegram Bot connected (getMe OK)", body.take(260))
+                                } else {
+                                    updateStatus(integration, false, "ERROR", "Telegram getMe returned ok=false")
+                                    IntegrationResult(false, "Telegram getMe failed: ${body.take(140)}")
+                                }
                             } else {
-                                updateStatus(integration, false, "Telegram HTTP $code")
+                                updateStatus(integration, false, "ERROR", "Telegram HTTP $code")
                                 IntegrationResult(false, "Telegram API error HTTP $code: ${body.take(140)}")
                             }
                         }
@@ -127,7 +225,7 @@ class ExternalConnectorService(
                     IntegrationKind.WHATSAPP_CLOUD -> {
                         val phoneNumberId = integration.accountIdentifier.trim()
                         if (secret.isNullOrBlank() || phoneNumberId.isEmpty()) {
-                            updateStatus(integration, false, "Waiting for Phone Number ID & Token")
+                            updateStatus(integration, false, "WAITING_AUTH", "Waiting for Phone Number ID & Token")
                             IntegrationResult(false, "WhatsApp Cloud requires Meta Bearer token and Phone Number ID.")
                         } else {
                             val base = KeystoreCryptoManager.validateHttpsEndpoint(
@@ -136,10 +234,10 @@ class ExternalConnectorService(
                             val endpoint = "$base/$phoneNumberId"
                             val (code, body) = executeHttpGet(endpoint, secret)
                             if (code in 200..299) {
-                                updateStatus(integration, true, "WhatsApp Cloud verified (HTTP $code)")
-                                IntegrationResult(true, "WhatsApp Business Cloud connected", body.take(200))
+                                updateStatus(integration, true, "CONNECTED", "WhatsApp Cloud verified (HTTP $code)")
+                                IntegrationResult(true, "WhatsApp Business Cloud connected", body.take(260))
                             } else {
-                                updateStatus(integration, false, "WhatsApp HTTP $code")
+                                updateStatus(integration, false, "ERROR", "WhatsApp HTTP $code")
                                 IntegrationResult(false, "WhatsApp Cloud HTTP $code: ${body.take(140)}")
                             }
                         }
@@ -147,18 +245,20 @@ class ExternalConnectorService(
 
                     IntegrationKind.YOUTUBE_API -> {
                         if (secret.isNullOrBlank()) {
-                            updateStatus(integration, false, "Waiting for YouTube API Key")
+                            updateStatus(integration, false, "WAITING_AUTH", "Waiting for YouTube API Key")
                             IntegrationResult(false, "YouTube Data API v3 key is missing in Keystore.")
                         } else {
+                            val base = KeystoreCryptoManager.validateHttpsEndpoint(
+                                integration.baseUrl.ifBlank { "https://www.googleapis.com/youtube/v3" }
+                            ).getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid URL") }
                             val q = integration.accountIdentifier.trim().ifBlank { "Android" }
-                            val encodedQ = java.net.URLEncoder.encode(q, "UTF-8")
-                            val endpoint = "https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=3&q=$encodedQ&key=${java.net.URLEncoder.encode(secret.trim(), "UTF-8")}"
+                            val endpoint = "$base/search?part=snippet&maxResults=3&type=video&q=${URLEncoder.encode(q, "UTF-8")}&key=${URLEncoder.encode(secret.trim(), "UTF-8")}"
                             val (code, body) = executeHttpGet(endpoint, null)
                             if (code in 200..299) {
-                                updateStatus(integration, true, "YouTube API verified (HTTP $code)")
-                                IntegrationResult(true, "YouTube Data API connected", body.take(200))
+                                updateStatus(integration, true, "CONNECTED", "YouTube API verified (HTTP $code)")
+                                IntegrationResult(true, "YouTube Data API connected", body.take(280))
                             } else {
-                                updateStatus(integration, false, "YouTube HTTP $code")
+                                updateStatus(integration, false, "ERROR", "YouTube HTTP $code")
                                 IntegrationResult(false, "YouTube API HTTP $code: ${body.take(140)}")
                             }
                         }
@@ -167,26 +267,7 @@ class ExternalConnectorService(
                     IntegrationKind.GMAIL_API,
                     IntegrationKind.GOOGLE_CALENDAR,
                     IntegrationKind.GOOGLE_DRIVE,
-                    IntegrationKind.GOOGLE_TASKS -> {
-                        if (secret.isNullOrBlank()) {
-                            updateStatus(integration, false, "Waiting for OAuth 2.0 Bearer Token")
-                            IntegrationResult(
-                                false,
-                                "${kind.label} requires OAuth 2.0 user consent / Bearer token. Local Calendar/Document/Draft handoff remains available without OAuth."
-                            )
-                        } else {
-                            val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(integration.baseUrl)
-                                .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid HTTPS URL") }
-                            val (code, body) = executeHttpGet(validUrl, secret)
-                            if (code in 200..299) {
-                                updateStatus(integration, true, "Connected (HTTP $code)")
-                                IntegrationResult(true, "${kind.label} responded HTTP $code", body.take(200))
-                            } else {
-                                updateStatus(integration, false, "HTTP $code")
-                                IntegrationResult(false, "${kind.label} HTTP $code: ${body.take(140)}")
-                            }
-                        }
-                    }
+                    IntegrationKind.GOOGLE_TASKS -> testGoogleWorkspaceEndpoint(integration, kind, secret)
 
                     IntegrationKind.CUSTOM_WEBHOOK,
                     IntegrationKind.CUSTOM_REST -> {
@@ -195,10 +276,10 @@ class ExternalConnectorService(
                         val payload = """{"source":"PDA","event":"connection_test","timestamp":${System.currentTimeMillis()}}"""
                         val (code, body) = executeHttpPost(validUrl, secret, payload)
                         if (code in 200..299) {
-                            updateStatus(integration, true, "Endpoint OK (HTTP $code)")
-                            IntegrationResult(true, "Endpoint accepted test event (HTTP $code)", body.take(200))
+                            updateStatus(integration, true, "CONNECTED", "Endpoint OK (HTTP $code)")
+                            IntegrationResult(true, "Endpoint accepted test event (HTTP $code)", body.take(260))
                         } else {
-                            updateStatus(integration, false, "HTTP $code")
+                            updateStatus(integration, false, "ERROR", "HTTP $code")
                             IntegrationResult(false, "Endpoint failed HTTP $code: ${body.take(140)}")
                         }
                     }
@@ -217,6 +298,104 @@ class ExternalConnectorService(
             }
         }
 
+    private suspend fun testGoogleWorkspaceEndpoint(
+        integration: ExternalIntegrationEntity,
+        kind: IntegrationKind,
+        secret: String?
+    ): IntegrationResult {
+        if (secret.isNullOrBlank()) {
+            updateStatus(integration, false, "WAITING_AUTH", "Awaiting OAuth 2.0 Bearer Token")
+            return IntegrationResult(
+                false,
+                "${kind.label} requires OAuth 2.0 Bearer token (and optional Refresh Token + Client ID). Local Calendar/Document/Draft handoff remains available without OAuth."
+            )
+        }
+        val base = KeystoreCryptoManager.validateHttpsEndpoint(integration.baseUrl)
+            .getOrElse { return IntegrationResult(false, it.message ?: "Invalid HTTPS URL") }
+        val testEndpoint = when {
+            base != UniversalPluginRegistry.descriptorFor(kind).defaultBaseUrl -> base
+            kind == IntegrationKind.GMAIL_API -> "$base/users/me/profile"
+            kind == IntegrationKind.GOOGLE_CALENDAR -> "$base/users/me/calendarList?maxResults=5"
+            kind == IntegrationKind.GOOGLE_DRIVE -> "$base/about?fields=user"
+            kind == IntegrationKind.GOOGLE_TASKS -> "$base/users/@me/lists?maxResults=5"
+            else -> base
+        }
+        val (code, body, refreshed) = executeAuthenticatedGetWithRefresh(testEndpoint, integration.secretSlot)
+        return if (code in 200..299) {
+            val suffix = if (refreshed) " after OAuth token refresh" else ""
+            updateStatus(integration, true, "CONNECTED", "Verified (HTTP $code$suffix)")
+            IntegrationResult(true, "${kind.label} connected$suffix (HTTP $code)", body.take(320))
+        } else {
+            val statusCode = if (code == 401) "WAITING_AUTH" else "ERROR"
+            updateStatus(integration, false, statusCode, "HTTP $code")
+            IntegrationResult(false, "${kind.label} HTTP $code: ${body.take(140)}")
+        }
+    }
+
+    suspend fun runServiceAction(integration: ExternalIntegrationEntity): IntegrationResult =
+        withContext(Dispatchers.IO) {
+            try {
+                enforcePermission(integration.name, "Run service action")
+                val kind = runCatching { IntegrationKind.valueOf(integration.integrationType) }
+                    .getOrDefault(IntegrationKind.CUSTOM_WEBHOOK)
+                val bundle = readCredentialBundle(integration.secretSlot)
+                val token = bundle.accessToken.ifBlank { null }
+
+                when (kind) {
+                    IntegrationKind.TELEGRAM_BOT -> {
+                        if (token.isNullOrBlank()) return@withContext IntegrationResult(false, "Telegram Bot token required.")
+                        val base = KeystoreCryptoManager.validateHttpsEndpoint(integration.baseUrl.ifBlank { "https://api.telegram.org" })
+                            .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid URL") }
+                        val (code, body) = executeHttpGet("$base/bot$token/getUpdates?limit=5", null)
+                        if (code in 200..299) IntegrationResult(true, "Fetched Telegram bot updates", body.take(400))
+                        else IntegrationResult(false, "Telegram getUpdates HTTP $code: ${body.take(140)}")
+                    }
+                    IntegrationKind.YOUTUBE_API -> {
+                        if (token.isNullOrBlank()) return@withContext IntegrationResult(false, "YouTube Data API v3 key required.")
+                        val base = KeystoreCryptoManager.validateHttpsEndpoint(integration.baseUrl.ifBlank { "https://www.googleapis.com/youtube/v3" })
+                            .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid URL") }
+                        val q = integration.accountIdentifier.trim().ifBlank { "Kotlin Jetpack Compose" }
+                        val (code, body) = executeHttpGet("$base/search?part=snippet&maxResults=5&type=video&q=${URLEncoder.encode(q, "UTF-8")}&key=${URLEncoder.encode(token, "UTF-8")}", null)
+                        if (code in 200..299) {
+                            val titles = runCatching {
+                                json.parseToJsonElement(body).jsonObject["items"]?.jsonArray?.mapNotNull { item ->
+                                    item.jsonObject["snippet"]?.jsonObject?.get("title")?.jsonPrimitive?.contentOrNull
+                                }.orEmpty()
+                            }.getOrDefault(emptyList())
+                            val preview = if (titles.isEmpty()) body.take(300) else titles.joinToString("\n") { "• $it" }
+                            IntegrationResult(true, "Found ${titles.size} YouTube videos for \"$q\"", preview)
+                        } else {
+                            IntegrationResult(false, "YouTube HTTP $code: ${body.take(140)}")
+                        }
+                    }
+                    IntegrationKind.GMAIL_API,
+                    IntegrationKind.GOOGLE_CALENDAR,
+                    IntegrationKind.GOOGLE_DRIVE,
+                    IntegrationKind.GOOGLE_TASKS -> {
+                        if (token.isNullOrBlank()) return@withContext IntegrationResult(false, "OAuth 2.0 Bearer token required.")
+                        val base = KeystoreCryptoManager.validateHttpsEndpoint(integration.baseUrl)
+                            .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid URL") }
+                        val url = when (kind) {
+                            IntegrationKind.GMAIL_API -> "$base/users/me/messages?maxResults=5"
+                            IntegrationKind.GOOGLE_CALENDAR -> "$base/calendars/primary/events?maxResults=5"
+                            IntegrationKind.GOOGLE_DRIVE -> "$base/files?pageSize=5&fields=files(id,name,mimeType)"
+                            IntegrationKind.GOOGLE_TASKS -> "$base/users/@me/lists?maxResults=5"
+                            else -> base
+                        }
+                        val (code, body, _) = executeAuthenticatedGetWithRefresh(url, integration.secretSlot)
+                        if (code in 200..299) IntegrationResult(true, "${kind.label} sync OK", body.take(400))
+                        else IntegrationResult(false, "${kind.label} HTTP $code: ${body.take(140)}")
+                    }
+                    IntegrationKind.WHATSAPP_CLOUD -> testConnection(integration)
+                    else -> sendWebhookEvent(integration, "pda_manual_ping", "Triggered from PDA Integrations")
+                }
+            } catch (e: PrivacyBlockedException) {
+                IntegrationResult(false, e.message ?: "Blocked by Privacy Center.")
+            } catch (e: Exception) {
+                IntegrationResult(false, e.localizedMessage ?: "Service action failed.")
+            }
+        }
+
     suspend fun fetchGithubRepos(integration: ExternalIntegrationEntity): Result<List<GithubRepoSummary>> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -229,9 +408,7 @@ class ExternalConnectorService(
                     "https://api.github.com/users/$handle/repos?sort=updated&per_page=8"
                 }
                 val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(endpoint).getOrThrow()
-                val secret = if (integration.secretSlot.isNotBlank()) {
-                    keystoreCrypto.readSecret(integration.secretSlot)
-                } else null
+                val secret = readCredentialBundle(integration.secretSlot).accessToken.ifBlank { null }
                 val (code, body) = executeHttpGet(validUrl, secret)
                 if (code !in 200..299) {
                     error("GitHub API error HTTP $code: ${body.take(160)}")
@@ -247,7 +424,7 @@ class ExternalConnectorService(
                         htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull ?: ""
                     )
                 }
-                updateStatus(integration, true, "Synced ${repos.size} repos")
+                updateStatus(integration, true, "CONNECTED", "Synced ${repos.size} repos")
                 aiMemoryRepo.logPrivacyAccess(
                     category = "EXTERNAL_INTEGRATION",
                     actor = integration.name,
@@ -267,16 +444,16 @@ class ExternalConnectorService(
             enforcePermission(integration.name, "Trigger webhook: $eventTitle")
             val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(integration.baseUrl)
                 .getOrElse { return@withContext IntegrationResult(false, it.message ?: "Invalid URL") }
-            val secret = if (integration.secretSlot.isNotBlank()) {
-                keystoreCrypto.readSecret(integration.secretSlot)
-            } else null
-            val safeTitle = JsonObject(mapOf(
-                "source" to kotlinx.serialization.json.JsonPrimitive("PDA"),
-                "event" to kotlinx.serialization.json.JsonPrimitive(eventTitle),
-                "details" to kotlinx.serialization.json.JsonPrimitive(details),
-                "timestamp" to kotlinx.serialization.json.JsonPrimitive(System.currentTimeMillis())
-            )).toString()
-            val (code, body) = executeHttpPost(validUrl, secret, safeTitle)
+            val secret = readCredentialBundle(integration.secretSlot).accessToken.ifBlank { null }
+            val safePayload = JsonObject(
+                mapOf(
+                    "source" to JsonPrimitive("PDA"),
+                    "event" to JsonPrimitive(eventTitle),
+                    "details" to JsonPrimitive(details),
+                    "timestamp" to JsonPrimitive(System.currentTimeMillis())
+                )
+            ).toString()
+            val (code, body) = executeHttpPost(validUrl, secret, safePayload)
             aiMemoryRepo.logPrivacyAccess(
                 category = "EXTERNAL_INTEGRATION",
                 actor = integration.name,
@@ -284,10 +461,10 @@ class ExternalConnectorService(
                 allowed = true
             )
             if (code in 200..299) {
-                updateStatus(integration, true, "Triggered HTTP $code")
-                IntegrationResult(true, "Webhook sent (HTTP $code)", body.take(180))
+                updateStatus(integration, true, "CONNECTED", "Triggered HTTP $code")
+                IntegrationResult(true, "Webhook sent (HTTP $code)", body.take(220))
             } else {
-                updateStatus(integration, false, "HTTP $code")
+                updateStatus(integration, false, "ERROR", "HTTP $code")
                 IntegrationResult(false, "Webhook rejected HTTP $code")
             }
         } catch (e: PrivacyBlockedException) {
@@ -302,10 +479,10 @@ class ExternalConnectorService(
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 15_000
-            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("Accept", "application/json, application/vnd.github+json")
             setRequestProperty("User-Agent", "PDA-Android-Assistant")
             if (!bearerToken.isNullOrBlank()) {
-                setRequestProperty("Authorization", "Bearer $bearerToken")
+                setRequestProperty("Authorization", "Bearer ${bearerToken.trim()}")
             }
         }
         return try {
@@ -327,7 +504,7 @@ class ExternalConnectorService(
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("User-Agent", "PDA-Android-Assistant")
             if (!bearerToken.isNullOrBlank()) {
-                setRequestProperty("Authorization", "Bearer $bearerToken")
+                setRequestProperty("Authorization", "Bearer ${bearerToken.trim()}")
             }
         }
         return try {

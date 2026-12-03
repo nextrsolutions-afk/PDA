@@ -1,15 +1,36 @@
 package com.example.core.device
 
 import android.accessibilityservice.AccessibilityService
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -157,11 +178,208 @@ class PdaNotificationListenerService : NotificationListenerService() {
     }
 }
 
+object ScreenCaptureBus {
+    private val _isCapturing = MutableStateFlow(false)
+    val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
+
+    private val _status = MutableStateFlow("Inactive")
+    val status: StateFlow<String> = _status.asStateFlow()
+
+    internal fun update(active: Boolean, message: String) {
+        _isCapturing.value = active
+        _status.value = message
+    }
+}
+
+/**
+ * Foreground mediaProjection service that captures a single metadata-checked frame upon explicit
+ * user consent and remains stoppable from notification or Phone Control screen.
+ */
+class PdaScreenCaptureService : Service() {
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            tearDown("Stopped by user")
+            return START_NOT_STICKY
+        }
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            ScreenCaptureBus.update(false, "Consent missing or cancelled")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        startForeground(NOTIFICATION_ID, buildNotification())
+        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        val projection = mgr?.getMediaProjection(resultCode, data)
+        if (projection == null) {
+            tearDown("MediaProjection unavailable")
+            return START_NOT_STICKY
+        }
+        mediaProjection = projection
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                tearDown("Screen capture ended by OS")
+            }
+        }, mainHandler)
+
+        val metrics = resources.displayMetrics
+        val width = metrics.widthPixels.coerceAtLeast(360)
+        val height = metrics.heightPixels.coerceAtLeast(640)
+        val density = metrics.densityDpi.coerceAtLeast(160)
+
+        runCatching {
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            imageReader = reader
+            reader.setOnImageAvailableListener({ r ->
+                val img = r.acquireLatestImage()
+                if (img != null) {
+                    val w = img.width
+                    val h = img.height
+                    img.close()
+                    ScreenCaptureBus.update(true, "Screen frame ready (${w}x${h}) — Tap Stop to release")
+                    r.setOnImageAvailableListener(null, null)
+                }
+            }, mainHandler)
+            virtualDisplay = projection.createVirtualDisplay(
+                "PDA-ScreenAwareness",
+                width,
+                height,
+                density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                mainHandler
+            )
+            ScreenCaptureBus.update(true, "MediaProjection active (${width}x${height})")
+        }.onFailure {
+            tearDown(it.localizedMessage ?: "Screen capture failed")
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun tearDown(message: String) {
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        runCatching { imageReader?.close() }
+        imageReader = null
+        runCatching { mediaProjection?.stop() }
+        mediaProjection = null
+        ScreenCaptureBus.update(false, message)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        runCatching { virtualDisplay?.release() }
+        runCatching { imageReader?.close() }
+        runCatching { mediaProjection?.stop() }
+        if (ScreenCaptureBus.isCapturing.value) {
+            ScreenCaptureBus.update(false, "Stopped")
+        }
+        super.onDestroy()
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "PDA Screen Awareness",
+                    NotificationManager.IMPORTANCE_LOW
+                )
+            )
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            511,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            512,
+            Intent(this, PdaScreenCaptureService::class.java).apply { action = ACTION_STOP },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("PDA Screen Awareness Active")
+            .setContentText("MediaProjection screen sharing active. Tap Stop to end.")
+            .setContentIntent(openIntent)
+            .addAction(0, "Stop", stopIntent)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "pda_screen_capture_channel"
+        private const val NOTIFICATION_ID = 7702
+        const val ACTION_STOP = "com.example.action.STOP_SCREEN_CAPTURE"
+        private const val EXTRA_RESULT_CODE = "extra_result_code"
+        private const val EXTRA_RESULT_DATA = "extra_result_data"
+
+        fun start(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, PdaScreenCaptureService::class.java).apply {
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_RESULT_DATA, data)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, PdaScreenCaptureService::class.java).apply { action = ACTION_STOP }
+            context.startService(intent)
+        }
+    }
+}
+
 object ScreenAwarenessHelper {
     fun createScreenCaptureConsentIntent(context: Context): Intent? {
         val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
             ?: return null
         return mgr.createScreenCaptureIntent()
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun openBatteryOptimizationSettings(context: Context) {
+        val reqIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(reqIntent) }
+            .onFailure { runCatching { context.startActivity(fallback) } }
     }
 
     fun isAccessibilityServiceEnabled(context: Context): Boolean {

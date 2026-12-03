@@ -5,9 +5,11 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
-  build-and-test:
+  test:
+    name: Unit & Robolectric Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,8 +23,73 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric Android SDK 36 Runtime
+        uses: actions/cache@v4
+        with:
+          path: .robolectric-cache
+          key: ${{ runner.os }}-robolectric-sdk36-13921718-i7
+
+      - name: Pre-fetch Robolectric SDK 36 Jar with Retries
+        run: |
+          mkdir -p "${{ github.workspace }}/.robolectric-cache"
+          JAR_PATH="${{ github.workspace }}/.robolectric-cache/android-all-instrumented-16-robolectric-13921718-i7.jar"
+          if [ ! -s "$JAR_PATH" ] || ! unzip -tq "$JAR_PATH" >/dev/null 2>&1; then
+            rm -f "$JAR_PATH"
+            PRIMARY_URL="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7/android-all-instrumented-16-robolectric-13921718-i7.jar"
+            MIRROR_URL="https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7/android-all-instrumented-16-robolectric-13921718-i7.jar"
+            curl -fSL --connect-timeout 30 --max-time 600 --retry 5 --retry-delay 5 --retry-all-errors "$PRIMARY_URL" -o "$JAR_PATH" \
+              || curl -fSL --connect-timeout 30 --max-time 600 --retry 5 --retry-delay 5 --retry-all-errors "$MIRROR_URL" -o "$JAR_PATH"
+            unzip -tq "$JAR_PATH"
+          fi
+          ls -lh "$JAR_PATH"
+
       - name: Run Unit & Robolectric Tests
-        run: gradle :app:testDebugUnitTest
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest \
+            -Drobolectric.offline=true \
+            -Drobolectric.dependency.dir="${{ github.workspace }}/.robolectric-cache" \
+            --stacktrace
+
+      - name: Upload Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDA-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  build-apk:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Verify Generated APK
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_PATH"
+          ls -lh "$APK_PATH"
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDA-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+          if-no-files-found: error

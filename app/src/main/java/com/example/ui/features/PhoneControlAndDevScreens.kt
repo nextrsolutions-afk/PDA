@@ -59,9 +59,13 @@ import com.example.core.dev.ControlledDevAdvisor
 import com.example.core.dev.ControlledDevProposal
 import com.example.core.dev.DevProposalStatus
 import com.example.core.device.PdaDeviceServiceBridge
+import com.example.core.device.PdaScreenCaptureService
 import com.example.core.device.ScreenAwarenessHelper
+import com.example.core.device.ScreenCaptureBus
 import com.example.core.voice.HelloPdaBus
 import com.example.core.voice.HelloPdaWakeService
+import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.rounded.SaveAlt
 import com.example.data.local.entity.AgentActionStatus
 import com.example.data.local.entity.PermissionTier
 import com.example.data.preferences.UserPreferences
@@ -110,11 +114,17 @@ fun PhoneControlScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val screenCaptureActive by ScreenCaptureBus.isCapturing.collectAsStateWithLifecycle()
+    val screenCaptureStatus by ScreenCaptureBus.status.collectAsStateWithLifecycle()
+
     val accEnabledInSettings = remember(resumeTick, accConnected) {
         ScreenAwarenessHelper.isAccessibilityServiceEnabled(context)
     }
     val notifEnabledInSettings = remember(resumeTick, notifConnected) {
         ScreenAwarenessHelper.isNotificationListenerEnabled(context)
+    }
+    val ignoringBatteryOpt = remember(resumeTick) {
+        ScreenAwarenessHelper.isIgnoringBatteryOptimizations(context)
     }
 
     val wakePermLauncher = rememberLauncherForActivityResult(
@@ -134,10 +144,12 @@ fun PhoneControlScreen(
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        screenCaptureConsentStatus = if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            "One-time MediaProjection screen capture consent granted"
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            PdaScreenCaptureService.start(context, result.resultCode, data)
+            screenCaptureConsentStatus = "MediaProjection service started"
         } else {
-            "Screen capture consent cancelled or denied"
+            screenCaptureConsentStatus = "Screen capture consent cancelled or denied"
         }
     }
 
@@ -168,8 +180,14 @@ fun PhoneControlScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Last heard: \"$wakePhrase\"", style = MaterialTheme.typography.bodySmall)
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Language: ${prefs.language.label}. Note: Android SpeechRecognizer uses device speech services; download offline voice packs in OS Speech Settings for offline wake phrases.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!wakeRunning) {
                         PdaPrimaryButton(
                             label = "Start Listener",
@@ -197,6 +215,10 @@ fun PhoneControlScreen(
                             modifier = Modifier.testTag("stop_hello_pda_service_button")
                         )
                     }
+                    PdaSecondaryButton(
+                        label = if (ignoringBatteryOpt) "Battery Unrestricted" else "Allow Background Battery",
+                        onClick = { ScreenAwarenessHelper.openBatteryOptimizationSettings(context) }
+                    )
                 }
                 actionFeedback?.let {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -283,19 +305,31 @@ fun PhoneControlScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.ScreenShare, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     PdaSectionHeader(
-                        title = "Screen Consent & App Handoffs",
-                        subtitle = screenCaptureConsentStatus,
+                        title = "Screen Capture & App Handoffs",
+                        subtitle = if (screenCaptureActive) screenCaptureStatus else screenCaptureConsentStatus,
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                PdaSecondaryButton(
-                    label = "Request MediaProjection Consent",
-                    onClick = {
-                        val intent = ScreenAwarenessHelper.createScreenCaptureConsentIntent(context)
-                        if (intent != null) mediaProjectionLauncher.launch(intent)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PdaSecondaryButton(
+                        label = "Start Screen Capture",
+                        onClick = {
+                            val intent = ScreenAwarenessHelper.createScreenCaptureConsentIntent(context)
+                            if (intent != null) mediaProjectionLauncher.launch(intent)
+                        }
+                    )
+                    if (screenCaptureActive) {
+                        PdaDestructiveButton(
+                            label = "Stop Screen Capture",
+                            icon = Icons.Rounded.Stop,
+                            onClick = {
+                                PdaScreenCaptureService.stop(context)
+                                screenCaptureConsentStatus = "Screen capture stopped"
+                            }
+                        )
                     }
-                )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = quickTargetInput,
@@ -321,19 +355,37 @@ fun PhoneControlScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ControlledDevScreen(
     container: PdaAppContainer,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    var targetComponent by remember { mutableStateOf("OfflineCommandProcessor") }
+    var targetComponent by remember { mutableStateOf(ControlledDevAdvisor.inspectedModules.first().path) }
     var objective by remember { mutableStateOf("Add custom greeting rule") }
-    var originalSnippet by remember { mutableStateOf("// Existing section") }
-    var proposedSnippet by remember { mutableStateOf("// Proposed safe Kotlin enhancement") }
+    var originalSnippet by remember { mutableStateOf(ControlledDevAdvisor.inspectedModules.first().sampleBefore) }
+    var proposedSnippet by remember { mutableStateOf(ControlledDevAdvisor.inspectedModules.first().sampleAfter) }
     var proposal by remember { mutableStateOf<ControlledDevProposal?>(null) }
     var devStatus by remember { mutableStateOf<String?>(null) }
+
+    val patchExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/x-diff")
+    ) { uri ->
+        val activeProp = proposal ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(activeProp.unifiedDiff.toByteArray(Charsets.UTF_8))
+            }
+        }.onSuccess {
+            devStatus = "Exported .patch file via Storage Access Framework."
+        }.onFailure { err ->
+            devStatus = "Patch export failed: ${err.localizedMessage}"
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -348,9 +400,34 @@ fun ControlledDevScreen(
                     Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     PdaSectionHeader(
                         title = "Controlled Self-Development (Level B)",
-                        subtitle = "Inspects changes, checks security rules, and produces review-gated unified diffs. APK bytecode is never modified or dynamically loaded at runtime.",
+                        subtitle = "Inspects declared PDA module specs, enforces security/policy rules, and exports review-gated unified .patch diffs via SAF. APK bytecode is never modified or loaded at runtime.",
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        item(key = "dev_module_inspector") {
+            PdaCard {
+                PdaSectionHeader(
+                    title = "Declared PDA Module Inspector",
+                    subtitle = "Tap a whitelisted module to load its path & draft template"
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ControlledDevAdvisor.inspectedModules.forEach { mod ->
+                        AssistChip(
+                            onClick = {
+                                targetComponent = mod.path
+                                objective = "Enhance ${mod.name}"
+                                originalSnippet = mod.sampleBefore
+                                proposedSnippet = mod.sampleAfter
+                                devStatus = mod.summary
+                            },
+                            label = { Text(mod.name) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                    }
                 }
             }
         }
@@ -413,7 +490,7 @@ fun ControlledDevScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(prop.targetComponent, style = MaterialTheme.typography.titleMedium)
+                        Text(prop.targetComponent, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         PdaStatusChip(
                             label = prop.status.label,
                             containerColor = when (prop.status) {
@@ -443,7 +520,7 @@ fun ControlledDevScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PdaSecondaryButton(
                             label = "Copy Diff",
                             icon = Icons.Rounded.ContentCopy,
@@ -469,6 +546,15 @@ fun ControlledDevScreen(
                                         )
                                     }
                                     devStatus = "Approved patch and logged to Agent Audit Log."
+                                }
+                            )
+                        }
+                        if (prop.status == DevProposalStatus.APPROVED_FOR_EXPORT && prop.unifiedDiff.isNotBlank()) {
+                            PdaSecondaryButton(
+                                label = "Export .patch",
+                                icon = Icons.Rounded.SaveAlt,
+                                onClick = {
+                                    patchExportLauncher.launch("${prop.id}.patch")
                                 }
                             )
                         }

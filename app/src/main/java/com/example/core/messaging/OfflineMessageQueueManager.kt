@@ -1,8 +1,8 @@
 package com.example.core.messaging
 
 import android.Manifest
+import android.app.Activity
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,33 +10,29 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.telephony.SmsManager
+import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
-import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
 import com.example.core.notifications.ReminderNotificationHelper
 import com.example.core.security.KeystoreCryptoManager
-import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.IntegrationKind
 import com.example.data.local.entity.QueuedMessageChannel
 import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.QueuedMessageStatus
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -58,11 +54,12 @@ data class QueueDispatchOutcome(
 
 /**
  * Persistent, idempotent Offline Message Queue backed by Room + WorkManager.
- * Enforces user approval policy, connectivity/auth checks, duplicate-send prevention,
- * and strict distinction between SENT and DELIVERED.
+ * Enforces atomic DB processing claims, crash recovery of interrupted PROCESSING rows,
+ * real SMS sent/delivered PendingIntent callbacks, network reconnection recovery,
+ * and strict separation between SENT and DELIVERED.
  */
 class OfflineMessageQueueManager(
-    private val context: Context,
+    context: Context,
     private val aiMemoryRepo: AiAndMemoryRepository,
     private val preferencesRepo: UserPreferencesRepository,
     private val keystoreCrypto: KeystoreCryptoManager
@@ -101,8 +98,8 @@ class OfflineMessageQueueManager(
             updatedAtMillis = now
         )
         val id = aiMemoryRepo.enqueueMessage(entity)
-        val saved = entity.copy(id = id)
-        if (saved.preApproved && !saved.requiresFinalConfirmation) {
+        val saved = aiMemoryRepo.getQueuedMessageById(id) ?: entity.copy(id = id)
+        if (saved.preApproved && !saved.requiresFinalConfirmation && saved.status != QueuedMessageStatus.SENT.name && saved.status != QueuedMessageStatus.DELIVERED.name) {
             scheduleProcessing(saved)
         }
         return saved
@@ -110,52 +107,57 @@ class OfflineMessageQueueManager(
 
     suspend fun approveAndSchedule(messageId: Long): QueuedMessageEntity? {
         val msg = aiMemoryRepo.getQueuedMessageById(messageId) ?: return null
-        if (msg.status == QueuedMessageStatus.SENT.name ||
-            msg.status == QueuedMessageStatus.DELIVERED.name ||
-            msg.status == QueuedMessageStatus.CANCELLED.name
-        ) {
-            return msg
-        }
-        val channel = runCatching { QueuedMessageChannel.valueOf(msg.channel) }.getOrDefault(QueuedMessageChannel.SMS)
-        val nextStatus = if (msg.scheduledAtMillis > System.currentTimeMillis() + 5_000L) {
-            QueuedMessageStatus.SCHEDULED
-        } else if (channel.requiresInternet && !isNetworkConnected()) {
-            QueuedMessageStatus.WAITING_FOR_INTERNET
-        } else {
-            QueuedMessageStatus.PENDING
+        if (msg.status in TERMINAL_OR_ACTIVE_STATUSES) return msg
+        val channel = parseChannel(msg.channel)
+        val nextStatus = when {
+            msg.scheduledAtMillis > System.currentTimeMillis() + 5_000L -> QueuedMessageStatus.SCHEDULED
+            channel.requiresInternet && !isNetworkConnected() -> QueuedMessageStatus.WAITING_FOR_INTERNET
+            else -> QueuedMessageStatus.PENDING
         }
         val updated = msg.copy(
             preApproved = true,
             requiresFinalConfirmation = false,
-            status = nextStatus.name
+            status = nextStatus.name,
+            lastError = ""
         )
         aiMemoryRepo.updateQueuedMessage(updated)
         scheduleProcessing(updated)
         return updated
     }
 
-    suspend fun cancelMessage(messageId: Long) {
-        val msg = aiMemoryRepo.getQueuedMessageById(messageId) ?: return
-        if (msg.status == QueuedMessageStatus.SENT.name || msg.status == QueuedMessageStatus.DELIVERED.name) return
+    suspend fun cancelMessage(messageId: Long): Boolean {
+        val msg = aiMemoryRepo.getQueuedMessageById(messageId) ?: return false
+        if (msg.status == QueuedMessageStatus.SENT.name ||
+            msg.status == QueuedMessageStatus.DELIVERED.name ||
+            msg.status == QueuedMessageStatus.PROCESSING.name
+        ) {
+            return false
+        }
         aiMemoryRepo.updateQueuedMessage(msg.copy(status = QueuedMessageStatus.CANCELLED.name))
         WorkManager.getInstance(appContext).cancelUniqueWork(workName(messageId))
+        return true
     }
 
-    suspend fun updateDraft(messageId: Long, recipient: String, subject: String, body: String) {
-        val msg = aiMemoryRepo.getQueuedMessageById(messageId) ?: return
-        if (msg.status == QueuedMessageStatus.SENT.name || msg.status == QueuedMessageStatus.DELIVERED.name) return
-        aiMemoryRepo.updateQueuedMessage(
-            msg.copy(
-                recipient = recipient.trim(),
-                subject = subject.trim(),
-                body = body.trim()
-            )
+    suspend fun updateDraft(messageId: Long, recipient: String, subject: String, body: String): Boolean {
+        val msg = aiMemoryRepo.getQueuedMessageById(messageId) ?: return false
+        if (msg.status in TERMINAL_OR_ACTIVE_STATUSES || msg.status == QueuedMessageStatus.EXPIRED.name) {
+            return false
+        }
+        val updated = msg.copy(
+            recipient = recipient.trim(),
+            subject = subject.trim(),
+            body = body.trim()
         )
+        aiMemoryRepo.updateQueuedMessage(updated)
+        if (updated.preApproved && !updated.requiresFinalConfirmation) {
+            scheduleProcessing(updated)
+        }
+        return true
     }
 
-    fun scheduleProcessing(msg: QueuedMessageEntity) {
-        val channel = runCatching { QueuedMessageChannel.valueOf(msg.channel) }.getOrDefault(QueuedMessageChannel.SMS)
-        val delayMs = (msg.scheduledAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+    fun scheduleProcessing(msg: QueuedMessageEntity, extraDelayMillis: Long = 0L) {
+        val channel = parseChannel(msg.channel)
+        val delayMs = ((msg.scheduledAtMillis - System.currentTimeMillis()).coerceAtLeast(0L) + extraDelayMillis)
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(if (channel.requiresInternet) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED)
             .build()
@@ -174,54 +176,78 @@ class OfflineMessageQueueManager(
         )
     }
 
-    suspend fun recoverPendingAfterRestart() {
+    /**
+     * Recovers both pending items and interrupted PROCESSING rows after process crash or reboot.
+     */
+    suspend fun recoverPendingAfterRestart(staleProcessingAgeMs: Long = 0L) {
+        val now = System.currentTimeMillis()
         val all = aiMemoryRepo.getQueuedMessagesSync()
-        val recoverable = setOf(
-            QueuedMessageStatus.SCHEDULED.name,
-            QueuedMessageStatus.PENDING.name,
-            QueuedMessageStatus.WAITING_FOR_INTERNET.name,
-            QueuedMessageStatus.WAITING_FOR_AUTHENTICATION.name
-        )
-        all.filter { it.preApproved && !it.requiresFinalConfirmation && it.status in recoverable }
-            .forEach { scheduleProcessing(it) }
+        for (msg in all) {
+            if (msg.status == QueuedMessageStatus.PROCESSING.name) {
+                val age = now - msg.updatedAtMillis
+                if (age < staleProcessingAgeMs) continue
+                val recovered = resolveCrashedProcessingMessage(msg, isNetworkConnected())
+                aiMemoryRepo.updateQueuedMessage(recovered)
+                if (recovered.status == QueuedMessageStatus.PENDING.name ||
+                    recovered.status == QueuedMessageStatus.WAITING_FOR_INTERNET.name
+                ) {
+                    scheduleProcessing(recovered, extraDelayMillis = computeBackoffMillis(recovered.retryCount))
+                }
+                continue
+            }
+
+            if (msg.preApproved && !msg.requiresFinalConfirmation && msg.status in RECOVERABLE_STATUSES) {
+                if (msg.status == QueuedMessageStatus.FAILED.name && msg.retryCount >= msg.maxRetries) continue
+                scheduleProcessing(msg)
+            }
+        }
+    }
+
+    suspend fun onConnectivityRestored() {
+        if (!isNetworkConnected()) return
+        val all = aiMemoryRepo.getQueuedMessagesSync()
+        all.filter {
+            it.preApproved && !it.requiresFinalConfirmation &&
+                (it.status == QueuedMessageStatus.WAITING_FOR_INTERNET.name ||
+                    (it.status == QueuedMessageStatus.FAILED.name && it.retryCount < it.maxRetries))
+        }.forEach { msg ->
+            val reset = msg.copy(status = QueuedMessageStatus.PENDING.name)
+            aiMemoryRepo.updateQueuedMessage(reset)
+            scheduleProcessing(reset)
+        }
     }
 
     suspend fun processSingleMessage(messageId: Long): QueueDispatchOutcome {
-        val msg = aiMemoryRepo.getQueuedMessageById(messageId)
+        val initial = aiMemoryRepo.getQueuedMessageById(messageId)
             ?: return QueueDispatchOutcome(QueuedMessageStatus.CANCELLED, "Queued item no longer exists.")
 
-        // Duplicate prevention: never re-send already sent/delivered/cancelled/processing items
-        if (msg.status == QueuedMessageStatus.SENT.name ||
-            msg.status == QueuedMessageStatus.DELIVERED.name ||
-            msg.status == QueuedMessageStatus.CANCELLED.name ||
-            msg.status == QueuedMessageStatus.PROCESSING.name
-        ) {
+        if (initial.status in TERMINAL_OR_ACTIVE_STATUSES) {
             return QueueDispatchOutcome(
-                runCatching { QueuedMessageStatus.valueOf(msg.status) }.getOrDefault(QueuedMessageStatus.SENT),
-                "Skipped duplicate execution (already ${msg.status}).",
-                msg.externalMessageId
+                runCatching { QueuedMessageStatus.valueOf(initial.status) }.getOrDefault(QueuedMessageStatus.SENT),
+                "Skipped duplicate execution (already ${initial.status}).",
+                initial.externalMessageId
             )
         }
 
         val now = System.currentTimeMillis()
-        if (now - msg.scheduledAtMillis > TimeUnit.DAYS.toMillis(7)) {
+        if (now - initial.scheduledAtMillis > TimeUnit.DAYS.toMillis(7)) {
             aiMemoryRepo.updateQueuedMessage(
-                msg.copy(status = QueuedMessageStatus.EXPIRED.name, lastError = "Expired after 7 days past schedule.")
+                initial.copy(status = QueuedMessageStatus.EXPIRED.name, lastError = "Expired after 7 days past schedule.")
             )
             return QueueDispatchOutcome(QueuedMessageStatus.EXPIRED, "Message expired.")
         }
 
-        if (!msg.preApproved || msg.requiresFinalConfirmation) {
-            aiMemoryRepo.updateQueuedMessage(msg.copy(status = QueuedMessageStatus.WAITING_FOR_APPROVAL.name))
+        if (!initial.preApproved || initial.requiresFinalConfirmation) {
+            aiMemoryRepo.updateQueuedMessage(initial.copy(status = QueuedMessageStatus.WAITING_FOR_APPROVAL.name))
             return QueueDispatchOutcome(QueuedMessageStatus.WAITING_FOR_APPROVAL, "Awaiting explicit user approval.")
         }
 
+        val channel = parseChannel(initial.channel)
         val prefs = preferencesRepo.preferencesFlow.first()
         if (prefs.offlineModeEnabled || prefs.masterExternalLockdown || !prefs.isExternalIntegrationPermitted()) {
-            val channel = runCatching { QueuedMessageChannel.valueOf(msg.channel) }.getOrDefault(QueuedMessageChannel.SMS)
             if (channel.requiresInternet) {
                 aiMemoryRepo.updateQueuedMessage(
-                    msg.copy(
+                    initial.copy(
                         status = QueuedMessageStatus.WAITING_FOR_INTERNET.name,
                         lastError = "Paused by Offline Mode or Privacy Lockdown."
                     )
@@ -230,37 +256,100 @@ class OfflineMessageQueueManager(
             }
         }
 
-        val channel = runCatching { QueuedMessageChannel.valueOf(msg.channel) }.getOrDefault(QueuedMessageChannel.SMS)
         if (channel.requiresInternet && !isNetworkConnected()) {
-            aiMemoryRepo.updateQueuedMessage(msg.copy(status = QueuedMessageStatus.WAITING_FOR_INTERNET.name))
+            aiMemoryRepo.updateQueuedMessage(initial.copy(status = QueuedMessageStatus.WAITING_FOR_INTERNET.name))
             return QueueDispatchOutcome(QueuedMessageStatus.WAITING_FOR_INTERNET, "Waiting for internet connectivity.")
         }
 
-        aiMemoryRepo.updateQueuedMessage(msg.copy(status = QueuedMessageStatus.PROCESSING.name))
+        // Atomic DB claim prevents concurrent WorkManager/connectivity triggers from double-sending
+        val claimed = aiMemoryRepo.claimQueuedMessageForProcessing(messageId, CLAIMABLE_STATUSES)
+        if (!claimed) {
+            val latest = aiMemoryRepo.getQueuedMessageById(messageId)
+            val status = latest?.let { runCatching { QueuedMessageStatus.valueOf(it.status) }.getOrNull() }
+                ?: QueuedMessageStatus.PROCESSING
+            return QueueDispatchOutcome(status, "Skipped concurrent duplicate claim.", latest?.externalMessageId.orEmpty())
+        }
+
+        val msg = aiMemoryRepo.getQueuedMessageById(messageId) ?: initial
         val outcome = dispatchToChannel(msg, channel)
 
         val nextRetries = if (outcome.status == QueuedMessageStatus.FAILED) msg.retryCount + 1 else msg.retryCount
-        val finalStatus = if (outcome.status == QueuedMessageStatus.FAILED && nextRetries < msg.maxRetries) {
-            QueuedMessageStatus.FAILED
-        } else {
-            outcome.status
-        }
         aiMemoryRepo.updateQueuedMessage(
             msg.copy(
-                status = finalStatus.name,
+                status = outcome.status.name,
                 retryCount = nextRetries,
                 externalMessageId = outcome.externalId.ifBlank { msg.externalMessageId },
-                lastError = if (outcome.status == QueuedMessageStatus.SENT || outcome.status == QueuedMessageStatus.DELIVERED) "" else outcome.message
+                lastError = if (outcome.status == QueuedMessageStatus.SENT ||
+                    outcome.status == QueuedMessageStatus.DELIVERED ||
+                    outcome.status == QueuedMessageStatus.PROCESSING
+                ) "" else outcome.message
             )
         )
         aiMemoryRepo.logPrivacyAccess(
             category = "MESSAGE_QUEUE",
             actor = channel.label,
-            detail = "${finalStatus.label} to ${msg.recipient}: ${outcome.message}",
-            allowed = outcome.status == QueuedMessageStatus.SENT || outcome.status == QueuedMessageStatus.DELIVERED
+            detail = "${outcome.status.label} to ${msg.recipient}: ${outcome.message}",
+            allowed = outcome.status != QueuedMessageStatus.FAILED && outcome.status != QueuedMessageStatus.WAITING_FOR_AUTHENTICATION
         )
-        notifyOutcome(msg, finalStatus, outcome.message)
+        if (outcome.status != QueuedMessageStatus.PROCESSING) {
+            notifyOutcome(msg, outcome.status, outcome.message)
+        }
         return outcome
+    }
+
+    suspend fun handleSmsSentCallback(queueId: Long, resultCode: Int) {
+        val msg = aiMemoryRepo.getQueuedMessageById(queueId) ?: return
+        if (msg.status == QueuedMessageStatus.DELIVERED.name || msg.status == QueuedMessageStatus.CANCELLED.name) return
+        if (resultCode == Activity.RESULT_OK) {
+            aiMemoryRepo.updateQueuedMessage(
+                msg.copy(
+                    status = QueuedMessageStatus.SENT.name,
+                    externalMessageId = "sms_sent:${msg.idempotencyKey}",
+                    lastError = ""
+                )
+            )
+            notifyOutcome(msg, QueuedMessageStatus.SENT, "Carrier accepted SMS (awaiting delivery report).")
+        } else {
+            val errDetail = when (resultCode) {
+                SmsManager.RESULT_ERROR_NO_SERVICE -> "Carrier reports No Service."
+                SmsManager.RESULT_ERROR_RADIO_OFF -> "Cellular radio is off."
+                SmsManager.RESULT_ERROR_NULL_PDU -> "SMS PDU failure."
+                else -> "Carrier rejected SMS (code $resultCode)."
+            }
+            val nextRetries = msg.retryCount + 1
+            val failed = msg.copy(
+                status = QueuedMessageStatus.FAILED.name,
+                retryCount = nextRetries,
+                externalMessageId = "",
+                lastError = errDetail
+            )
+            aiMemoryRepo.updateQueuedMessage(failed)
+            if (nextRetries < failed.maxRetries && failed.preApproved && !failed.requiresFinalConfirmation) {
+                scheduleProcessing(failed, extraDelayMillis = computeBackoffMillis(nextRetries))
+            }
+            notifyOutcome(failed, QueuedMessageStatus.FAILED, errDetail)
+        }
+    }
+
+    suspend fun handleSmsDeliveredCallback(queueId: Long, resultCode: Int) {
+        val msg = aiMemoryRepo.getQueuedMessageById(queueId) ?: return
+        if (msg.status == QueuedMessageStatus.CANCELLED.name) return
+        if (resultCode == Activity.RESULT_OK) {
+            aiMemoryRepo.updateQueuedMessage(
+                msg.copy(
+                    status = QueuedMessageStatus.DELIVERED.name,
+                    externalMessageId = "sms_delivered:${msg.idempotencyKey}",
+                    lastError = ""
+                )
+            )
+            notifyOutcome(msg, QueuedMessageStatus.DELIVERED, "Carrier confirmed SMS delivered to recipient.")
+        } else {
+            aiMemoryRepo.updateQueuedMessage(
+                msg.copy(
+                    lastError = "Carrier delivery confirmation failed (code $resultCode); message remains SENT."
+                )
+            )
+        }
     }
 
     private suspend fun dispatchToChannel(
@@ -293,16 +382,43 @@ class OfflineMessageQueueManager(
                 @Suppress("DEPRECATION")
                 SmsManager.getDefault()
             } ?: error("SmsManager unavailable on this device.")
+
+            val baseReqCode = (msg.id % 50_000L).toInt().coerceAtLeast(1)
+            val sentPi = PendingIntent.getBroadcast(
+                appContext,
+                baseReqCode,
+                Intent(appContext, SmsStatusReceiver::class.java).apply {
+                    action = SmsStatusReceiver.ACTION_SMS_SENT
+                    putExtra(EXTRA_QUEUE_ID, msg.id)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val deliveredPi = PendingIntent.getBroadcast(
+                appContext,
+                baseReqCode + 100_000,
+                Intent(appContext, SmsStatusReceiver::class.java).apply {
+                    action = SmsStatusReceiver.ACTION_SMS_DELIVERED
+                    putExtra(EXTRA_QUEUE_ID, msg.id)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
             val parts = smsManager.divideMessage(msg.body)
             if (parts.size > 1) {
-                smsManager.sendMultipartTextMessage(msg.recipient, null, parts, null, null)
+                val sentList = ArrayList<PendingIntent?>(parts.size).apply {
+                    repeat(parts.size) { idx -> add(if (idx == parts.lastIndex) sentPi else null) }
+                }
+                val deliveredList = ArrayList<PendingIntent?>(parts.size).apply {
+                    repeat(parts.size) { idx -> add(if (idx == parts.lastIndex) deliveredPi else null) }
+                }
+                smsManager.sendMultipartTextMessage(msg.recipient, null, parts, sentList, deliveredList)
             } else {
-                smsManager.sendTextMessage(msg.recipient, null, msg.body, null, null)
+                smsManager.sendTextMessage(msg.recipient, null, msg.body, sentPi, deliveredPi)
             }
             QueueDispatchOutcome(
-                status = QueuedMessageStatus.SENT,
-                message = "Dispatched SMS to ${msg.recipient} (carrier delivery confirmation requires sent/delivery intents).",
-                externalId = msg.idempotencyKey
+                status = QueuedMessageStatus.PROCESSING,
+                message = "Submitted SMS to carrier; awaiting sent & delivery callbacks.",
+                externalId = "sms_pending:${msg.idempotencyKey}"
             )
         }.getOrElse { e ->
             QueueDispatchOutcome(QueuedMessageStatus.FAILED, e.localizedMessage ?: "SMS dispatch failed.")
@@ -317,8 +433,8 @@ class OfflineMessageQueueManager(
             QueuedMessageStatus.WAITING_FOR_AUTHENTICATION,
             "Telegram Bot integration is not configured."
         )
-        val token = keystoreCrypto.readSecret(tg.secretSlot)
-        if (token.isNullOrBlank()) {
+        val token = extractAccessToken(keystoreCrypto.readSecret(tg.secretSlot))
+        if (token.isBlank()) {
             return QueueDispatchOutcome(
                 QueuedMessageStatus.WAITING_FOR_AUTHENTICATION,
                 "Telegram Bot token is missing in Keystore."
@@ -328,7 +444,7 @@ class OfflineMessageQueueManager(
         if (chatId.isBlank()) {
             return QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Telegram chat_id recipient is missing.")
         }
-        val endpoint = "https://api.telegram.org/bot${token.trim()}/sendMessage"
+        val endpoint = "https://api.telegram.org/bot$token/sendMessage"
         val payload = JsonObject(
             mapOf(
                 "chat_id" to JsonPrimitive(chatId),
@@ -362,8 +478,8 @@ class OfflineMessageQueueManager(
             QueuedMessageStatus.WAITING_FOR_AUTHENTICATION,
             "WhatsApp Business Cloud API is not configured. Official WhatsApp requires Meta Business Phone Number ID, access token, and template/24h session window compliance."
         )
-        val token = keystoreCrypto.readSecret(wa.secretSlot)
-        if (token.isNullOrBlank() || wa.accountIdentifier.isBlank()) {
+        val token = extractAccessToken(keystoreCrypto.readSecret(wa.secretSlot))
+        if (token.isBlank() || wa.accountIdentifier.isBlank()) {
             return QueueDispatchOutcome(
                 QueuedMessageStatus.WAITING_FOR_AUTHENTICATION,
                 "WhatsApp Business Cloud access token or Phone Number ID is missing."
@@ -386,10 +502,15 @@ class OfflineMessageQueueManager(
         return runCatching {
             val (code, respBody) = postJson(endpoint, token, payload)
             if (code in 200..299) {
+                val wamid = runCatching {
+                    val arr = json.parseToJsonElement(respBody).jsonObject["messages"] as? kotlinx.serialization.json.JsonArray
+                    val first = arr?.firstOrNull() as? JsonObject
+                    first?.get("id")?.let { (it as? JsonPrimitive)?.content }.orEmpty()
+                }.getOrDefault("")
                 QueueDispatchOutcome(
                     QueuedMessageStatus.SENT,
-                    "WhatsApp Cloud API accepted message (delivery status arrives via webhook).",
-                    msg.idempotencyKey
+                    "WhatsApp Cloud API accepted message (delivery confirmation arrives separately via webhook).",
+                    wamid.ifBlank { msg.idempotencyKey }
                 )
             } else {
                 QueueDispatchOutcome(QueuedMessageStatus.FAILED, "WhatsApp Cloud HTTP $code: ${respBody.take(140)}")
@@ -404,17 +525,46 @@ class OfflineMessageQueueManager(
         channel: QueuedMessageChannel
     ): QueueDispatchOutcome {
         val integrations = aiMemoryRepo.getExternalIntegrationsSync()
+        val gmail = if (channel == QueuedMessageChannel.EMAIL) {
+            integrations.firstOrNull { it.enabled && it.integrationType == IntegrationKind.GMAIL_API.name }
+        } else null
+
+        if (gmail != null) {
+            val token = extractAccessToken(keystoreCrypto.readSecret(gmail.secretSlot))
+            if (token.isBlank()) {
+                return QueueDispatchOutcome(
+                    QueuedMessageStatus.WAITING_FOR_AUTHENTICATION,
+                    "Gmail API requires an OAuth 2.0 Bearer token."
+                )
+            }
+            val mime = "To: ${msg.recipient}\r\nSubject: ${msg.subject.ifBlank { "PDA Message" }}\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\n\r\n${msg.body}"
+            val raw = Base64.encodeToString(mime.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            val payload = JsonObject(mapOf("raw" to JsonPrimitive(raw))).toString()
+            return runCatching {
+                val (code, respBody) = postJson("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", token, payload)
+                if (code in 200..299) {
+                    val sentId = runCatching {
+                        json.parseToJsonElement(respBody).jsonObject["id"]?.jsonPrimitive?.content.orEmpty()
+                    }.getOrDefault("")
+                    QueueDispatchOutcome(QueuedMessageStatus.SENT, "Gmail API sent email.", sentId.ifBlank { msg.idempotencyKey })
+                } else {
+                    QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Gmail HTTP $code: ${respBody.take(120)}")
+                }
+            }.getOrElse { e ->
+                QueueDispatchOutcome(QueuedMessageStatus.FAILED, e.localizedMessage ?: "Gmail API request failed.")
+            }
+        }
+
         val target = integrations.firstOrNull {
             it.enabled && (it.integrationType == IntegrationKind.CUSTOM_WEBHOOK.name ||
-                it.integrationType == IntegrationKind.CUSTOM_REST.name ||
-                (channel == QueuedMessageChannel.EMAIL && it.integrationType == IntegrationKind.GMAIL_API.name))
+                it.integrationType == IntegrationKind.CUSTOM_REST.name)
         } ?: return QueueDispatchOutcome(
             QueuedMessageStatus.WAITING_FOR_AUTHENTICATION,
             "No configured ${channel.label} connector found."
         )
         val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(target.baseUrl)
             .getOrElse { return QueueDispatchOutcome(QueuedMessageStatus.FAILED, it.message ?: "Invalid HTTPS URL.") }
-        val token = if (target.secretSlot.isNotBlank()) keystoreCrypto.readSecret(target.secretSlot) else null
+        val token = extractAccessToken(if (target.secretSlot.isNotBlank()) keystoreCrypto.readSecret(target.secretSlot) else null)
         val payload = JsonObject(
             mapOf(
                 "idempotencyKey" to JsonPrimitive(msg.idempotencyKey),
@@ -425,7 +575,7 @@ class OfflineMessageQueueManager(
             )
         ).toString()
         return runCatching {
-            val (code, respBody) = postJson(validUrl, token, payload, msg.idempotencyKey)
+            val (code, respBody) = postJson(validUrl, token.ifBlank { null }, payload, msg.idempotencyKey)
             if (code in 200..299) {
                 QueueDispatchOutcome(QueuedMessageStatus.SENT, "Accepted by endpoint (HTTP $code).", msg.idempotencyKey)
             } else {
@@ -434,6 +584,16 @@ class OfflineMessageQueueManager(
         }.getOrElse { e ->
             QueueDispatchOutcome(QueuedMessageStatus.FAILED, e.localizedMessage ?: "HTTP dispatch failed.")
         }
+    }
+
+    private fun extractAccessToken(rawSecret: String?): String {
+        val raw = rawSecret?.trim().orEmpty()
+        if (raw.startsWith("{")) {
+            return runCatching {
+                json.parseToJsonElement(raw).jsonObject["accessToken"]?.jsonPrimitive?.content.orEmpty()
+            }.getOrDefault("")
+        }
+        return raw
     }
 
     private fun postJson(
@@ -506,7 +666,39 @@ class OfflineMessageQueueManager(
         const val EXTRA_QUEUE_ID = "extra_queue_id"
         private const val TAG_QUEUE_WORK = "pda_offline_message_queue"
 
+        private val TERMINAL_OR_ACTIVE_STATUSES = setOf(
+            QueuedMessageStatus.SENT.name,
+            QueuedMessageStatus.DELIVERED.name,
+            QueuedMessageStatus.CANCELLED.name,
+            QueuedMessageStatus.PROCESSING.name
+        )
+
+        private val RECOVERABLE_STATUSES = setOf(
+            QueuedMessageStatus.SCHEDULED.name,
+            QueuedMessageStatus.PENDING.name,
+            QueuedMessageStatus.WAITING_FOR_INTERNET.name,
+            QueuedMessageStatus.WAITING_FOR_AUTHENTICATION.name,
+            QueuedMessageStatus.FAILED.name
+        )
+
+        private val CLAIMABLE_STATUSES = listOf(
+            QueuedMessageStatus.DRAFT.name,
+            QueuedMessageStatus.SCHEDULED.name,
+            QueuedMessageStatus.PENDING.name,
+            QueuedMessageStatus.WAITING_FOR_INTERNET.name,
+            QueuedMessageStatus.WAITING_FOR_AUTHENTICATION.name,
+            QueuedMessageStatus.FAILED.name
+        )
+
         private fun workName(id: Long) = "pda_queued_msg_$id"
+
+        private fun parseChannel(raw: String): QueuedMessageChannel =
+            runCatching { QueuedMessageChannel.valueOf(raw) }.getOrDefault(QueuedMessageChannel.SMS)
+
+        fun computeBackoffMillis(retryCount: Int): Long {
+            val step = retryCount.coerceIn(0, 5)
+            return TimeUnit.SECONDS.toMillis(15L shl step)
+        }
 
         fun determineInitialStatus(
             channel: QueuedMessageChannel,
@@ -520,53 +712,40 @@ class OfflineMessageQueueManager(
             channel.requiresInternet && !internetAvailable -> QueuedMessageStatus.WAITING_FOR_INTERNET
             else -> QueuedMessageStatus.PENDING
         }
-    }
-}
 
-class QueuedMessageWorker(
-    appContext: Context,
-    params: WorkerParameters
-) : CoroutineWorker(appContext, params) {
-    override suspend fun doWork(): Result {
-        val queueId = inputData.getLong(OfflineMessageQueueManager.EXTRA_QUEUE_ID, -1L)
-        if (queueId <= 0L) return Result.failure()
-
-        val db = PdaDatabase.getInstance(applicationContext)
-        val manager = OfflineMessageQueueManager(
-            context = applicationContext,
-            aiMemoryRepo = AiAndMemoryRepository(db.aiAndMemoryDao()),
-            preferencesRepo = UserPreferencesRepository(applicationContext),
-            keystoreCrypto = KeystoreCryptoManager(applicationContext)
-        )
-        val outcome = manager.processSingleMessage(queueId)
-        val entity = db.aiAndMemoryDao().getQueuedMessageById(queueId)
-        return when (outcome.status) {
-            QueuedMessageStatus.WAITING_FOR_INTERNET -> Result.retry()
-            QueuedMessageStatus.FAILED -> {
-                if (entity != null && entity.retryCount < entity.maxRetries) Result.retry() else Result.failure()
-            }
-            else -> Result.success()
-        }
-    }
-}
-
-class BootCompletedReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val db = PdaDatabase.getInstance(context)
-                val queueManager = OfflineMessageQueueManager(
-                    context = context,
-                    aiMemoryRepo = AiAndMemoryRepository(db.aiAndMemoryDao()),
-                    preferencesRepo = UserPreferencesRepository(context),
-                    keystoreCrypto = KeystoreCryptoManager(context)
+        fun resolveCrashedProcessingMessage(
+            msg: QueuedMessageEntity,
+            internetAvailable: Boolean
+        ): QueuedMessageEntity {
+            val channel = parseChannel(msg.channel)
+            if (msg.externalMessageId.isNotBlank() && !msg.externalMessageId.startsWith("sms_pending:")) {
+                return msg.copy(
+                    status = QueuedMessageStatus.SENT.name,
+                    lastError = "Recovered sent record after process restart."
                 )
-                queueManager.recoverPendingAfterRestart()
-            } finally {
-                pendingResult.finish()
             }
+            val nextRetries = msg.retryCount + 1
+            if (nextRetries >= msg.maxRetries) {
+                return msg.copy(
+                    status = QueuedMessageStatus.FAILED.name,
+                    retryCount = nextRetries,
+                    externalMessageId = "",
+                    lastError = "Interrupted during dispatch; max retry limit reached."
+                )
+            }
+            val nextStatus = if (!msg.preApproved || msg.requiresFinalConfirmation) {
+                QueuedMessageStatus.WAITING_FOR_APPROVAL
+            } else if (channel.requiresInternet && !internetAvailable) {
+                QueuedMessageStatus.WAITING_FOR_INTERNET
+            } else {
+                QueuedMessageStatus.PENDING
+            }
+            return msg.copy(
+                status = nextStatus.name,
+                retryCount = nextRetries,
+                externalMessageId = "",
+                lastError = "Recovered after interrupted processing."
+            )
         }
     }
 }

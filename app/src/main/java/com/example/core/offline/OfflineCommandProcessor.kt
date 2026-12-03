@@ -3,10 +3,14 @@ package com.example.core.offline
 import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import com.example.core.focus.FocusModeManager
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.data.local.entity.DynamicPageEntity
@@ -80,6 +84,40 @@ object OfflineCapabilityInspector {
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    fun observeConnectivity(context: Context): Flow<Boolean> = callbackFlow {
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        trySend(isInternetAvailable(appContext))
+        if (cm == null) {
+            close()
+            return@callbackFlow
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                trySend(isInternetAvailable(appContext))
+            }
+
+            override fun onLost(network: Network) {
+                trySend(isInternetAvailable(appContext))
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                trySend(hasInternet)
+            }
+        }
+        val registered = runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            true
+        }.getOrDefault(false)
+        awaitClose {
+            if (registered) {
+                runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+        }
     }
 
     fun inspectDeviceAiCompatibility(context: Context): DeviceAiCompatibilityReport {
@@ -184,24 +222,32 @@ class OfflineCommandProcessor(
         }
         val lower = text.lowercase()
 
-        // 1. Offline Mode / Focus Mode toggles
-        if (lower.contains("enable offline mode") || lower == "offline mode on" || lower == "go offline") {
+        // 1. Offline Mode / Focus Mode toggles (English, Roman Urdu, Urdu)
+        if (lower.contains("enable offline mode") || lower == "offline mode on" || lower == "go offline" ||
+            lower.contains("offline chalu") || lower.contains("offline on") || lower.contains("آف لائن موڈ آن")
+        ) {
             preferencesRepo.updateOfflineModeEnabled(true)
             return OfflineCommandResult(true, "Offline Mode Enabled", "PDA is now in dedicated Offline Mode. External AI & API requests are paused.", "SETTINGS")
         }
-        if (lower.contains("disable offline mode") || lower == "offline mode off" || lower == "go online") {
+        if (lower.contains("disable offline mode") || lower == "offline mode off" || lower == "go online" ||
+            lower.contains("offline band") || lower.contains("offline off") || lower.contains("آف لائن موڈ بند")
+        ) {
             preferencesRepo.updateOfflineModeEnabled(false)
             return OfflineCommandResult(true, "Offline Mode Disabled", "External requests are permitted again (subject to Privacy Center rules).", "SETTINGS")
         }
-        if (lower.contains("stop focus") || lower.contains("exit focus") || lower.contains("end focus")) {
+        if (lower.contains("stop focus") || lower.contains("exit focus") || lower.contains("end focus") ||
+            lower.contains("focus band") || lower.contains("focus khatam") || lower.contains("فوکس بند")
+        ) {
             val msg = focusModeManager?.stopFocusSession()?.message ?: run {
                 preferencesRepo.clearFocusSession()
                 "Focus Mode ended and previous preferences restored."
             }
             return OfflineCommandResult(true, "Focus Mode Ended", msg, "FOCUS")
         }
-        if (lower.contains("focus mode") && (lower.contains("enable") || lower.contains("start"))) {
-            val mins = Regex("(\\d+)\\s*(?:min|minute|minutes|m)\\b").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 30
+        if ((lower.contains("focus mode") || lower.contains("focus")) &&
+            (lower.contains("enable") || lower.contains("start") || lower.contains("shuru") || lower.contains("lagao") || lower.contains("شروع"))
+        ) {
+            val mins = Regex("(\\d+)\\s*(?:min|minute|minutes|m|منٹ)\\b").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 30
             val result = focusModeManager?.startFocusSession(
                 title = "Focus Session",
                 durationMinutes = mins.coerceIn(5, 480),
@@ -213,7 +259,10 @@ class OfflineCommandProcessor(
         }
 
         // 2. Show pending tasks
-        if (lower.contains("pending tasks") || lower.contains("show tasks") || lower.contains("my tasks") || lower == "tasks") {
+        if (lower.contains("pending tasks") || lower.contains("show tasks") || lower.contains("my tasks") || lower == "tasks" ||
+            lower.contains("mere tasks") || lower.contains("pending kam") || lower.contains("pending kaam") ||
+            lower.contains("kaam dikhao") || lower.contains("tasks dikhao") || lower.contains("میرے کام") || lower.contains("کام دکھاؤ")
+        ) {
             val tasks = productivityRepo.tasks.first().filter { !it.isCompleted }
             val reply = if (tasks.isEmpty()) {
                 "You have no pending local tasks."
@@ -226,8 +275,12 @@ class OfflineCommandProcessor(
         }
 
         // 3. Complete a task
-        if (lower.startsWith("complete task ") || lower.startsWith("finish task ") || lower.startsWith("mark task ")) {
-            val query = text.substringAfter("task ").trim().removeSuffix("done").trim()
+        if (lower.startsWith("complete task ") || lower.startsWith("finish task ") || lower.startsWith("mark task ") ||
+            lower.startsWith("task mukammal ") || lower.startsWith("kaam mukammal ")
+        ) {
+            val query = text
+                .replace(Regex("(?i)^(complete task|finish task|mark task|task mukammal|kaam mukammal)\\s+"), "")
+                .removeSuffix("done").trim()
             val match = productivityRepo.tasks.first().firstOrNull {
                 !it.isCompleted && it.title.contains(query, ignoreCase = true)
             }
@@ -240,12 +293,15 @@ class OfflineCommandProcessor(
         }
 
         // 4. Create task
-        if (lower.startsWith("create a task") || lower.startsWith("create task") || lower.startsWith("add task")) {
+        if (lower.startsWith("create a task") || lower.startsWith("create task") || lower.startsWith("add task") ||
+            lower.startsWith("naya kam") || lower.startsWith("naya kaam") || lower.startsWith("task banao") ||
+            lower.startsWith("kaam shamil") || lower.startsWith("نیا کام")
+        ) {
             val cleaned = text
-                .replace(Regex("(?i)^(create a task|create task|add task)\\s*(for tomorrow|tomorrow|today|to|:)?\\s*"), "")
+                .replace(Regex("^(?i)(create a task|create task|add task|naya kam|naya kaam|task banao|kaam shamil karo|kaam shamil|نیا کام)\\s*(for tomorrow|tomorrow|kal ke liye|kal|today|aaj|to|:)?\\s*"), "")
                 .trim()
                 .ifBlank { "Offline Task" }
-            val daysOffset = if (lower.contains("tomorrow")) 1L else 0L
+            val daysOffset = if (lower.contains("tomorrow") || lower.contains("kal") || lower.contains("کل")) 1L else 0L
             val due = LocalDate.now().plusDays(daysOffset).toEpochDay()
             productivityRepo.saveTask(
                 TaskEntity(
@@ -260,9 +316,11 @@ class OfflineCommandProcessor(
         }
 
         // 5. Save note
-        if (lower.startsWith("save this note") || lower.startsWith("create a note") || lower.startsWith("create note") || lower.startsWith("note:")) {
+        if (lower.startsWith("save this note") || lower.startsWith("create a note") || lower.startsWith("create note") || lower.startsWith("note:") ||
+            lower.startsWith("note likho") || lower.startsWith("note save karo") || lower.startsWith("نوٹ لکھیں")
+        ) {
             val body = text
-                .replace(Regex("(?i)^(save this note|create a note|create note|note)[:\\s]*"), "")
+                .replace(Regex("^(?i)(save this note|create a note|create note|note likho|note save karo|note|نوٹ لکھیں)[:\\s]*"), "")
                 .trim()
             if (body.isBlank()) {
                 return OfflineCommandResult(true, "Note Empty", "Please provide note text after the command.", "NOTES")
@@ -273,11 +331,15 @@ class OfflineCommandProcessor(
         }
 
         // 6. Create reminder
-        if (lower.startsWith("remind me") || lower.startsWith("create a reminder") || lower.startsWith("create reminder")) {
-            val mins = Regex("in\\s+(\\d+)\\s*(?:min|minute|minutes)").find(lower)?.groupValues?.get(1)?.toLongOrNull()
-                ?: if (lower.contains("tomorrow")) 24L * 60L else 30L
+        if (lower.startsWith("remind me") || lower.startsWith("create a reminder") || lower.startsWith("create reminder") ||
+            lower.startsWith("yaad dilana") || lower.startsWith("mujhe yaad dila") || lower.startsWith("reminder lagao") ||
+            lower.startsWith("مجھے یاد دلائیں") || lower.startsWith("یاد دلانا")
+        ) {
+            val mins = Regex("(?:in|baad)\\s+(\\d+)\\s*(?:min|minute|minutes|m|منٹ)").find(lower)?.groupValues?.get(1)?.toLongOrNull()
+                ?: Regex("(\\d+)\\s*(?:min|minute|minutes|منٹ)\\s*(?:baad|later)?").find(lower)?.groupValues?.get(1)?.toLongOrNull()
+                ?: if (lower.contains("tomorrow") || lower.contains("kal") || lower.contains("کل")) 24L * 60L else 30L
             val title = text
-                .replace(Regex("(?i)^(remind me to|remind me|create a reminder|create reminder)\\s*(later|tomorrow|in \\d+ minutes?)?\\s*"), "")
+                .replace(Regex("^(?i)(remind me to|remind me|create a reminder|create reminder|yaad dilana|mujhe yaad dilao|mujhe yaad dila|reminder lagao|مجھے یاد دلائیں|یاد دلانا)\\s*(later|tomorrow|kal|in \\d+ minutes?|\\d+ minutes? baad)?[:\\s]*"), "")
                 .trim()
                 .ifBlank { "PDA Reminder" }
             val trigger = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(mins.coerceIn(1L, 525600L))
@@ -294,18 +356,21 @@ class OfflineCommandProcessor(
         }
 
         // 7. Prepare / schedule offline message
-        if (lower.contains("prepare a message") || lower.contains("schedule a message") || lower.contains("schedule this message") || lower.contains("send ") && (lower.contains("whatsapp") || lower.contains("telegram") || lower.contains("sms") || lower.contains("email"))) {
+        if (lower.contains("prepare a message") || lower.contains("schedule a message") || lower.contains("schedule this message") ||
+            lower.contains("paigham schedule") || lower.contains("message schedule") || lower.contains("پیغام شیڈول") ||
+            ((lower.contains("send ") || lower.contains("bhejo ")) && (lower.contains("whatsapp") || lower.contains("telegram") || lower.contains("sms") || lower.contains("email")))
+        ) {
             val channel = when {
                 lower.contains("whatsapp") -> QueuedMessageChannel.WHATSAPP
                 lower.contains("telegram") -> QueuedMessageChannel.TELEGRAM
                 lower.contains("email") -> QueuedMessageChannel.EMAIL
                 else -> QueuedMessageChannel.SMS
             }
-            val recipientMatch = Regex("(?i)(?:to|for|send)\\s+([A-Za-z0-9_+@. -]{2,32})").find(text)
+            val recipientMatch = Regex("(?i)(?:to|for|send|ko)\\s+([A-Za-z0-9_+@. -]{2,32})").find(text)
             val recipient = recipientMatch?.groupValues?.get(1)?.trim() ?: "Pending Recipient"
-            val bodyMatch = Regex("(?i)(?:saying|message|:)\\s+(.+)$").find(text)
+            val bodyMatch = Regex("(?i)(?:saying|message|kehna|:)\\s+(.+)$").find(text)
             val body = bodyMatch?.groupValues?.get(1)?.trim().orEmpty().ifBlank { text }
-            val scheduleAt = if (lower.contains("tomorrow")) {
+            val scheduleAt = if (lower.contains("tomorrow") || lower.contains("kal") || lower.contains("کل")) {
                 System.currentTimeMillis() + TimeUnit.HOURS.toMillis(12)
             } else {
                 System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(1)
@@ -331,7 +396,9 @@ class OfflineCommandProcessor(
         }
 
         // 8. What do you remember?
-        if (lower.contains("what do you remember") || lower.contains("show memory") || lower.contains("my memories")) {
+        if (lower.contains("what do you remember") || lower.contains("show memory") || lower.contains("my memories") ||
+            lower.contains("tumhe kya yaad") || lower.contains("meri yaad") || lower.contains("میری یادیں") || lower.contains("تمہیں کیا یاد")
+        ) {
             val memories = aiMemoryRepo.getApprovedMemories()
             val reply = if (memories.isEmpty()) {
                 "No personal memories saved yet."
@@ -344,8 +411,11 @@ class OfflineCommandProcessor(
         }
 
         // 9. Local math calculation
-        if (lower.startsWith("calc ") || lower.startsWith("calculate ") || Regex("^[0-9+\\-*/().\\s^]+$").matches(text)) {
-            val expr = text.replace(Regex("(?i)^(calculate|calc)\\s+"), "").trim()
+        if (lower.startsWith("calc ") || lower.startsWith("calculate ") ||
+            lower.startsWith("hisab ") || lower.startsWith("hisaab ") || lower.startsWith("حساب ") ||
+            Regex("^[0-9+\\-*/().\\s^]+$").matches(text)
+        ) {
+            val expr = text.replace(Regex("^(?i)(calculate|calc|hisab|hisaab|حساب)\\s+"), "").trim()
             val evaluated = safeEvaluateMath(expr)
             return if (evaluated != null) {
                 OfflineCommandResult(true, "Offline Calculator", "$expr = $evaluated", "CALCULATOR")
@@ -355,8 +425,10 @@ class OfflineCommandProcessor(
         }
 
         // 10. Local search across PDA records
-        if (lower.startsWith("search ") || lower.startsWith("find ")) {
-            val query = text.replace(Regex("(?i)^(search local|search|find)\\s+"), "").trim()
+        if (lower.startsWith("search ") || lower.startsWith("find ") ||
+            lower.startsWith("talash ") || lower.startsWith("dhundo ") || lower.startsWith("تلاش ")
+        ) {
+            val query = text.replace(Regex("^(?i)(search local|search|find|talash|dhundo|تلاش)\\s+"), "").trim()
             val results = searchLocalRecords(query)
             return OfflineCommandResult(true, "Local Search: \"$query\"", results, "SEARCH")
         }
@@ -364,15 +436,15 @@ class OfflineCommandProcessor(
         return OfflineCommandResult(
             handled = false,
             title = "Offline Command Processor",
-            reply = "Offline mode supports local commands such as:\n" +
-                "• \"Create a task for tomorrow to review notes\"\n" +
-                "• \"Save this note: Meeting summary\"\n" +
-                "• \"Show my pending tasks\"\n" +
-                "• \"Remind me in 30 minutes to call Ali\"\n" +
+            reply = "Offline mode supports English, Roman Urdu & Urdu commands:\n" +
+                "• \"Create a task for tomorrow to review notes\" / \"Naya kaam kal ke liye: Bill jama karna\"\n" +
+                "• \"Save this note: Meeting summary\" / \"Note likho: Wifi password\"\n" +
+                "• \"Show my pending tasks\" / \"Mere tasks dikhao\"\n" +
+                "• \"Remind me in 30 minutes to call Ali\" / \"Mujhe yaad dila 15 min baad\"\n" +
                 "• \"Prepare a message to Ali saying I will call tomorrow\"\n" +
-                "• \"Calculate (1250 * 4) + 300\"\n" +
-                "• \"Search local project\"\n" +
-                "• \"What do you remember?\"",
+                "• \"Calculate (1250 * 4) + 300\" / \"Hisab 1250 * 4\"\n" +
+                "• \"Search local project\" / \"Talash project\"\n" +
+                "• \"What do you remember?\" / \"Tumhe kya yaad hai?\"",
             category = "HELP"
         )
     }

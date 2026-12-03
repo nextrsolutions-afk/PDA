@@ -1,7 +1,12 @@
 package com.example
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.core.content.ContextCompat
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiProvider
 import com.example.core.ai.AiRouter
@@ -16,6 +21,7 @@ import com.example.core.notifications.ReminderNotificationHelper
 import com.example.core.notifications.ReminderScheduler
 import com.example.core.offline.OfflineCommandProcessor
 import com.example.core.security.KeystoreCryptoManager
+import com.example.core.voice.HelloPdaWakeService
 import com.example.core.voice.VoiceController
 import com.example.data.local.PdaDatabase
 import com.example.data.preferences.UserPreferencesRepository
@@ -26,6 +32,7 @@ import com.example.data.repository.ProductivityRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class PdaAppContainer(context: Context) {
@@ -137,6 +144,22 @@ class PdaApplication : Application() {
             container.aiAndMemoryRepository.ensureDefaultPermissionPolicies()
             container.focusModeManager.recoverExpiredSessionOnStartup()
             container.offlineMessageQueueManager.recoverPendingAfterRestart()
+            val prefs = container.preferencesRepository.preferencesFlow.first()
+            if (prefs.helloPdaBackgroundEnabled &&
+                ContextCompat.checkSelfPermission(this@PdaApplication, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            ) {
+                runCatching { HelloPdaWakeService.start(this@PdaApplication) }
+            }
+        }
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    appScope.launch {
+                        container.offlineMessageQueueManager.onConnectivityRestored()
+                    }
+                }
+            })
         }
         // App Check MUST be configured in MainActivity.onCreate() with launch Intent, never here.
     }

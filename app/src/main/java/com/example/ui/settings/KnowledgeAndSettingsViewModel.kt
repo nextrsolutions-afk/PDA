@@ -12,6 +12,7 @@ import com.example.core.ai.SearchOutcome
 import com.example.core.ai.SearchProvider
 import com.example.core.integrations.ExternalConnectorService
 import com.example.core.integrations.GithubRepoSummary
+import com.example.core.integrations.OAuthCredentialBundle
 import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.entity.ActionAuditEntity
@@ -61,6 +62,7 @@ data class KnowledgeSettingsUiState(
     val integrations: List<ExternalIntegrationEntity> = emptyList(),
     val githubRepos: List<GithubRepoSummary> = emptyList(),
     val integrationMessage: String? = null,
+    val integrationPayloadPreview: String = "",
     val hasTavilyKey: Boolean = false,
     val hasGoogleCseCredentials: Boolean = false,
     val backupMessage: String? = null,
@@ -87,6 +89,7 @@ class KnowledgeAndSettingsViewModel(
     private val _docAiError = MutableStateFlow<String?>(null)
     private val _githubRepos = MutableStateFlow<List<GithubRepoSummary>>(emptyList())
     private val _integrationMessage = MutableStateFlow<String?>(null)
+    private val _integrationPayloadPreview = MutableStateFlow("")
     private val _localStorageLabel = MutableStateFlow("Calculating...")
 
     private val baseData = combine(
@@ -112,10 +115,19 @@ class KnowledgeAndSettingsViewModel(
         aiMemoryRepo.externalIntegrations,
         _githubRepos,
         _integrationMessage,
+        _integrationPayloadPreview,
         aiMemoryRepo.conversations,
         _localStorageLabel
-    ) { list, repos, msg, convs, storage ->
-        IntegrationBundle(list, repos, msg, convs, storage)
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        IntegrationBundle(
+            integrations = arr[0] as List<ExternalIntegrationEntity>,
+            repos = arr[1] as List<GithubRepoSummary>,
+            message = arr[2] as String?,
+            payloadPreview = arr[3] as String,
+            conversations = arr[4] as List<ConversationEntity>,
+            localStorageLabel = arr[5] as String
+        )
     }
 
     val uiState: StateFlow<KnowledgeSettingsUiState> = combine(
@@ -145,6 +157,7 @@ class KnowledgeAndSettingsViewModel(
             integrations = integ.integrations,
             githubRepos = integ.repos,
             integrationMessage = integ.message,
+            integrationPayloadPreview = integ.payloadPreview,
             hasTavilyKey = keystoreCrypto.hasSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY),
             hasGoogleCseCredentials = keystoreCrypto.hasSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_KEY) &&
                 keystoreCrypto.hasSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_CX),
@@ -349,13 +362,15 @@ class KnowledgeAndSettingsViewModel(
         viewModelScope.launch { aiMemoryRepo.clearAuditLogs() }
     }
 
-    // External Connectors (GitHub / Webhook)
+    // External Connectors (GitHub / Telegram / WhatsApp Cloud / Google Workspace / Webhooks)
     fun saveExternalIntegration(
         name: String,
         kind: IntegrationKind,
         identifier: String,
         endpointUrl: String,
-        secretToken: String
+        secretToken: String,
+        refreshToken: String = "",
+        clientId: String = ""
     ) {
         if (name.isBlank()) return
         if (endpointUrl.isNotBlank()) {
@@ -366,9 +381,17 @@ class KnowledgeAndSettingsViewModel(
             }
         }
         viewModelScope.launch {
-            val slot = if (secretToken.isNotBlank()) {
+            val hasSecret = secretToken.isNotBlank() || refreshToken.isNotBlank()
+            val slot = if (hasSecret) {
                 val s = KeystoreCryptoManager.integrationSlot(System.currentTimeMillis())
-                keystoreCrypto.saveSecret(s, secretToken)
+                externalConnector?.saveCredentialBundle(
+                    s,
+                    OAuthCredentialBundle(
+                        accessToken = secretToken.trim(),
+                        refreshToken = refreshToken.trim(),
+                        clientId = clientId.trim()
+                    )
+                ) ?: keystoreCrypto.saveSecret(s, secretToken.trim())
                 s
             } else ""
             val desc = com.example.core.integrations.UniversalPluginRegistry.descriptorFor(kind)
@@ -380,12 +403,12 @@ class KnowledgeAndSettingsViewModel(
                     accountIdentifier = identifier.trim(),
                     secretSlot = slot,
                     isConnected = false,
-                    lastStatusMessage = if (desc.supportsDirectApiKey || secretToken.isNotBlank()) "Saved (Run Test)" else desc.authMethodLabel,
+                    lastStatusMessage = if (hasSecret || desc.supportsDirectApiKey) "Saved (Run Test)" else "Awaiting OAuth 2.0 Credentials",
                     authMethod = desc.authMethodLabel,
                     scopes = desc.scopes,
                     documentationUrl = desc.documentationUrl,
                     pluginVersion = desc.pluginVersion,
-                    connectionStatus = if (secretToken.isNotBlank()) "CONFIGURED" else "WAITING_AUTH",
+                    connectionStatus = if (hasSecret) "CONFIGURED" else "WAITING_AUTH",
                     enabled = true
                 )
             )
@@ -398,6 +421,16 @@ class KnowledgeAndSettingsViewModel(
         viewModelScope.launch {
             val res = svc.testConnection(integration)
             _integrationMessage.value = res.message
+            _integrationPayloadPreview.value = res.payloadPreview
+        }
+    }
+
+    fun runConnectorAction(integration: ExternalIntegrationEntity) {
+        val svc = externalConnector ?: return
+        viewModelScope.launch {
+            val res = svc.runServiceAction(integration)
+            _integrationMessage.value = res.message
+            _integrationPayloadPreview.value = res.payloadPreview
         }
     }
 
@@ -421,6 +454,7 @@ class KnowledgeAndSettingsViewModel(
         viewModelScope.launch {
             val res = svc.sendWebhookEvent(integration, "pda_manual_ping", "Triggered from PDA Integrations")
             _integrationMessage.value = res.message
+            _integrationPayloadPreview.value = res.payloadPreview
         }
     }
 
@@ -572,6 +606,7 @@ class KnowledgeAndSettingsViewModel(
         val integrations: List<ExternalIntegrationEntity>,
         val repos: List<GithubRepoSummary>,
         val message: String?,
+        val payloadPreview: String,
         val conversations: List<ConversationEntity>,
         val localStorageLabel: String
     )

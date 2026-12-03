@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.DynamicFeed
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -255,6 +256,7 @@ fun DynamicPagesScreen(
     val scope = rememberCoroutineScope()
     val pages by container.aiAndMemoryRepository.dynamicPages.collectAsStateWithLifecycle(emptyList())
     var showCreateDialog by remember { mutableStateOf(false) }
+    var editTarget by remember { mutableStateOf<DynamicPageEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<DynamicPageEntity?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
@@ -328,6 +330,16 @@ fun DynamicPagesScreen(
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { editTarget = page },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Edit,
+                                        contentDescription = "Edit page ${page.title}",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 IconButton(
                                     onClick = { deleteTarget = page },
                                     modifier = Modifier.minimumInteractiveComponentSize()
@@ -424,6 +436,87 @@ fun DynamicPagesScreen(
         )
     }
 
+    editTarget?.let { target ->
+        val existingSchema = remember(target.schemaJson) { DynamicPageSchemaEngine.decodeSchema(target.schemaJson) }
+        val initialShorthand = remember(existingSchema) {
+            existingSchema?.fields?.joinToString("|") { f ->
+                if (f.type == DynamicFieldType.SELECT && f.options.isNotEmpty()) {
+                    "${f.label}:SELECT:${f.options.joinToString("/")}"
+                } else {
+                    "${f.label}:${f.type.name}"
+                }
+            }.orEmpty()
+        }
+        var pageTitle by remember(target) { mutableStateOf(target.title) }
+        var pageDesc by remember(target) { mutableStateOf(target.description) }
+        var fieldsShorthand by remember(target) { mutableStateOf(initialShorthand) }
+        var err by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { editTarget = null },
+            title = { Text("Edit Dynamic Page") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = pageTitle,
+                        onValueChange = { pageTitle = it },
+                        label = { Text("Page Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_dynamic_page_title_input")
+                    )
+                    OutlinedTextField(
+                        value = pageDesc,
+                        onValueChange = { pageDesc = it },
+                        label = { Text("Description (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = fieldsShorthand,
+                        onValueChange = { fieldsShorthand = it },
+                        label = { Text("Fields Schema (Name:TYPE|...)") },
+                        supportingText = { Text("Preserves existing records when saving") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    err?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pageTitle.isNotBlank(),
+                    onClick = {
+                        val fields = DynamicPageSchemaEngine.parseShorthandFields(fieldsShorthand)
+                        val schemaDef = DynamicPageSchemaDefinition(fields = fields)
+                        val validated = DynamicPageSchemaEngine.validateSchema(schemaDef)
+                        if (validated.isFailure) {
+                            err = validated.exceptionOrNull()?.message ?: "Invalid schema."
+                            return@Button
+                        }
+                        scope.launch {
+                            container.aiAndMemoryRepository.updateDynamicPage(
+                                target.copy(
+                                    title = pageTitle.trim(),
+                                    description = pageDesc.trim(),
+                                    schemaJson = DynamicPageSchemaEngine.encodeSchema(validated.getOrThrow())
+                                )
+                            )
+                            statusMessage = "Updated page \"${pageTitle.trim()}\"."
+                            editTarget = null
+                        }
+                    },
+                    modifier = Modifier.testTag("update_dynamic_page_button")
+                ) { Text("Save Changes") }
+            },
+            dismissButton = { TextButton(onClick = { editTarget = null }) { Text("Cancel") } }
+        )
+    }
+
     deleteTarget?.let { target ->
         PdaConfirmDialog(
             title = "Delete Dynamic Page",
@@ -457,6 +550,7 @@ fun DynamicPageDetailScreen(
     }
     var searchQuery by remember { mutableStateOf("") }
     var showAddRecord by remember { mutableStateOf(false) }
+    var editingRecord by remember { mutableStateOf<DynamicPageRecordEntity?>(null) }
 
     val filtered = remember(records, searchQuery) {
         if (searchQuery.isBlank()) records
@@ -512,7 +606,7 @@ fun DynamicPageDetailScreen(
             } else {
                 items(items = filtered, key = { it.id }) { rec ->
                     val values = remember(rec.dataJson) { DynamicPageSchemaEngine.decodeRecordValues(rec.dataJson) }
-                    PdaCard {
+                    PdaCard(onClick = { editingRecord = rec }) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -531,13 +625,21 @@ fun DynamicPageDetailScreen(
                                     }
                                 }
                             }
-                            IconButton(
-                                onClick = {
-                                    scope.launch { container.aiAndMemoryRepository.deleteDynamicPageRecord(rec.id) }
-                                },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete record", tint = MaterialTheme.colorScheme.error)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { editingRecord = rec },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit record", tint = MaterialTheme.colorScheme.primary)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch { container.aiAndMemoryRepository.deleteDynamicPageRecord(rec.id) }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete record", tint = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
@@ -546,13 +648,23 @@ fun DynamicPageDetailScreen(
         }
     }
 
-    if (showAddRecord && schema != null) {
-        val fieldValues = remember(schema) {
+    val dialogSchema = schema
+    val activeEditRecord = editingRecord
+    if ((showAddRecord || activeEditRecord != null) && dialogSchema != null) {
+        val initialValues = remember(dialogSchema, activeEditRecord) {
+            if (activeEditRecord != null) {
+                DynamicPageSchemaEngine.decodeRecordValues(activeEditRecord.dataJson)
+            } else {
+                emptyMap()
+            }
+        }
+        val fieldValues = remember(dialogSchema, activeEditRecord) {
             mutableStateMapOf<String, String>().apply {
-                schema.fields.forEach { f ->
+                dialogSchema.fields.forEach { f ->
+                    val existingVal = initialValues[f.key]
                     put(
                         f.key,
-                        when (f.type) {
+                        existingVal ?: when (f.type) {
                             DynamicFieldType.CHECKBOX -> "false"
                             DynamicFieldType.SELECT -> f.options.firstOrNull().orEmpty()
                             else -> f.defaultValue
@@ -564,14 +676,19 @@ fun DynamicPageDetailScreen(
         var validationError by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
-            onDismissRequest = { showAddRecord = false },
-            title = { Text("Add ${page?.title ?: "Record"}") },
+            onDismissRequest = {
+                showAddRecord = false
+                editingRecord = null
+            },
+            title = {
+                Text(if (activeEditRecord != null) "Edit ${page?.title ?: "Record"}" else "Add ${page?.title ?: "Record"}")
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    schema.fields.forEach { field ->
+                    dialogSchema.fields.forEach { field ->
                         DynamicFieldInput(
                             field = field,
                             value = fieldValues[field.key].orEmpty(),
@@ -586,22 +703,34 @@ fun DynamicPageDetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        DynamicPageSchemaEngine.validateAndEncodeRecord(schema, fieldValues).fold(
+                        DynamicPageSchemaEngine.validateAndEncodeRecord(dialogSchema, fieldValues).fold(
                             onSuccess = { encoded ->
                                 scope.launch {
-                                    container.aiAndMemoryRepository.saveDynamicPageRecord(
-                                        DynamicPageRecordEntity(pageId = pageId, dataJson = encoded)
-                                    )
+                                    if (activeEditRecord != null) {
+                                        container.aiAndMemoryRepository.updateDynamicPageRecord(
+                                            activeEditRecord.copy(dataJson = encoded)
+                                        )
+                                    } else {
+                                        container.aiAndMemoryRepository.saveDynamicPageRecord(
+                                            DynamicPageRecordEntity(pageId = pageId, dataJson = encoded)
+                                        )
+                                    }
                                     showAddRecord = false
+                                    editingRecord = null
                                 }
                             },
                             onFailure = { e -> validationError = e.message }
                         )
                     },
                     modifier = Modifier.testTag("save_dynamic_record_button")
-                ) { Text("Save") }
+                ) { Text(if (activeEditRecord != null) "Update" else "Save") }
             },
-            dismissButton = { TextButton(onClick = { showAddRecord = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = {
+                    showAddRecord = false
+                    editingRecord = null
+                }) { Text("Cancel") }
+            }
         )
     }
 }

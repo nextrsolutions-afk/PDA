@@ -34,15 +34,16 @@ class ExampleRobolectricTest {
     @Test
     fun navigationAcrossFiveTabsDrawerTopBarAndControlCenters_displaysExpectedScreens() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("home_screen_list").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_privacy_badge").assertIsDisplayed()
-
-        // 1. Primary 5-tab NavigationBar
-        composeRule.onNodeWithTag("nav_assistant").performClick()
-        composeRule.waitForIdle()
+        // 1. Cold start opens blank Assistant chat directly
         composeRule.onNodeWithTag("assistant_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("assistant_incognito_chip").assertIsDisplayed()
         composeRule.onNodeWithTag("assistant_message_input").assertIsDisplayed()
+
+        // 2. Navigate across remaining 5-tab destinations
+        composeRule.onNodeWithTag("nav_home").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_screen_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_privacy_badge").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_automations").performClick()
         composeRule.waitForIdle()
@@ -57,7 +58,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("more_hub_screen").assertIsDisplayed()
 
-        // 2. Navigate to API Management from More hub
+        // 3. Navigate to API Management from More hub
         composeRule.onNodeWithTag("more_hub_screen")
             .performScrollToNode(hasTestTag("more_api_management"))
         composeRule.onNodeWithTag("more_api_management").performClick()
@@ -69,7 +70,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Cancel").performClick()
         composeRule.waitForIdle()
 
-        // 3. Back -> Privacy Center
+        // 4. Back -> Privacy Center
         composeRule.onNodeWithTag("top_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("more_hub_screen")
@@ -79,7 +80,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("privacy_center_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("master_lockdown_switch").assertIsDisplayed()
 
-        // 4. Back -> Integrations -> Back -> Help & About
+        // 5. Back -> Integrations -> Back -> Help & About
         composeRule.onNodeWithTag("top_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("more_hub_screen")
@@ -105,6 +106,8 @@ class ExampleRobolectricTest {
 
     @Test
     fun editDashboardGlobalSearchAndSettingsSearch_workEndToEnd() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_home").performClick()
         composeRule.waitForIdle()
 
         // Open Edit Dashboard via Profile Menu

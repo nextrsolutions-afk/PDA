@@ -217,6 +217,9 @@ interface AiAndMemoryDao {
     @Update
     suspend fun updateQueuedMessage(msg: QueuedMessageEntity)
 
+    @Query("UPDATE queued_messages SET status = 'PROCESSING', updatedAtMillis = :nowMillis WHERE id = :id AND status IN (:eligibleStatuses)")
+    suspend fun claimQueuedMessageForProcessing(id: Long, nowMillis: Long, eligibleStatuses: List<String>): Int
+
     @Query("DELETE FROM queued_messages WHERE id = :id")
     suspend fun deleteQueuedMessageById(id: Long)
 

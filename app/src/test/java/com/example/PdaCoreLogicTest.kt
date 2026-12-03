@@ -9,7 +9,9 @@ import com.example.core.dynamic.DynamicPageSchemaDefinition
 import com.example.core.dynamic.DynamicPageSchemaEngine
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.offline.OfflineCommandProcessor
+import com.example.data.local.entity.PermissionTier
 import com.example.data.local.entity.QueuedMessageChannel
+import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.QueuedMessageStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -200,5 +202,63 @@ class PdaCoreLogicTest {
         assertEquals("queue_message", parsed.toolProposal?.tool)
         assertEquals("TELEGRAM", parsed.toolProposal?.params?.get("channel"))
         assertFalse(parsed.visibleText.contains("<tool_call>"))
+    }
+
+    @Test
+    fun offlineMessageQueueRecovery_handlesCrashedProcessingAndBackoff() {
+        assertEquals(15_000L, OfflineMessageQueueManager.computeBackoffMillis(0))
+        assertEquals(30_000L, OfflineMessageQueueManager.computeBackoffMillis(1))
+        assertEquals(480_000L, OfflineMessageQueueManager.computeBackoffMillis(9))
+
+        // Interrupted pre-approved SMS returns to PENDING and increments retryCount
+        val crashedSms = QueuedMessageEntity(
+            id = 1L,
+            idempotencyKey = "k-sms",
+            channel = QueuedMessageChannel.SMS.name,
+            recipient = "03001112222",
+            subject = "",
+            body = "Hello",
+            scheduledAtMillis = 1000L,
+            status = QueuedMessageStatus.PROCESSING.name,
+            retryCount = 0,
+            maxRetries = 3,
+            preApproved = true,
+            requiresFinalConfirmation = false
+        )
+        val recoveredSms = OfflineMessageQueueManager.resolveCrashedProcessingMessage(crashedSms, internetAvailable = false)
+        assertEquals(QueuedMessageStatus.PENDING.name, recoveredSms.status)
+        assertEquals(1, recoveredSms.retryCount)
+
+        // Interrupted Telegram when offline moves back to WAITING_FOR_INTERNET
+        val crashedTg = crashedSms.copy(channel = QueuedMessageChannel.TELEGRAM.name)
+        val recoveredTg = OfflineMessageQueueManager.resolveCrashedProcessingMessage(crashedTg, internetAvailable = false)
+        assertEquals(QueuedMessageStatus.WAITING_FOR_INTERNET.name, recoveredTg.status)
+
+        // Interrupted message with an external API id reconciles as SENT instead of re-sending
+        val alreadyDispatched = crashedTg.copy(externalMessageId = "tg:991")
+        val reconciled = OfflineMessageQueueManager.resolveCrashedProcessingMessage(alreadyDispatched, internetAvailable = true)
+        assertEquals(QueuedMessageStatus.SENT.name, reconciled.status)
+
+        // Reaching maxRetries marks FAILED permanently
+        val exhausted = crashedSms.copy(retryCount = 2, maxRetries = 3)
+        val failed = OfflineMessageQueueManager.resolveCrashedProcessingMessage(exhausted, internetAvailable = true)
+        assertEquals(QueuedMessageStatus.FAILED.name, failed.status)
+        assertEquals(3, failed.retryCount)
+    }
+
+    @Test
+    fun controlledDevAdvisor_inspectedModulesAreValidCleanDraftsAndPermissionTiersOrdered() {
+        assertTrue(ControlledDevAdvisor.inspectedModules.size >= 4)
+        ControlledDevAdvisor.inspectedModules.forEach { mod ->
+            val prop = ControlledDevAdvisor.createAndValidateProposal(
+                targetComponent = mod.path,
+                objective = mod.summary,
+                originalSnippet = mod.sampleBefore,
+                proposedSnippet = mod.sampleAfter
+            )
+            assertEquals(DevProposalStatus.VALIDATED, prop.status)
+        }
+        assertEquals(4, PermissionTier.LEVEL_4_HIGH_IMPACT.level)
+        assertEquals(1, PermissionTier.LEVEL_1_LOCAL_ROUTINE.level)
     }
 }

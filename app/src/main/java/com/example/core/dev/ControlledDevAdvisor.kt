@@ -117,4 +117,44 @@ object ControlledDevAdvisor {
         beforeText.lines().forEach { appendLine("-$it") }
         afterText.lines().forEach { appendLine("+$it") }
     }.trimEnd()
+
+    val inspectedModules: List<DevModuleSpec> = listOf(
+        DevModuleSpec(
+            name = "OfflineCommandProcessor",
+            path = "app/src/main/java/com/example/core/offline/OfflineCommandProcessor.kt",
+            summary = "Deterministic offline English/Urdu/Roman Urdu command engine and safe math parser.",
+            sampleBefore = "val tier = \"Basic\"",
+            sampleAfter = "val tier = \"Basic (Offline Engine Ready)\""
+        ),
+        DevModuleSpec(
+            name = "OfflineMessageQueueManager",
+            path = "app/src/main/java/com/example/core/messaging/OfflineMessageQueueManager.kt",
+            summary = "Atomic Room queue claims, crash recovery, SMS sent/delivered callbacks, and connectivity replay.",
+            sampleBefore = "private const val MAX_ATTEMPTS = 5",
+            sampleAfter = "private const val MAX_ATTEMPTS = 6"
+        ),
+        DevModuleSpec(
+            name = "ExternalConnectorService",
+            path = "app/src/main/java/com/example/core/integrations/ExternalConnectorService.kt",
+            summary = "Keystore-encrypted API connectors with OAuth 2.0 refresh flow and privacy gate.",
+            sampleBefore = "val timeoutMs = 15_000",
+            sampleAfter = "val timeoutMs = 20_000"
+        ),
+        DevModuleSpec(
+            name = "DynamicPageSchema",
+            path = "app/src/main/java/com/example/core/dynamic/DynamicPageSchema.kt",
+            summary = "Level A schema validator and typed Compose record serializer (no runtime eval).",
+            sampleBefore = "val enableStatusFilter: Boolean = true",
+            sampleAfter = "val enableStatusFilter: Boolean = true"
+        )
+    )
 }
+
+@Serializable
+data class DevModuleSpec(
+    val name: String,
+    val path: String,
+    val summary: String,
+    val sampleBefore: String,
+    val sampleAfter: String
+)

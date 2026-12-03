@@ -37,6 +37,19 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.LifeModulesRepository
+import android.app.Activity
+import com.example.core.dynamic.DynamicFieldType
+import com.example.core.dynamic.DynamicPageSchemaDefinition
+import com.example.core.dynamic.DynamicPageSchemaEngine
+import com.example.core.integrations.ExternalConnectorService
+import com.example.core.integrations.OAuthCredentialBundle
+import com.example.core.messaging.OfflineMessageQueueManager
+import com.example.core.offline.OfflineCommandProcessor
+import com.example.data.local.entity.DynamicPageEntity
+import com.example.data.local.entity.DynamicPageRecordEntity
+import com.example.data.local.entity.ExternalIntegrationEntity
+import com.example.data.local.entity.IntegrationKind
+import com.example.data.local.entity.PermissionTier
 import com.example.data.repository.ProductivityRepository
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.flow.first
@@ -374,5 +387,164 @@ class PdaDatabaseAndToolTest {
         val secondId = aiRepo.enqueueMessage(msg)
         assertEquals(firstId, secondId)
         assertEquals(1, aiRepo.getQueuedMessagesSync().size)
+    }
+
+    @Test
+    fun atomicQueueClaim_andSmsSentDeliveredCallbacksTransitionStrictly() = runTest {
+        val msg = QueuedMessageEntity(
+            idempotencyKey = "sms-atomic-1",
+            channel = QueuedMessageChannel.SMS.name,
+            recipient = "03001234567",
+            subject = "",
+            body = "Test SMS",
+            scheduledAtMillis = 1000L,
+            status = QueuedMessageStatus.PENDING.name,
+            preApproved = true,
+            requiresFinalConfirmation = false
+        )
+        val id = aiRepo.enqueueMessage(msg)
+        val claimStatuses = listOf(QueuedMessageStatus.PENDING.name, QueuedMessageStatus.SCHEDULED.name)
+        assertTrue(aiRepo.claimQueuedMessageForProcessing(id, claimStatuses))
+        // Second claim while PROCESSING must fail atomically to block duplicate send
+        assertFalse(aiRepo.claimQueuedMessageForProcessing(id, claimStatuses))
+        assertEquals(QueuedMessageStatus.PROCESSING.name, aiRepo.getQueuedMessageById(id)?.status)
+
+        val queueMgr = OfflineMessageQueueManager(context, aiRepo, prefsRepo, keystore)
+        queueMgr.handleSmsSentCallback(id, Activity.RESULT_OK)
+        assertEquals(QueuedMessageStatus.SENT.name, aiRepo.getQueuedMessageById(id)?.status)
+
+        queueMgr.handleSmsDeliveredCallback(id, Activity.RESULT_OK)
+        assertEquals(QueuedMessageStatus.DELIVERED.name, aiRepo.getQueuedMessageById(id)?.status)
+    }
+
+    @Test
+    fun offlineCommandProcessor_executesEnglishAndRomanUrduCommandsAgainstRoom() = runTest {
+        val processor = OfflineCommandProcessor(prodRepo, aiRepo, prefsRepo)
+
+        val taskRes = processor.process("Naya kaam kal ke liye: Pay electricity bill")
+        assertTrue(taskRes.handled)
+        assertEquals("TASKS", taskRes.category)
+        assertTrue(prodRepo.tasks.first().any { it.title == "Pay electricity bill" })
+
+        val noteRes = processor.process("Note likho: Backup completed safely")
+        assertTrue(noteRes.handled)
+        assertTrue(prodRepo.notes.first().any { it.content == "Backup completed safely" })
+
+        val mathRes = processor.process("Hisab 250 * 4")
+        assertTrue(mathRes.handled)
+        assertTrue(mathRes.reply.contains("1000.0"))
+
+        val searchRes = processor.process("Talash electricity")
+        assertTrue(searchRes.handled)
+        assertTrue(searchRes.reply.contains("Pay electricity bill"))
+    }
+
+    @Test
+    fun dynamicPageUpdate_preservesExistingChildRecords() = runTest {
+        val initialSchema = DynamicPageSchemaDefinition(
+            fields = DynamicPageSchemaEngine.parseShorthandFields("Item:TEXT|Cost:NUMBER")
+        )
+        val pageId = aiRepo.saveDynamicPage(
+            DynamicPageEntity(
+                slug = "warranty_vault",
+                title = "Warranty Vault",
+                description = "Track receipts",
+                schemaJson = DynamicPageSchemaEngine.encodeSchema(initialSchema)
+            )
+        )
+        val recId = aiRepo.saveDynamicPageRecord(
+            DynamicPageRecordEntity(pageId = pageId, dataJson = """{"item":"Router","cost":"12000"}""")
+        )
+        val loadedPage = aiRepo.getDynamicPageById(pageId)!!
+        aiRepo.updateDynamicPage(loadedPage.copy(title = "Home Warranty Vault"))
+
+        val recordsAfterEdit = aiRepo.observeDynamicPageRecords(pageId).first()
+        assertEquals(1, recordsAfterEdit.size)
+        assertEquals(recId, recordsAfterEdit.first().id)
+        assertEquals("Home Warranty Vault", aiRepo.getDynamicPageById(pageId)?.title)
+
+        // Level 4 policy must remain locked non-autonomous
+        val policies = aiRepo.ensureDefaultPermissionPolicies()
+        val level4 = policies.first { it.tier == PermissionTier.LEVEL_4_HIGH_IMPACT.name }
+        assertFalse(level4.allowAutonomous)
+    }
+
+    @Test
+    fun externalConnectorService_refreshesExpiredOAuthTokenAndRunsRealEndpoints() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/oauth/token") { ex ->
+                val resp = """{"access_token":"fresh-access-token","token_type":"Bearer"}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.createContext("/gmail/profile") { ex ->
+                val auth = ex.requestHeaders.getFirst("Authorization").orEmpty()
+                if (auth == "Bearer fresh-access-token") {
+                    val resp = """{"emailAddress":"user@example.com"}""".toByteArray()
+                    ex.sendResponseHeaders(200, resp.size.toLong())
+                    ex.responseBody.use { it.write(resp) }
+                } else {
+                    val resp = """{"error":"expired"}""".toByteArray()
+                    ex.sendResponseHeaders(401, resp.size.toLong())
+                    ex.responseBody.use { it.write(resp) }
+                }
+            }
+            server.createContext("/botsecret123/getMe") { ex ->
+                val resp = """{"ok":true,"result":{"username":"pda_test_bot"}}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val connector = ExternalConnectorService(aiRepo, prefsRepo, keystore)
+
+            // 1. OAuth 401 -> refresh -> 200 retry flow
+            val oauthSlot = KeystoreCryptoManager.integrationSlot(9001L)
+            connector.saveCredentialBundle(
+                oauthSlot,
+                OAuthCredentialBundle(
+                    accessToken = "stale-token",
+                    refreshToken = "refresh-xyz",
+                    clientId = "pda-client",
+                    tokenEndpoint = "http://127.0.0.1:$port/oauth/token"
+                )
+            )
+            val gmailId = aiRepo.saveExternalIntegration(
+                ExternalIntegrationEntity(
+                    name = "Gmail Test",
+                    integrationType = IntegrationKind.GMAIL_API.name,
+                    baseUrl = "http://127.0.0.1:$port/gmail/profile",
+                    accountIdentifier = "user@example.com",
+                    secretSlot = oauthSlot
+                )
+            )
+            val gmailEntity = aiRepo.getExternalIntegrationsSync().first { it.id == gmailId }
+            val gmailRes = connector.testConnection(gmailEntity)
+            assertTrue(gmailRes.success)
+            assertTrue(gmailRes.message.contains("refresh"))
+            assertEquals("fresh-access-token", connector.readCredentialBundle(oauthSlot).accessToken)
+
+            // 2. Telegram getMe real endpoint
+            val tgSlot = KeystoreCryptoManager.integrationSlot(9002L)
+            connector.saveCredentialBundle(tgSlot, OAuthCredentialBundle(accessToken = "secret123"))
+            val tgId = aiRepo.saveExternalIntegration(
+                ExternalIntegrationEntity(
+                    name = "TG Test",
+                    integrationType = IntegrationKind.TELEGRAM_BOT.name,
+                    baseUrl = "http://127.0.0.1:$port",
+                    accountIdentifier = "@pda_test_bot",
+                    secretSlot = tgSlot
+                )
+            )
+            val tgEntity = aiRepo.getExternalIntegrationsSync().first { it.id == tgId }
+            val tgRes = connector.testConnection(tgEntity)
+            assertTrue(tgRes.success)
+            assertTrue(tgRes.payloadPreview.contains("pda_test_bot"))
+        } finally {
+            server.stop(0)
+        }
     }
 }

@@ -282,6 +282,8 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     }
     suspend fun updateQueuedMessage(message: QueuedMessageEntity) =
         dao.updateQueuedMessage(message.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun claimQueuedMessageForProcessing(id: Long, eligibleStatuses: List<String>): Boolean =
+        dao.claimQueuedMessageForProcessing(id, System.currentTimeMillis(), eligibleStatuses) == 1
     suspend fun deleteQueuedMessage(id: Long) = dao.deleteQueuedMessageById(id)
 
     // Dynamic Pages (Level A)
@@ -290,11 +292,15 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     suspend fun getDynamicPageBySlug(slug: String): DynamicPageEntity? = dao.getDynamicPageBySlug(slug)
     suspend fun saveDynamicPage(page: DynamicPageEntity): Long =
         dao.insertDynamicPage(page.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun updateDynamicPage(page: DynamicPageEntity) =
+        dao.updateDynamicPage(page.copy(updatedAtMillis = System.currentTimeMillis()))
     suspend fun deleteDynamicPage(id: Long) = dao.deleteDynamicPageById(id)
     fun observeDynamicPageRecords(pageId: Long): Flow<List<DynamicPageRecordEntity>> =
         dao.observeDynamicPageRecords(pageId)
     suspend fun saveDynamicPageRecord(record: DynamicPageRecordEntity): Long =
         dao.insertDynamicPageRecord(record.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun updateDynamicPageRecord(record: DynamicPageRecordEntity) =
+        dao.updateDynamicPageRecord(record.copy(updatedAtMillis = System.currentTimeMillis()))
     suspend fun deleteDynamicPageRecord(id: Long) = dao.deleteDynamicPageRecordById(id)
 
     // Permission Policies (4-tier authorization center)
