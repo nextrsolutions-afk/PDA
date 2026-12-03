@@ -33,11 +33,16 @@ import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Outbox
 import androidx.compose.material.icons.rounded.PermDeviceInformation
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Schema
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -95,6 +100,12 @@ fun MoreHubScreen(
     )
 
     val intelligenceModules = listOf(
+        MoreModuleItem("Multi-Agent Control Center", "10 specialized agents, A2A handoffs & tool scopes", Icons.Rounded.AccountTree, PdaRoute.Agents, "more_agents"),
+        MoreModuleItem("Universal Workflow Engine", "Notification triggers, multi-step pipelines & retries", Icons.Rounded.Schema, PdaRoute.Workflows, "more_workflows"),
+        MoreModuleItem("Digital Twin & Briefing", "Daily intelligence briefing, predictive insights & project scopes", Icons.Rounded.Person, PdaRoute.Personalization, "more_personalization"),
+        MoreModuleItem("Voice Agent & History", "Two-button speech modes, wake disclosure & session log", Icons.Rounded.Mic, PdaRoute.Voice, "more_voice"),
+        MoreModuleItem("Biometric & Owner Shield Lock", "Passphrase, Android BiometricPrompt, modes & security log", Icons.Rounded.Lock, PdaRoute.Security, "more_security"),
+        MoreModuleItem("Self-Audit & Recovery", "Database, provider health checks & safe repair tools", Icons.Rounded.HealthAndSafety, PdaRoute.SelfAudit, "more_self_audit"),
         MoreModuleItem("Offline System & Local AI", "Offline capability matrix, command runner & device check", Icons.Rounded.CloudOff, PdaRoute.OfflineSystem, "more_offline_system"),
         MoreModuleItem("Offline Message Queue", "Queued SMS, Telegram, Email, Webhook & WhatsApp drafts", Icons.Rounded.Outbox, PdaRoute.OfflineMessageQueue, "more_message_queue"),
         MoreModuleItem("Phone Control Services", "Accessibility, Notification Reader, MediaProjection & Hello PDA", Icons.Rounded.AccessibilityNew, PdaRoute.PhoneControl, "more_phone_control"),
@@ -103,8 +114,8 @@ fun MoreHubScreen(
         MoreModuleItem("Permissions Center", "4-tier execution governance & autonomy rules", Icons.Rounded.Shield, PdaRoute.PermissionsCenter, "more_permissions_center"),
         MoreModuleItem("Controlled Dev (Level B)", "Rule-checked patch proposals & unified diff export", Icons.Rounded.Code, PdaRoute.ControlledDev, "more_controlled_dev"),
         MoreModuleItem("Privacy & Security Center", "Private mode, PII redaction, lockdown & logs", Icons.Rounded.Lock, PdaRoute.PrivacyCenter, "more_privacy_center"),
-        MoreModuleItem("Personal Memory", "User-approved facts, sensitive flag & review", Icons.Rounded.Memory, PdaRoute.Memory, "more_memory"),
-        MoreModuleItem("Knowledge Base & Research", "PDF/text document Q&A & verifiable web search", Icons.Rounded.Search, PdaRoute.Research, "more_research"),
+        MoreModuleItem("Personal Memory", "User-approved facts, conflicts, revision log & 11 categories", Icons.Rounded.Memory, PdaRoute.Memory, "more_memory"),
+        MoreModuleItem("Knowledge Base & Research", "PDF/text document Q&A & source-verified web search", Icons.Rounded.Search, PdaRoute.Research, "more_research"),
         MoreModuleItem("Agent Action Log", "Approval history & autonomous tool audit", Icons.Rounded.FactCheck, PdaRoute.AuditLog, "more_audit"),
         MoreModuleItem("Integrations & Device Tools", "Plugin catalog, GitHub, Telegram, webhooks & intents", Icons.Rounded.PermDeviceInformation, PdaRoute.Integrations, "more_integrations"),
         MoreModuleItem("Settings & Backup", "Themes, accent, Keystore keys & JSON backup", Icons.Rounded.Settings, PdaRoute.Settings, "more_settings"),

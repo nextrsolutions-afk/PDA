@@ -3,6 +3,12 @@ package com.example.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.intelligence.DailyBriefingPacket
+import com.example.core.intelligence.PredictiveAndDailyEngine
+import com.example.core.intelligence.PredictiveInsight
+import com.example.core.security.BiometricAppLockManager
+import com.example.core.security.LockSessionState
+import com.example.data.local.entity.ActionAuditEntity
 import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.AutomationRunLogEntity
@@ -16,6 +22,7 @@ import com.example.data.local.entity.ProjectStatus
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.ReminderStatus
 import com.example.data.local.entity.TaskEntity
+import com.example.data.local.entity.WorkflowEntity
 import com.example.data.preferences.DashboardWidgetConfig
 import com.example.data.preferences.DashboardWidgetId
 import com.example.data.preferences.UserPreferences
@@ -24,10 +31,12 @@ import com.example.data.preferences.WidgetSize
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.FinanceSummary
 import com.example.data.repository.LifeModulesRepository
+import com.example.data.repository.PdaOsRepository
 import com.example.data.repository.ProductivityRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -50,14 +59,18 @@ data class HomeDashboardUiState(
     val recentConversation: ConversationEntity? = null,
     val automationRules: List<AutomationRuleEntity> = emptyList(),
     val recentAutomationLogs: List<AutomationRunLogEntity> = emptyList(),
-    val activeProviderLabel: String = "Gemini (Firebase AI Logic)"
+    val activeProviderLabel: String = "Gemini (Firebase AI Logic)",
+    val predictiveInsights: List<PredictiveInsight> = emptyList(),
+    val dailyBriefing: DailyBriefingPacket? = null
 )
 
 class HomeViewModel(
     private val preferencesRepo: UserPreferencesRepository,
     private val productivityRepo: ProductivityRepository,
     private val lifeModulesRepo: LifeModulesRepository,
-    private val aiMemoryRepo: AiAndMemoryRepository
+    private val aiMemoryRepo: AiAndMemoryRepository,
+    private val osRepo: PdaOsRepository? = null,
+    private val lockManager: BiometricAppLockManager? = null
 ) : ViewModel() {
 
     private val coreProdFlow = combine(
@@ -90,12 +103,29 @@ class HomeViewModel(
         IntelligenceBundle(convs, rules, providers, runLogs, notes)
     }
 
+    private val osIntelligenceFlow = combine(
+        osRepo?.workflows ?: flowOf(emptyList()),
+        aiMemoryRepo.auditLogs,
+        lifeModulesRepo.budgets,
+        lockManager?.sessionState ?: flowOf(LockSessionState())
+    ) { workflows: List<WorkflowEntity>,
+        audits: List<ActionAuditEntity>,
+        budgets: List<com.example.data.local.entity.FinanceBudgetEntity>,
+        lockState: LockSessionState ->
+        OsIntelligenceBundle(workflows, audits, budgets, lockState)
+    }
+
     val uiState: StateFlow<HomeDashboardUiState> = combine(
         preferencesRepo.preferencesFlow,
         coreProdFlow,
         extraDataFlow,
-        intelligenceFlow
-    ) { prefs, prod, extra, intel ->
+        intelligenceFlow,
+        osIntelligenceFlow
+    ) { prefs: UserPreferences,
+        prod: CoreProdBundle,
+        extra: ExtraDataBundle,
+        intel: IntelligenceBundle,
+        osIntel: OsIntelligenceBundle ->
         val todayEpoch = LocalDate.now().toEpochDay()
         val weekStart = todayEpoch - 6
         val todayTasks = prod.tasks.filter {
@@ -121,6 +151,28 @@ class HomeViewModel(
             chosen?.let { "${it.name} (${it.modelName})" } ?: "Gemini (Firebase AI Logic)"
         }
 
+        val insights = PredictiveAndDailyEngine.analyzeLocalWorkspace(
+            tasks = prod.tasks,
+            events = prod.events,
+            goals = prod.goals,
+            projects = extra.projects,
+            automations = intel.automationRules,
+            workflows = osIntel.workflows,
+            pendingAudits = osIntel.audits,
+            transactions = extra.transactions,
+            budgets = osIntel.budgets,
+            todayEpochDay = todayEpoch
+        )
+        val briefing = PredictiveAndDailyEngine.buildDailyBriefing(
+            prefs = prefs,
+            lockSession = osIntel.lockState,
+            tasks = prod.tasks,
+            events = prod.events,
+            reminders = prod.reminders,
+            insights = insights,
+            todayEpochDay = todayEpoch
+        )
+
         HomeDashboardUiState(
             preferences = prefs,
             todayTasks = todayTasks,
@@ -139,7 +191,9 @@ class HomeViewModel(
             recentConversation = intel.conversations.firstOrNull(),
             automationRules = intel.automationRules,
             recentAutomationLogs = intel.runLogs.take(5),
-            activeProviderLabel = activeProviderLabel
+            activeProviderLabel = activeProviderLabel,
+            predictiveInsights = insights,
+            dailyBriefing = briefing
         )
     }.stateIn(
         scope = viewModelScope,
@@ -288,14 +342,23 @@ class HomeViewModel(
         val notes: List<NoteEntity>
     )
 
+    private data class OsIntelligenceBundle(
+        val workflows: List<WorkflowEntity>,
+        val audits: List<ActionAuditEntity>,
+        val budgets: List<com.example.data.local.entity.FinanceBudgetEntity>,
+        val lockState: LockSessionState
+    )
+
     class Factory(
         private val preferencesRepo: UserPreferencesRepository,
         private val productivityRepo: ProductivityRepository,
         private val lifeModulesRepo: LifeModulesRepository,
-        private val aiMemoryRepo: AiAndMemoryRepository
+        private val aiMemoryRepo: AiAndMemoryRepository,
+        private val osRepo: PdaOsRepository? = null,
+        private val lockManager: BiometricAppLockManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            HomeViewModel(preferencesRepo, productivityRepo, lifeModulesRepo, aiMemoryRepo) as T
+            HomeViewModel(preferencesRepo, productivityRepo, lifeModulesRepo, aiMemoryRepo, osRepo, lockManager) as T
     }
 }

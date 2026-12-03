@@ -10,16 +10,23 @@ import androidx.core.content.ContextCompat
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiProvider
 import com.example.core.ai.AiRouter
+import com.example.core.ai.MultiAgentOrchestrator
+import com.example.core.ai.PdaIntelligenceCore
 import com.example.core.ai.RealSearchProvider
 import com.example.core.ai.SearchProvider
+import com.example.core.audit.SelfAuditRecoveryEngine
 import com.example.core.automation.AutomationEngine
+import com.example.core.automation.UniversalWorkflowEngine
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.device.PdaDeviceServiceBridge
 import com.example.core.focus.FocusModeManager
 import com.example.core.integrations.ExternalConnectorService
+import com.example.core.memory.AdaptiveContextEngine
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.notifications.ReminderNotificationHelper
 import com.example.core.notifications.ReminderScheduler
 import com.example.core.offline.OfflineCommandProcessor
+import com.example.core.security.BiometricAppLockManager
 import com.example.core.security.KeystoreCryptoManager
 import com.example.core.voice.HelloPdaWakeService
 import com.example.core.voice.VoiceController
@@ -28,6 +35,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.LifeModulesRepository
+import com.example.data.repository.PdaOsRepository
 import com.example.data.repository.ProductivityRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,8 +62,33 @@ class PdaAppContainer(context: Context) {
     val aiAndMemoryRepository: AiAndMemoryRepository by lazy {
         AiAndMemoryRepository(database.aiAndMemoryDao())
     }
+    val pdaOsRepository: PdaOsRepository by lazy {
+        PdaOsRepository(database.pdaOsDao())
+    }
     val backupRepository: BackupRepository by lazy {
         BackupRepository(database)
+    }
+
+    val biometricAppLockManager: BiometricAppLockManager by lazy {
+        BiometricAppLockManager(appContext, preferencesRepository, pdaOsRepository)
+    }
+
+    val adaptiveContextEngine: AdaptiveContextEngine by lazy {
+        AdaptiveContextEngine(aiAndMemoryRepository, pdaOsRepository, preferencesRepository)
+    }
+
+    val multiAgentOrchestrator: MultiAgentOrchestrator by lazy {
+        MultiAgentOrchestrator(pdaOsRepository)
+    }
+
+    val pdaIntelligenceCore: PdaIntelligenceCore by lazy {
+        PdaIntelligenceCore(
+            preferencesRepo = preferencesRepository,
+            osRepo = pdaOsRepository,
+            contextEngine = adaptiveContextEngine,
+            orchestrator = multiAgentOrchestrator,
+            lockManager = biometricAppLockManager
+        )
     }
 
     val focusModeManager: FocusModeManager by lazy {
@@ -105,6 +138,29 @@ class PdaAppContainer(context: Context) {
         )
     }
 
+    val workflowEngine: UniversalWorkflowEngine by lazy {
+        UniversalWorkflowEngine(
+            context = appContext,
+            osRepo = pdaOsRepository,
+            productivityRepo = productivityRepository,
+            preferencesRepo = preferencesRepository,
+            reminderScheduler = reminderScheduler,
+            orchestrator = multiAgentOrchestrator
+        )
+    }
+
+    val selfAuditRecoveryEngine: SelfAuditRecoveryEngine by lazy {
+        SelfAuditRecoveryEngine(
+            context = appContext,
+            database = database,
+            aiMemoryRepo = aiAndMemoryRepository,
+            osRepo = pdaOsRepository,
+            productivityRepo = productivityRepository,
+            preferencesRepo = preferencesRepository,
+            keystoreCrypto = keystoreCryptoManager
+        )
+    }
+
     val externalConnectorService: ExternalConnectorService by lazy {
         ExternalConnectorService(
             aiMemoryRepo = aiAndMemoryRepository,
@@ -142,6 +198,8 @@ class PdaApplication : Application() {
         appScope.launch {
             container.aiAndMemoryRepository.ensureDefaultAiProvider()
             container.aiAndMemoryRepository.ensureDefaultPermissionPolicies()
+            container.biometricAppLockManager.initializeLockOnStartup()
+            container.multiAgentOrchestrator.ensureDefaultProfiles()
             container.focusModeManager.recoverExpiredSessionOnStartup()
             container.offlineMessageQueueManager.recoverPendingAfterRestart(staleProcessingAgeMs = 60_000L)
             val prefs = container.preferencesRepository.preferencesFlow.first()
@@ -149,6 +207,13 @@ class PdaApplication : Application() {
                 ContextCompat.checkSelfPermission(this@PdaApplication, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             ) {
                 runCatching { HelloPdaWakeService.start(this@PdaApplication) }
+            }
+        }
+        appScope.launch {
+            PdaDeviceServiceBridge.notificationEvents.collect { notification ->
+                runCatching {
+                    container.workflowEngine.onDeviceNotificationReceived(notification)
+                }
             }
         }
         runCatching {

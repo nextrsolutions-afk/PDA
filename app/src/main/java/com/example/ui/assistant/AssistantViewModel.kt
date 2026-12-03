@@ -15,7 +15,9 @@ import com.example.core.ai.AiTaskKind
 import com.example.core.ai.AssistantReplyParser
 import com.example.core.ai.ChatAttachment
 import com.example.core.ai.ChatAttachmentCodec
+import com.example.core.ai.CorePreparationResult
 import com.example.core.ai.FirebaseGeminiAiProvider
+import com.example.core.ai.PdaIntelligenceCore
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
 import com.example.core.device.DeviceIntegrationManager
@@ -38,11 +40,13 @@ import com.example.data.local.entity.KnowledgeDocumentEntity
 import com.example.data.local.entity.MemoryCategory
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.ReminderStatus
+import com.example.data.local.entity.VoiceSessionEntity
 import com.example.data.preferences.AssistantLanguage
 import com.example.data.preferences.UserPreferences
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.LifeModulesRepository
+import com.example.data.repository.PdaOsRepository
 import com.example.data.repository.ProductivityRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -144,7 +148,9 @@ class AssistantViewModel(
     val voiceController: VoiceController,
     private val offlineCommandProcessor: OfflineCommandProcessor? = null,
     private val keystoreCrypto: KeystoreCryptoManager? = null,
-    private val deviceManager: DeviceIntegrationManager? = null
+    private val deviceManager: DeviceIntegrationManager? = null,
+    private val intelligenceCore: PdaIntelligenceCore? = null,
+    private val osRepo: PdaOsRepository? = null
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -1110,12 +1116,34 @@ class AssistantViewModel(
                 }
 
                 val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
-                if ((prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted()) &&
-                    offlineCommandProcessor != null
-                ) {
+                val willUseExternalAi = !(prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted())
+                val corePrep = intelligenceCore?.preparePromptExecution(
+                    userQuery = effectivePrompt,
+                    forExternalAi = willUseExternalAi
+                )
+                if (corePrep is CorePreparationResult.BlockedByShield) {
+                    appendAssistantMessage(temporary, convId, corePrep.neutralMessage, null, "", "Owner Privacy Shield")
+                    _generationState.value = GenerationUiState.Idle
+                    if (speakResponse || prefs.ttsEnabled || _voiceConversationActive.value) {
+                        speakWithVoiceConversationContinuation(corePrep.neutralMessage, prefs)
+                    }
+                    return@launch
+                }
+
+                if (!willUseExternalAi && offlineCommandProcessor != null) {
                     val offlineResult = offlineCommandProcessor.process(effectivePrompt)
                     val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
                     appendAssistantMessage(temporary, convId, offlineText, null, "", "Offline System")
+                    if (speakResponse || _voiceConversationActive.value) {
+                        osRepo?.recordVoiceSession(
+                            VoiceSessionEntity(
+                                transcript = effectivePrompt,
+                                replySummary = offlineResult.reply.take(240),
+                                languageCode = (corePrep as? CorePreparationResult.Ready)?.contextPacket?.resolvedLanguage?.name ?: prefs.language.name,
+                                mode = if (_voiceConversationActive.value) "CONTINUOUS" else "VOICE_PROMPT"
+                            )
+                        )
+                    }
                     _generationState.value = GenerationUiState.Idle
                     if (speakResponse || prefs.ttsEnabled || _voiceConversationActive.value) {
                         speakWithVoiceConversationContinuation(offlineResult.reply, prefs)
@@ -1133,7 +1161,8 @@ class AssistantViewModel(
                     temporary = temporary,
                     preferredProviderId = preferredProviderId,
                     preferredModelName = preferredModelName,
-                    attachments = pendingAttachments
+                    attachments = pendingAttachments,
+                    coreReady = corePrep as? CorePreparationResult.Ready
                 )
 
                 if (loopOutcome == null) {
@@ -1152,6 +1181,16 @@ class AssistantViewModel(
                     agentTraceJson = traceJson,
                     providerMeta = providerMeta
                 )
+                if (speakResponse || _voiceConversationActive.value) {
+                    osRepo?.recordVoiceSession(
+                        VoiceSessionEntity(
+                            transcript = effectivePrompt,
+                            replySummary = parsed.visibleText.take(240),
+                            languageCode = (corePrep as? CorePreparationResult.Ready)?.contextPacket?.resolvedLanguage?.name ?: prefs.language.name,
+                            mode = if (_voiceConversationActive.value) "CONTINUOUS" else "VOICE_PROMPT"
+                        )
+                    )
+                }
 
                 handlePostReplyProposals(assistantMsgId, parsed.toolProposals, prefs)
 
@@ -1210,10 +1249,15 @@ class AssistantViewModel(
         temporary: Boolean,
         preferredProviderId: Long?,
         preferredModelName: String?,
-        attachments: List<ChatAttachment>
+        attachments: List<ChatAttachment>,
+        coreReady: CorePreparationResult.Ready? = null
     ): AgentLoopOutcome? {
         val taskKind = resolveTaskKind(prompt, prefs, preferredProviderId)
-        val systemContext = buildSystemPrompt(prefs, temporary, prompt)
+        val systemContext = if (coreReady != null) {
+            coreReady.systemInstructionText + "\n\n" + buildSystemPrompt(prefs, temporary, prompt)
+        } else {
+            buildSystemPrompt(prefs, temporary, prompt)
+        }
         val stepLogs = mutableListOf<AgentStepLog>()
         val seenSignatures = mutableSetOf<String>()
         val observationBuffer = StringBuilder()
@@ -1845,7 +1889,9 @@ class AssistantViewModel(
         private val voiceController: VoiceController,
         private val offlineCommandProcessor: OfflineCommandProcessor? = null,
         private val keystoreCrypto: KeystoreCryptoManager? = null,
-        private val deviceManager: DeviceIntegrationManager? = null
+        private val deviceManager: DeviceIntegrationManager? = null,
+        private val intelligenceCore: PdaIntelligenceCore? = null,
+        private val osRepo: PdaOsRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1860,7 +1906,9 @@ class AssistantViewModel(
                 voiceController,
                 offlineCommandProcessor,
                 keystoreCrypto,
-                deviceManager
+                deviceManager,
+                intelligenceCore,
+                osRepo
             ) as T
     }
 

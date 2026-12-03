@@ -44,6 +44,12 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Outbox
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Schema
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
@@ -99,6 +105,10 @@ private val drawerSections = listOf(
         title = "WORKSPACE",
         items = listOf(
             DrawerNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, "drawer_automations"),
+            DrawerNavItem(PdaRoute.Workflows, "Universal Workflows", Icons.Rounded.Schema, "drawer_workflows"),
+            DrawerNavItem(PdaRoute.Agents, "Multi-Agent Center", Icons.Rounded.AccountTree, "drawer_agents"),
+            DrawerNavItem(PdaRoute.Personalization, "Digital Twin & Briefing", Icons.Rounded.Person, "drawer_personalization"),
+            DrawerNavItem(PdaRoute.Voice, "Voice Agent", Icons.Rounded.Mic, "drawer_voice"),
             DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
             DrawerNavItem(PdaRoute.DynamicPages, "Dynamic Pages", Icons.Rounded.DynamicFeed, "drawer_dynamic_pages"),
             DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
@@ -136,6 +146,8 @@ private val drawerSections = listOf(
             DrawerNavItem(PdaRoute.ToolManagement, "Agent Tools", Icons.Rounded.Build, "drawer_tool_management"),
             DrawerNavItem(PdaRoute.PermissionsCenter, "Permissions Center", Icons.Rounded.Shield, "drawer_permissions_center"),
             DrawerNavItem(PdaRoute.ControlledDev, "Controlled Dev", Icons.Rounded.Code, "drawer_controlled_dev"),
+            DrawerNavItem(PdaRoute.Security, "Biometric & Shield Lock", Icons.Rounded.Lock, "drawer_security"),
+            DrawerNavItem(PdaRoute.SelfAudit, "Self-Audit & Recovery", Icons.Rounded.HealthAndSafety, "drawer_self_audit"),
             DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Security", Icons.Rounded.Security, "drawer_privacy"),
             DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings"),
             DrawerNavItem(PdaRoute.HelpAbout, "Help & About", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")

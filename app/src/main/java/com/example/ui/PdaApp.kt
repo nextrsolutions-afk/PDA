@@ -75,8 +75,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.PdaAppContainer
+import com.example.ui.agents.AgentControlCenterScreen
 import com.example.ui.assistant.AssistantScreen
 import com.example.ui.assistant.AssistantViewModel
+import com.example.ui.audit.SelfAuditScreen
 import com.example.ui.automation.AutomationScreen
 import com.example.ui.automation.AutomationViewModel
 import com.example.ui.features.ControlledDevScreen
@@ -99,6 +101,7 @@ import com.example.ui.modules.ProjectsScreen
 import com.example.ui.navigation.PdaDrawerContent
 import com.example.ui.navigation.PdaEmblem
 import com.example.ui.navigation.PdaRoute
+import com.example.ui.personalization.PersonalizationScreen
 import com.example.ui.productivity.GoalsScreen
 import com.example.ui.productivity.HabitsScreen
 import com.example.ui.productivity.NotesScreen
@@ -106,6 +109,8 @@ import com.example.ui.productivity.PlannerScreen
 import com.example.ui.productivity.ProductivityViewModel
 import com.example.ui.productivity.RemindersScreen
 import com.example.ui.productivity.TasksScreen
+import com.example.ui.security.PdaAppLockOverlay
+import com.example.ui.security.SecurityCenterScreen
 import com.example.ui.settings.AgentAuditLogScreen
 import com.example.ui.settings.ApiManagementScreen
 import com.example.ui.settings.DeviceIntegrationsScreen
@@ -120,6 +125,9 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.ToolManagementScreen
 import com.example.ui.theme.PdaSpacing
 import com.example.ui.theme.PdaTheme
+import com.example.ui.voice.VoiceAgentScreen
+import com.example.ui.workflows.WorkflowsScreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private data class TopLevelNavItem(
@@ -149,12 +157,23 @@ fun PdaApp(
         initialValue = com.example.data.preferences.UserPreferences()
     )
 
+    val lockState by container.biometricAppLockManager.sessionState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(prefs.appLockEnabled, prefs.autoLockTimeoutSeconds) {
+        while (true) {
+            delay(5_000L)
+            container.biometricAppLockManager.evaluateBackgroundAndTimeout(prefs)
+        }
+    }
+
     val homeViewModel: HomeViewModel = viewModel(
         factory = HomeViewModel.Factory(
             container.preferencesRepository,
             container.productivityRepository,
             container.lifeModulesRepository,
-            container.aiAndMemoryRepository
+            container.aiAndMemoryRepository,
+            container.pdaOsRepository,
+            container.biometricAppLockManager
         )
     )
     val assistantViewModel: AssistantViewModel = viewModel(
@@ -169,7 +188,9 @@ fun PdaApp(
             voiceController = container.voiceController,
             offlineCommandProcessor = container.offlineCommandProcessor,
             keystoreCrypto = container.keystoreCryptoManager,
-            deviceManager = container.deviceManager
+            deviceManager = container.deviceManager,
+            intelligenceCore = container.pdaIntelligenceCore,
+            osRepo = container.pdaOsRepository
         )
     )
     val productivityViewModel: ProductivityViewModel = viewModel(
@@ -185,7 +206,8 @@ fun PdaApp(
             container.lifeModulesRepository,
             container.productivityRepository,
             container.preferencesRepository,
-            container.aiProvider
+            container.aiProvider,
+            container.pdaOsRepository
         )
     )
     val settingsViewModel: KnowledgeAndSettingsViewModel = viewModel(
@@ -196,7 +218,9 @@ fun PdaApp(
             container.keystoreCryptoManager,
             container.backupRepository,
             container.aiProvider,
-            container.externalConnectorService
+            container.externalConnectorService,
+            container.adaptiveContextEngine,
+            container.biometricAppLockManager
         )
     )
     val privacyAndApiViewModel: PrivacyAndApiViewModel = viewModel(
@@ -274,6 +298,12 @@ fun PdaApp(
             currentDestination.hasRoute<PdaRoute.PhoneControl>() -> "Phone Control"
             currentDestination.hasRoute<PdaRoute.PermissionsCenter>() -> "Permissions Center"
             currentDestination.hasRoute<PdaRoute.ToolManagement>() -> "Agent Tools"
+            currentDestination.hasRoute<PdaRoute.Security>() -> "Biometric & Owner Shield"
+            currentDestination.hasRoute<PdaRoute.Agents>() -> "Multi-Agent Control"
+            currentDestination.hasRoute<PdaRoute.Workflows>() -> "Universal Workflows"
+            currentDestination.hasRoute<PdaRoute.Personalization>() -> "Digital Twin & Briefing"
+            currentDestination.hasRoute<PdaRoute.Voice>() -> "Voice Agent"
+            currentDestination.hasRoute<PdaRoute.SelfAudit>() -> "Self-Audit & Recovery"
             else -> "PDA"
         }
 
@@ -314,8 +344,9 @@ fun PdaApp(
             navigateTopLevel(PdaRoute.Assistant)
         }
 
-        ModalNavigationDrawer(
-            drawerState = drawerState,
+        Box(modifier = Modifier.fillMaxSize()) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
             drawerContent = {
                 PdaDrawerContent(
                     currentDestination = currentDestination,
@@ -768,10 +799,61 @@ fun PdaApp(
                                         onNavigate = navigateAny
                                     )
                                 }
+                                composable<PdaRoute.Security> {
+                                    SecurityCenterScreen(
+                                        prefsRepo = container.preferencesRepository,
+                                        osRepo = container.pdaOsRepository,
+                                        lockManager = container.biometricAppLockManager
+                                    )
+                                }
+                                composable<PdaRoute.Agents> {
+                                    AgentControlCenterScreen(
+                                        osRepo = container.pdaOsRepository,
+                                        orchestrator = container.multiAgentOrchestrator
+                                    )
+                                }
+                                composable<PdaRoute.Workflows> {
+                                    WorkflowsScreen(
+                                        osRepo = container.pdaOsRepository,
+                                        prefsRepo = container.preferencesRepository,
+                                        workflowEngine = container.workflowEngine
+                                    )
+                                }
+                                composable<PdaRoute.Personalization> {
+                                    PersonalizationScreen(
+                                        prefsRepo = container.preferencesRepository,
+                                        aiMemoryRepo = container.aiAndMemoryRepository,
+                                        osRepo = container.pdaOsRepository,
+                                        productivityRepo = container.productivityRepository,
+                                        lifeRepo = container.lifeModulesRepository,
+                                        lockManager = container.biometricAppLockManager
+                                    )
+                                }
+                                composable<PdaRoute.Voice> {
+                                    VoiceAgentScreen(
+                                        prefsRepo = container.preferencesRepository,
+                                        osRepo = container.pdaOsRepository,
+                                        voiceController = container.voiceController
+                                    )
+                                }
+                                composable<PdaRoute.SelfAudit> {
+                                    SelfAuditScreen(
+                                        auditEngine = container.selfAuditRecoveryEngine,
+                                        osRepo = container.pdaOsRepository
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+            if (lockState.isLocked && prefs.appLockEnabled) {
+                PdaAppLockOverlay(
+                    prefs = prefs,
+                    lockState = lockState,
+                    lockManager = container.biometricAppLockManager
+                )
             }
         }
     }
