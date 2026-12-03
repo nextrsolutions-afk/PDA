@@ -1,0 +1,6 @@
+{
+  "name": "PDA",
+  "description": "Personal Digital Assistant — Intelligent native Android productivity, planner, personal finance, memory, and voice assistant powered by Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
