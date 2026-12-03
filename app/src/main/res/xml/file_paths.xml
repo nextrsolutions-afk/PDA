@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="pda_exports"
+        path="exports/" />
+    <files-path
+        name="pda_attachments"
+        path="pda_attachments/" />
+    <files-path
+        name="pda_files"
+        path="." />
+</paths>

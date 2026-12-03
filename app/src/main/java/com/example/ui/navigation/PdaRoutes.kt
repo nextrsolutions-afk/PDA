@@ -39,4 +39,5 @@ sealed interface PdaRoute {
     @Serializable data object ControlledDev : PdaRoute
     @Serializable data object PhoneControl : PdaRoute
     @Serializable data object PermissionsCenter : PdaRoute
+    @Serializable data object ToolManagement : PdaRoute
 }

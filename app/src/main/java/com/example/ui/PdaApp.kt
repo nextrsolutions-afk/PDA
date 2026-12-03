@@ -117,6 +117,7 @@ import com.example.ui.settings.PrivacyAndApiViewModel
 import com.example.ui.settings.PrivacyCenterScreen
 import com.example.ui.settings.ResearchScreen
 import com.example.ui.settings.SettingsScreen
+import com.example.ui.settings.ToolManagementScreen
 import com.example.ui.theme.PdaSpacing
 import com.example.ui.theme.PdaTheme
 import kotlinx.coroutines.launch
@@ -167,7 +168,8 @@ fun PdaApp(
             preferencesRepo = container.preferencesRepository,
             voiceController = container.voiceController,
             offlineCommandProcessor = container.offlineCommandProcessor,
-            keystoreCrypto = container.keystoreCryptoManager
+            keystoreCrypto = container.keystoreCryptoManager,
+            deviceManager = container.deviceManager
         )
     )
     val productivityViewModel: ProductivityViewModel = viewModel(
@@ -271,6 +273,7 @@ fun PdaApp(
             currentDestination.hasRoute<PdaRoute.ControlledDev>() -> "Controlled Dev"
             currentDestination.hasRoute<PdaRoute.PhoneControl>() -> "Phone Control"
             currentDestination.hasRoute<PdaRoute.PermissionsCenter>() -> "Permissions Center"
+            currentDestination.hasRoute<PdaRoute.ToolManagement>() -> "Agent Tools"
             else -> "PDA"
         }
 
@@ -756,6 +759,12 @@ fun PdaApp(
                                 composable<PdaRoute.PermissionsCenter> {
                                     PermissionsCenterScreen(
                                         viewModel = privacyAndApiViewModel,
+                                        onNavigate = navigateAny
+                                    )
+                                }
+                                composable<PdaRoute.ToolManagement> {
+                                    ToolManagementScreen(
+                                        aiMemoryRepo = container.aiAndMemoryRepository,
                                         onNavigate = navigateAny
                                     )
                                 }

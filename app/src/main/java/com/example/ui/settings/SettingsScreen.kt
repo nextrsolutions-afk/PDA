@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.data.local.entity.IntegrationKind
 import com.example.data.preferences.AssistantLanguage
 import com.example.data.preferences.SearchProviderType
 import com.example.ui.components.PdaCard
@@ -603,13 +604,23 @@ fun SettingsScreen(
         // 11. Data & Backup
         if (sectionVisibility[10].second) {
             item(key = "sec_backup") {
+                val driveConnected = state.integrations.any {
+                    it.integrationType == IntegrationKind.GOOGLE_DRIVE.name && it.isConnected
+                }
                 SettingsSectionCard(
                     title = "Data & Backup",
-                    subtitle = "Export or restore all local Room records as JSON",
+                    subtitle = if (driveConnected) {
+                        "Export/restore local JSON or optionally upload to Google Drive"
+                    } else {
+                        "Export or restore all local Room records as JSON (Google Drive optional)"
+                    },
                     icon = Icons.Rounded.Backup,
                     testTag = "settings_section_backup"
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         PdaPrimaryButton(
                             label = "Export JSON",
                             icon = Icons.Rounded.Upload,
@@ -620,6 +631,13 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Download,
                             onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }
                         )
+                        if (driveConnected) {
+                            PdaSecondaryButton(
+                                label = "Backup to Drive",
+                                icon = Icons.Rounded.Backup,
+                                onClick = { viewModel.backupToConnectedDrive() }
+                            )
+                        }
                     }
                 }
             }

@@ -11,13 +11,17 @@ import com.example.core.ai.AiTaskKind
 import com.example.core.ai.SearchHit
 import com.example.core.ai.SearchOutcome
 import com.example.core.ai.SearchProvider
+import com.example.core.integrations.DriveFileEntry
 import com.example.core.integrations.ExternalConnectorService
 import com.example.core.integrations.GithubRepoSummary
 import com.example.core.integrations.OAuthCallbackBus
-import com.example.core.integrations.OAuthCredentialBundle
 import com.example.core.integrations.OAuthPkceSession
+import com.example.core.integrations.OAuthCredentialBundle
 import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.security.KeystoreCryptoManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.data.local.entity.ActionAuditEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
@@ -64,6 +68,10 @@ data class KnowledgeSettingsUiState(
     val auditLogs: List<ActionAuditEntity> = emptyList(),
     val integrations: List<ExternalIntegrationEntity> = emptyList(),
     val githubRepos: List<GithubRepoSummary> = emptyList(),
+    val driveFiles: List<DriveFileEntry> = emptyList(),
+    val driveLoading: Boolean = false,
+    val drivePreviewTitle: String = "",
+    val drivePreviewText: String = "",
     val integrationMessage: String? = null,
     val integrationPayloadPreview: String = "",
     val hasTavilyKey: Boolean = false,
@@ -91,6 +99,10 @@ class KnowledgeAndSettingsViewModel(
     private val _docAiText = MutableStateFlow("")
     private val _docAiError = MutableStateFlow<String?>(null)
     private val _githubRepos = MutableStateFlow<List<GithubRepoSummary>>(emptyList())
+    private val _driveFiles = MutableStateFlow<List<DriveFileEntry>>(emptyList())
+    private val _driveLoading = MutableStateFlow(false)
+    private val _drivePreviewTitle = MutableStateFlow("")
+    private val _drivePreviewText = MutableStateFlow("")
     private val _integrationMessage = MutableStateFlow<String?>(null)
     private val _integrationPayloadPreview = MutableStateFlow("")
     private val _localStorageLabel = MutableStateFlow("Calculating...")
@@ -115,13 +127,23 @@ class KnowledgeAndSettingsViewModel(
         DocAiBundle(loading, title, text, err)
     }
 
+    private val driveFlow = combine(
+        _driveFiles,
+        _driveLoading,
+        _drivePreviewTitle,
+        _drivePreviewText
+    ) { files, loading, title, text ->
+        DriveBundle(files, loading, title, text)
+    }
+
     private val integrationFlow = combine(
         aiMemoryRepo.externalIntegrations,
         _githubRepos,
         _integrationMessage,
         _integrationPayloadPreview,
         aiMemoryRepo.conversations,
-        _localStorageLabel
+        _localStorageLabel,
+        driveFlow
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         IntegrationBundle(
@@ -130,7 +152,8 @@ class KnowledgeAndSettingsViewModel(
             message = arr[2] as String?,
             payloadPreview = arr[3] as String,
             conversations = arr[4] as List<ConversationEntity>,
-            localStorageLabel = arr[5] as String
+            localStorageLabel = arr[5] as String,
+            drive = arr[6] as DriveBundle
         )
     }
 
@@ -160,6 +183,10 @@ class KnowledgeAndSettingsViewModel(
             auditLogs = base.logs,
             integrations = integ.integrations,
             githubRepos = integ.repos,
+            driveFiles = integ.drive.files,
+            driveLoading = integ.drive.loading,
+            drivePreviewTitle = integ.drive.previewTitle,
+            drivePreviewText = integ.drive.previewText,
             integrationMessage = integ.message,
             integrationPayloadPreview = integ.payloadPreview,
             hasTavilyKey = keystoreCrypto.hasSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY),
@@ -459,6 +486,113 @@ class KnowledgeAndSettingsViewModel(
         }
     }
 
+    fun browseDriveFiles(integration: ExternalIntegrationEntity, query: String = "") {
+        val svc = externalConnector ?: return
+        viewModelScope.launch {
+            _driveLoading.value = true
+            svc.listDriveFiles(integration, query).fold(
+                onSuccess = { files ->
+                    _driveFiles.value = files
+                    _integrationMessage.value = "Listed ${files.size} file(s) from Google Drive."
+                },
+                onFailure = { e ->
+                    _integrationMessage.value = e.message ?: "Unable to list Google Drive files."
+                }
+            )
+            _driveLoading.value = false
+        }
+    }
+
+    fun importDriveFileToKnowledge(integration: ExternalIntegrationEntity, file: DriveFileEntry) {
+        val svc = externalConnector ?: return
+        viewModelScope.launch {
+            _driveLoading.value = true
+            svc.downloadDriveFileText(integration, file.id, file.mimeType).fold(
+                onSuccess = { body ->
+                    aiMemoryRepo.saveKnowledgeDocument(
+                        KnowledgeDocumentEntity(
+                            title = file.name,
+                            mimeType = file.mimeType,
+                            sourceUri = "gdrive://${file.id}",
+                            extractedText = body.take(80_000),
+                            summaryText = body.take(280),
+                            pageCount = 1
+                        )
+                    )
+                    _drivePreviewTitle.value = file.name
+                    _drivePreviewText.value = body.take(1500)
+                    _integrationMessage.value = "Imported \"${file.name}\" into Knowledge Docs."
+                },
+                onFailure = { e ->
+                    _integrationMessage.value = e.message ?: "Failed to download Drive file."
+                }
+            )
+            _driveLoading.value = false
+        }
+    }
+
+    fun uploadPdaBackupToDrive(integration: ExternalIntegrationEntity) {
+        val svc = externalConnector ?: return
+        viewModelScope.launch {
+            _driveLoading.value = true
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+            val fileName = "pda_backup_$stamp.json"
+            val rawJson = backupRepo.exportBackupJson()
+            svc.uploadFileToDrive(integration, fileName, rawJson, "application/json").fold(
+                onSuccess = { uploaded ->
+                    val msg = "Uploaded backup \"${uploaded.name}\" to Google Drive."
+                    _integrationMessage.value = msg
+                    _backupMessage.value = msg
+                    _driveFiles.value = listOf(uploaded) + _driveFiles.value.filterNot { it.id == uploaded.id }
+                },
+                onFailure = { e ->
+                    val msg = e.message ?: "Google Drive backup upload failed."
+                    _integrationMessage.value = msg
+                    _backupMessage.value = msg
+                }
+            )
+            _driveLoading.value = false
+        }
+    }
+
+    fun restorePdaBackupFromDrive(integration: ExternalIntegrationEntity, file: DriveFileEntry) {
+        val svc = externalConnector ?: return
+        viewModelScope.launch {
+            _driveLoading.value = true
+            svc.downloadDriveFileText(integration, file.id, file.mimeType).fold(
+                onSuccess = { raw ->
+                    val restored = backupRepo.restoreFromJson(raw)
+                    val msg = restored.fold(
+                        onSuccess = { count -> "Restored $count records from Drive \"${file.name}\"." },
+                        onFailure = { e -> "Drive restore failed: ${e.message ?: "Invalid JSON backup"}" }
+                    )
+                    _integrationMessage.value = msg
+                    _backupMessage.value = msg
+                },
+                onFailure = { e ->
+                    _integrationMessage.value = e.message ?: "Unable to download Drive backup."
+                }
+            )
+            _driveLoading.value = false
+        }
+    }
+
+    fun backupToConnectedDrive() {
+        val drive = uiState.value.integrations.firstOrNull {
+            it.integrationType == IntegrationKind.GOOGLE_DRIVE.name && it.isConnected
+        }
+        if (drive == null) {
+            _backupMessage.value = "Google Drive is optional and not connected yet. Configure it in Integrations."
+            return
+        }
+        uploadPdaBackupToDrive(drive)
+    }
+
+    fun clearDrivePreview() {
+        _drivePreviewTitle.value = ""
+        _drivePreviewText.value = ""
+    }
+
     fun sendTestWebhook(integration: ExternalIntegrationEntity) {
         val svc = externalConnector ?: return
         viewModelScope.launch {
@@ -673,13 +807,21 @@ class KnowledgeAndSettingsViewModel(
         val error: String?
     )
 
+    private data class DriveBundle(
+        val files: List<DriveFileEntry>,
+        val loading: Boolean,
+        val previewTitle: String,
+        val previewText: String
+    )
+
     private data class IntegrationBundle(
         val integrations: List<ExternalIntegrationEntity>,
         val repos: List<GithubRepoSummary>,
         val message: String?,
         val payloadPreview: String,
         val conversations: List<ConversationEntity>,
-        val localStorageLabel: String
+        val localStorageLabel: String,
+        val drive: DriveBundle
     )
 
     class Factory(

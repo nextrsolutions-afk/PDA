@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
@@ -98,6 +99,7 @@ fun MoreHubScreen(
         MoreModuleItem("Offline Message Queue", "Queued SMS, Telegram, Email, Webhook & WhatsApp drafts", Icons.Rounded.Outbox, PdaRoute.OfflineMessageQueue, "more_message_queue"),
         MoreModuleItem("Phone Control Services", "Accessibility, Notification Reader, MediaProjection & Hello PDA", Icons.Rounded.AccessibilityNew, PdaRoute.PhoneControl, "more_phone_control"),
         MoreModuleItem("AI & API Management", "Providers, models, routing, limits & live tests", Icons.Rounded.Hub, PdaRoute.ApiManagement, "more_api_management"),
+        MoreModuleItem("Agent Tools Manager", "Inspect, enable/disable & monitor 31 agent tools", Icons.Rounded.Build, PdaRoute.ToolManagement, "more_tool_management"),
         MoreModuleItem("Permissions Center", "4-tier execution governance & autonomy rules", Icons.Rounded.Shield, PdaRoute.PermissionsCenter, "more_permissions_center"),
         MoreModuleItem("Controlled Dev (Level B)", "Rule-checked patch proposals & unified diff export", Icons.Rounded.Code, PdaRoute.ControlledDev, "more_controlled_dev"),
         MoreModuleItem("Privacy & Security Center", "Private mode, PII redaction, lockdown & logs", Icons.Rounded.Lock, PdaRoute.PrivacyCenter, "more_privacy_center"),

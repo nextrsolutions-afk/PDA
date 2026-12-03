@@ -1,5 +1,6 @@
 package com.example.core.ai
 
+import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.entity.AiAuthMethod
 import com.example.data.local.entity.AiProviderConfigEntity
@@ -67,6 +68,8 @@ interface AiProviderAdapter {
         history: List<ChatMessageEntity>,
         userMessage: String,
         systemInstructionText: String,
+        attachments: List<ChatAttachment> = emptyList(),
+        modelOverride: String? = null,
         onPartialText: (String) -> Unit
     ): String
 
@@ -133,6 +136,8 @@ class OpenAiCompatibleAdapter(
         history: List<ChatMessageEntity>,
         userMessage: String,
         systemInstructionText: String,
+        attachments: List<ChatAttachment>,
+        modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(config.baseUrl)
@@ -141,6 +146,9 @@ class OpenAiCompatibleAdapter(
             if (it.startsWith("/")) it else "/$it"
         }
         val finalUrl = buildTargetUrl(validatedBase + path, config.authMethod, apiKey)
+
+        val effectivePrompt = buildPromptWithDocumentAttachments(userMessage, attachments)
+        val imagePayloads = collectImageBase64Payloads(attachments)
 
         val messages = buildJsonArray {
             if (systemInstructionText.isNotBlank()) {
@@ -159,11 +167,15 @@ class OpenAiCompatibleAdapter(
                 }
             add(buildJsonObject {
                 put("role", "user")
-                put("content", userMessage)
+                if (imagePayloads.isEmpty()) {
+                    put("content", effectivePrompt)
+                } else {
+                    put("content", buildOpenAiMultimodalContent(effectivePrompt, imagePayloads))
+                }
             })
         }
 
-        val modelId = config.modelName.ifBlank { "gpt-4o-mini" }
+        val modelId = modelOverride?.takeIf { it.isNotBlank() } ?: config.modelName.ifBlank { "gpt-4o-mini" }
         val isReasoning = isReasoningOrNewerOpenAiModel(modelId)
 
         val payload = buildJsonObject {
@@ -308,13 +320,15 @@ class GeminiRestAdapter(
         history: List<ChatMessageEntity>,
         userMessage: String,
         systemInstructionText: String,
+        attachments: List<ChatAttachment>,
+        modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(
             config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com/v1beta" }
         ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
 
-        val model = config.modelName.ifBlank { "gemini-2.5-flash" }
+        val model = modelOverride?.takeIf { it.isNotBlank() } ?: config.modelName.ifBlank { "gemini-2.5-flash" }
         val rawEndpoint = config.endpointPath.ifBlank { "/models/$model:streamGenerateContent?alt=sse" }
             .replace("{{model}}", model)
         val endpoint = if (":streamGenerateContent" in rawEndpoint && "alt=" !in rawEndpoint) {
@@ -325,6 +339,9 @@ class GeminiRestAdapter(
         }
         val rawUrl = "$validatedBase${if (endpoint.startsWith("/")) endpoint else "/$endpoint"}"
         val finalUrl = buildTargetUrl(rawUrl, config.authMethod, apiKey)
+
+        val effectivePrompt = buildPromptWithDocumentAttachments(userMessage, attachments)
+        val imagePayloads = collectImageBase64Payloads(attachments)
 
         val contents = buildJsonArray {
             history.filter { it.role == "USER" || it.role == "ASSISTANT" }
@@ -339,9 +356,7 @@ class GeminiRestAdapter(
                 }
             add(buildJsonObject {
                 put("role", "user")
-                put("parts", buildJsonArray {
-                    add(buildJsonObject { put("text", userMessage) })
-                })
+                put("parts", buildGeminiUserParts(effectivePrompt, imagePayloads))
             })
         }
 
@@ -542,6 +557,8 @@ class CustomRestAdapter(
         history: List<ChatMessageEntity>,
         userMessage: String,
         systemInstructionText: String,
+        attachments: List<ChatAttachment>,
+        modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(config.baseUrl)
@@ -555,9 +572,10 @@ class CustomRestAdapter(
         }
         val finalUrl = buildTargetUrl(validatedBase + path, config.authMethod, apiKey)
 
-        val escapedPrompt = escapeJsonString(userMessage)
+        val effectivePrompt = buildPromptWithDocumentAttachments(userMessage, attachments)
+        val escapedPrompt = escapeJsonString(effectivePrompt)
         val escapedSystem = escapeJsonString(systemInstructionText)
-        val escapedModel = escapeJsonString(config.modelName)
+        val escapedModel = escapeJsonString(modelOverride?.takeIf { it.isNotBlank() } ?: config.modelName)
         val template = config.requestBodyTemplate.ifBlank {
             """{"model":"{{model}}","system":"{{system}}","prompt":"{{prompt}}","temperature":{{temperature}},"max_tokens":{{max_tokens}}}"""
         }
@@ -699,4 +717,66 @@ internal suspend inline fun <T> executeCancellable(call: Call, block: (Response)
     } finally {
         handle?.dispose()
     }
+}
+
+internal fun collectImageBase64Payloads(attachments: List<ChatAttachment>): List<Pair<String, String>> {
+    val payloads = mutableListOf<Pair<String, String>>()
+    attachments.forEach { att ->
+        val mime = if (att.type == AttachmentType.IMAGE) att.mimeType.ifBlank { "image/jpeg" } else "image/jpeg"
+        att.resolveImageBase64List().forEach { b64 ->
+            if (b64.isNotBlank()) payloads.add(mime to b64)
+        }
+    }
+    return payloads
+}
+
+internal fun buildPromptWithDocumentAttachments(
+    userMessage: String,
+    attachments: List<ChatAttachment>
+): String {
+    val docs = attachments.filter { it.type == AttachmentType.DOCUMENT && it.extractedText.isNotBlank() }
+    if (docs.isEmpty()) return userMessage
+    val docBlocks = docs.joinToString("\n\n") { doc ->
+        KnowledgeDocumentExtractor.wrapUntrustedDocumentForAi(
+            title = doc.title,
+            body = doc.extractedText,
+            userQuestion = userMessage
+        )
+    }
+    return "$userMessage\n\n$docBlocks"
+}
+
+internal fun buildOpenAiMultimodalContent(
+    promptText: String,
+    imagePayloads: List<Pair<String, String>>
+): JsonArray = buildJsonArray {
+    add(buildJsonObject {
+        put("type", "text")
+        put("text", promptText)
+    })
+    imagePayloads.forEach { (mime, base64) ->
+        add(buildJsonObject {
+            put("type", "image_url")
+            put("image_url", buildJsonObject {
+                put("url", "data:$mime;base64,$base64")
+            })
+        })
+    }
+}
+
+internal fun buildGeminiUserParts(
+    promptText: String,
+    imagePayloads: List<Pair<String, String>>
+): JsonArray = buildJsonArray {
+    imagePayloads.forEach { (mime, base64) ->
+        add(buildJsonObject {
+            put("inlineData", buildJsonObject {
+                put("mimeType", mime)
+                put("data", base64)
+            })
+        })
+    }
+    add(buildJsonObject {
+        put("text", promptText)
+    })
 }

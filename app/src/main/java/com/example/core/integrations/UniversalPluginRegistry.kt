@@ -102,16 +102,16 @@ object UniversalPluginRegistry {
         ),
         IntegrationPluginDescriptor(
             kind = IntegrationKind.GOOGLE_DRIVE,
-            displayName = "Google Drive (OAuth 2.0 / Document Picker)",
+            displayName = "Google Drive (Optional OAuth 2.0 / Picker)",
             category = "Google Workspace",
-            authMethodLabel = "OAuth 2.0 / Android Storage Access Framework",
+            authMethodLabel = "Optional OAuth 2.0 / Android Document Picker",
             defaultBaseUrl = "https://www.googleapis.com/drive/v3",
             identifierLabel = "Workspace Email",
-            scopes = "drive.readonly",
+            scopes = "drive.readonly, drive.file",
             documentationUrl = "https://developers.google.com/drive/api",
-            pluginVersion = "1.0.0",
+            pluginVersion = "1.1.0",
             supportsDirectApiKey = false,
-            setupNotes = "Import Drive files locally via Android OpenDocument picker without OAuth, or configure OAuth 2.0 for cloud sync."
+            setupNotes = "Completely optional. Import local/Drive files anytime via Android OpenDocument picker without login, or configure OAuth 2.0 to browse files and upload optional PDA backups."
         ),
         IntegrationPluginDescriptor(
             kind = IntegrationKind.GOOGLE_TASKS,

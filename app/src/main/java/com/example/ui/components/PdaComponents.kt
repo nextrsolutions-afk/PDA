@@ -699,8 +699,23 @@ fun PdaConfirmDialog(
 }
 
 /**
+ * Structured block representation for Markdown parsing & unit testing.
+ */
+sealed interface MarkdownBlock {
+    data class Heading(val level: Int, val text: String) : MarkdownBlock
+    data class CodeBlock(val language: String, val code: String) : MarkdownBlock
+    data class TableBlock(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
+    data class BulletItem(val text: String) : MarkdownBlock
+    data class NumberedItem(val number: String, val text: String) : MarkdownBlock
+    data class QuoteBlock(val text: String) : MarkdownBlock
+    data class Paragraph(val text: String) : MarkdownBlock
+    data object DividerBlock : MarkdownBlock
+}
+
+/**
  * Lightweight, native Markdown & fenced code block renderer for AI responses.
- * Supports headings (###), bullet/numbered lists, **bold**, *italic*, `inline code`, and ```code blocks```.
+ * Supports headings (#..###), Markdown pipe tables, bullet/numbered lists,
+ * blockquotes (>), dividers (---), **bold**, *italic*, `inline code`, and ```code blocks```.
  */
 @Composable
 fun PdaMarkdownText(
@@ -708,7 +723,7 @@ fun PdaMarkdownText(
     modifier: Modifier = Modifier,
     textColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
-    val segments = remember(markdown) { splitMarkdownCodeBlocks(markdown) }
+    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
     val pdaColors = LocalPdaColors.current
     val clipboard = LocalClipboardManager.current
 
@@ -716,93 +731,196 @@ fun PdaMarkdownText(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        segments.forEach { seg ->
-            if (seg.isCodeBlock) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = pdaColors.codeBackground,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = seg.language.ifBlank { "code" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = pdaColors.codeOnBackground.copy(alpha = 0.7f)
-                            )
-                            IconButton(
-                                onClick = { clipboard.setText(AnnotatedString(seg.content)) },
-                                modifier = Modifier.minimumInteractiveComponentSize()
+        blocks.forEach { block ->
+            when (block) {
+                is MarkdownBlock.CodeBlock -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = pdaColors.codeBackground,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color.White.copy(alpha = 0.06f))
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
-                                    contentDescription = "Copy code",
-                                    tint = pdaColors.codeOnBackground.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(16.dp)
+                                Text(
+                                    text = block.language.ifBlank { "code" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = pdaColors.codeOnBackground.copy(alpha = 0.7f)
                                 )
+                                IconButton(
+                                    onClick = { clipboard.setText(AnnotatedString(block.code)) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy code",
+                                        tint = pdaColors.codeOnBackground.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = block.code,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = pdaColors.codeOnBackground,
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+
+                is MarkdownBlock.TableBlock -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .padding(vertical = 8.dp, horizontal = 8.dp)
+                            ) {
+                                block.headers.forEach { header ->
+                                    Text(
+                                        text = formatInlineMarkdown(header, MaterialTheme.colorScheme.surfaceContainerHighest),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .width(128.dp)
+                                            .padding(horizontal = 6.dp)
+                                    )
+                                }
+                            }
+                            block.rows.forEachIndexed { rowIndex, row ->
+                                androidx.compose.material3.HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
+                                val rowBg = if (rowIndex % 2 == 1) {
+                                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f)
+                                } else {
+                                    Color.Transparent
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .background(rowBg)
+                                        .padding(vertical = 7.dp, horizontal = 8.dp)
+                                ) {
+                                    row.forEach { cell ->
+                                        Text(
+                                            text = formatInlineMarkdown(cell, MaterialTheme.colorScheme.surfaceContainerHigh),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = textColor,
+                                            modifier = Modifier
+                                                .width(128.dp)
+                                                .padding(horizontal = 6.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+
+                is MarkdownBlock.Heading -> {
+                    val style = when (block.level) {
+                        1 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        2 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        else -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        text = formatInlineMarkdown(block.text, MaterialTheme.colorScheme.primaryContainer),
+                        style = style,
+                        color = textColor
+                    )
+                }
+
+                is MarkdownBlock.BulletItem -> {
+                    Row(
+                        modifier = Modifier.padding(start = 6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
                         Text(
-                            text = seg.content,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = pdaColors.codeOnBackground,
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                            text = "•  ",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = formatInlineMarkdown(block.text, MaterialTheme.colorScheme.surfaceContainerHigh),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = textColor,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
-            } else {
-                val lines = seg.content.lines()
-                lines.forEach { rawLine ->
-                    val trimmed = rawLine.trimEnd()
-                    when {
-                        trimmed.isBlank() -> Spacer(modifier = Modifier.height(2.dp))
-                        trimmed.startsWith("### ") -> Text(
-                            text = formatInlineMarkdown(trimmed.removePrefix("### "), MaterialTheme.colorScheme.primaryContainer),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = textColor
+
+                is MarkdownBlock.NumberedItem -> {
+                    Row(
+                        modifier = Modifier.padding(start = 6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = "${block.number}. ",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
                         )
-                        trimmed.startsWith("## ") -> Text(
-                            text = formatInlineMarkdown(trimmed.removePrefix("## "), MaterialTheme.colorScheme.primaryContainer),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = textColor
-                        )
-                        trimmed.startsWith("# ") -> Text(
-                            text = formatInlineMarkdown(trimmed.removePrefix("# "), MaterialTheme.colorScheme.primaryContainer),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = textColor
-                        )
-                        trimmed.startsWith("- ") || trimmed.startsWith("* ") -> Row(
-                            modifier = Modifier.padding(start = 6.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Text(
-                                text = "•  ",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = formatInlineMarkdown(trimmed.drop(2), MaterialTheme.colorScheme.surfaceContainerHigh),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = textColor,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        else -> Text(
-                            text = formatInlineMarkdown(trimmed, MaterialTheme.colorScheme.surfaceContainerHigh),
+                        Text(
+                            text = formatInlineMarkdown(block.text, MaterialTheme.colorScheme.surfaceContainerHigh),
                             style = MaterialTheme.typography.bodyLarge,
-                            color = textColor
+                            color = textColor,
+                            modifier = Modifier.weight(1f)
                         )
                     }
+                }
+
+                is MarkdownBlock.QuoteBlock -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .heightIn(min = 24.dp)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                            Text(
+                                text = formatInlineMarkdown(block.text, MaterialTheme.colorScheme.surfaceContainerHigh),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                MarkdownBlock.DividerBlock -> {
+                    androidx.compose.material3.HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    )
+                }
+
+                is MarkdownBlock.Paragraph -> {
+                    Text(
+                        text = formatInlineMarkdown(block.text, MaterialTheme.colorScheme.surfaceContainerHigh),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = textColor
+                    )
                 }
             }
         }
@@ -814,6 +932,87 @@ private data class MarkdownSegment(
     val language: String,
     val content: String
 )
+
+fun parseMarkdownBlocks(input: String): List<MarkdownBlock> {
+    val segments = splitMarkdownCodeBlocks(input)
+    val blocks = mutableListOf<MarkdownBlock>()
+    val numberedRegex = Regex("^(\\d+)\\.\\s+(.+)$")
+
+    for (seg in segments) {
+        if (seg.isCodeBlock) {
+            blocks.add(MarkdownBlock.CodeBlock(seg.language, seg.content))
+            continue
+        }
+        val lines = seg.content.lines()
+        var idx = 0
+        while (idx < lines.size) {
+            val trimmed = lines[idx].trimEnd()
+            if (trimmed.isBlank()) {
+                idx++
+                continue
+            }
+
+            // Pipe Table detection: header line with '|' followed by separator line '|---|---|'
+            if (trimmed.contains('|') && idx + 1 < lines.size && isMarkdownTableSeparator(lines[idx + 1])) {
+                val headers = splitMarkdownTableRow(trimmed)
+                val rows = mutableListOf<List<String>>()
+                idx += 2
+                while (idx < lines.size) {
+                    val rowLine = lines[idx].trim()
+                    if (rowLine.isBlank() || !rowLine.contains('|')) break
+                    val rawCells = splitMarkdownTableRow(rowLine)
+                    val normalized = List(headers.size) { col -> rawCells.getOrElse(col) { "" } }
+                    rows.add(normalized)
+                    idx++
+                }
+                if (headers.isNotEmpty()) {
+                    blocks.add(MarkdownBlock.TableBlock(headers = headers, rows = rows))
+                }
+                continue
+            }
+
+            when {
+                trimmed == "---" || trimmed == "***" || trimmed == "___" ->
+                    blocks.add(MarkdownBlock.DividerBlock)
+                trimmed.startsWith("### ") ->
+                    blocks.add(MarkdownBlock.Heading(3, trimmed.removePrefix("### ").trim()))
+                trimmed.startsWith("## ") ->
+                    blocks.add(MarkdownBlock.Heading(2, trimmed.removePrefix("## ").trim()))
+                trimmed.startsWith("# ") ->
+                    blocks.add(MarkdownBlock.Heading(1, trimmed.removePrefix("# ").trim()))
+                trimmed.startsWith("> ") ->
+                    blocks.add(MarkdownBlock.QuoteBlock(trimmed.removePrefix("> ").trim()))
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") ->
+                    blocks.add(MarkdownBlock.BulletItem(trimmed.drop(2).trim()))
+                numberedRegex.matches(trimmed.trimStart()) -> {
+                    val m = numberedRegex.matchEntire(trimmed.trimStart())!!
+                    blocks.add(MarkdownBlock.NumberedItem(m.groupValues[1], m.groupValues[2]))
+                }
+                else -> blocks.add(MarkdownBlock.Paragraph(trimmed))
+            }
+            idx++
+        }
+    }
+    return blocks
+}
+
+private fun isMarkdownTableSeparator(line: String): Boolean {
+    val clean = line.trim()
+    if (!clean.contains('-')) return false
+    val stripped = clean.trim('|').split('|')
+    if (stripped.isEmpty()) return false
+    return stripped.all { cell ->
+        val c = cell.trim()
+        c.isNotEmpty() && c.matches(Regex("^:?-{2,}:?$"))
+    }
+}
+
+private fun splitMarkdownTableRow(line: String): List<String> {
+    var trimmed = line.trim()
+    if (trimmed.startsWith("|")) trimmed = trimmed.drop(1)
+    if (trimmed.endsWith("|")) trimmed = trimmed.dropLast(1)
+    return trimmed.split('|').map { it.trim() }
+}
 
 private fun splitMarkdownCodeBlocks(input: String): List<MarkdownSegment> {
     val result = mutableListOf<MarkdownSegment>()

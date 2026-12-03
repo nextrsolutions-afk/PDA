@@ -42,6 +42,7 @@ import com.example.data.local.entity.ResearchItemEntity
 import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.SubtaskEntity
 import com.example.data.local.entity.TaskEntity
+import com.example.data.local.entity.ToolConfigEntity
 
 @Database(
     entities = [
@@ -77,9 +78,10 @@ import com.example.data.local.entity.TaskEntity
         QueuedMessageEntity::class,
         DynamicPageEntity::class,
         DynamicPageRecordEntity::class,
-        PermissionPolicyEntity::class
+        PermissionPolicyEntity::class,
+        ToolConfigEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PdaDatabase : RoomDatabase() {
@@ -333,6 +335,28 @@ abstract class PdaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `conversations` ADD COLUMN `isPinned` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `attachmentsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `agentTraceJson` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `providerMeta` TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tool_configs` (
+                        `toolName` TEXT NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `lastExecutedAtMillis` INTEGER,
+                        `lastStatus` TEXT NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        PRIMARY KEY(`toolName`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PdaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -340,7 +364,7 @@ abstract class PdaDatabase : RoomDatabase() {
                     PdaDatabase::class.java,
                     "pda_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

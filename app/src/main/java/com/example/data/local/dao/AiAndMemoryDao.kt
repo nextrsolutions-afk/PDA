@@ -20,6 +20,7 @@ import com.example.data.local.entity.PermissionPolicyEntity
 import com.example.data.local.entity.PrivacyAccessLogEntity
 import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.ResearchItemEntity
+import com.example.data.local.entity.ToolConfigEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -44,14 +45,22 @@ interface AiAndMemoryDao {
     suspend fun clearAllMemories()
 
     // Conversations
-    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY updatedAtMillis DESC")
+    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY isPinned DESC, updatedAtMillis DESC")
     fun observeConversations(): Flow<List<ConversationEntity>>
 
-    @Query("SELECT * FROM conversations WHERE isArchived = 1 ORDER BY updatedAtMillis DESC")
+    @Query("SELECT * FROM conversations WHERE isArchived = 1 ORDER BY isPinned DESC, updatedAtMillis DESC")
     fun observeArchivedConversations(): Flow<List<ConversationEntity>>
 
-    @Query("SELECT * FROM conversations ORDER BY updatedAtMillis DESC")
+    @Query("SELECT * FROM conversations ORDER BY isPinned DESC, updatedAtMillis DESC")
     fun observeAllConversations(): Flow<List<ConversationEntity>>
+
+    @Query(
+        "SELECT DISTINCT c.* FROM conversations c " +
+            "LEFT JOIN chat_messages m ON c.id = m.conversationId " +
+            "WHERE c.title LIKE '%' || :query || '%' OR m.content LIKE '%' || :query || '%' " +
+            "ORDER BY c.isPinned DESC, c.updatedAtMillis DESC"
+      )
+    suspend fun searchConversationsSync(query: String): List<ConversationEntity>
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getConversationById(id: Long): ConversationEntity?
@@ -74,11 +83,30 @@ interface AiAndMemoryDao {
     @Query("SELECT * FROM chat_messages WHERE conversationId = :conversationId ORDER BY timestampMillis ASC, id ASC")
     suspend fun getMessagesSync(conversationId: Long): List<ChatMessageEntity>
 
+    @Query("SELECT * FROM chat_messages WHERE id = :id LIMIT 1")
+    suspend fun getMessageById(id: Long): ChatMessageEntity?
+
+    @Query("SELECT * FROM chat_messages WHERE content LIKE '%' || :query || '%' ORDER BY timestampMillis DESC LIMIT 60")
+    suspend fun searchMessagesByContentSync(query: String): List<ChatMessageEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: ChatMessageEntity): Long
 
     @Update
     suspend fun updateMessage(message: ChatMessageEntity)
+
+    @Query("DELETE FROM chat_messages WHERE conversationId = :conversationId")
+    suspend fun deleteMessagesForConversation(conversationId: Long)
+
+    @Query(
+        "DELETE FROM chat_messages WHERE conversationId = :conversationId " +
+            "AND (timestampMillis > :fromTimestampMillis OR (timestampMillis = :fromTimestampMillis AND id > :afterId))"
+    )
+    suspend fun deleteMessagesStrictlyAfter(
+        conversationId: Long,
+        fromTimestampMillis: Long,
+        afterId: Long
+    )
 
     // Research
     @Query("SELECT * FROM research_items ORDER BY isSaved DESC, createdAtMillis DESC")
@@ -280,4 +308,17 @@ interface AiAndMemoryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPermissionPolicy(policy: PermissionPolicyEntity): Long
+
+    // Agent Tool Configurations & Execution Telemetry
+    @Query("SELECT * FROM tool_configs ORDER BY toolName ASC")
+    fun observeToolConfigs(): Flow<List<ToolConfigEntity>>
+
+    @Query("SELECT * FROM tool_configs ORDER BY toolName ASC")
+    suspend fun getToolConfigsSync(): List<ToolConfigEntity>
+
+    @Query("SELECT * FROM tool_configs WHERE toolName = :toolName LIMIT 1")
+    suspend fun getToolConfig(toolName: String): ToolConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertToolConfig(config: ToolConfigEntity)
 }

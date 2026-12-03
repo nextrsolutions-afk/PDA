@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
@@ -132,6 +133,7 @@ private val drawerSections = listOf(
         items = listOf(
             DrawerNavItem(PdaRoute.EditDashboard, "Edit Dashboard", Icons.Rounded.DashboardCustomize, "drawer_edit_dashboard"),
             DrawerNavItem(PdaRoute.Memory, "Memory", Icons.Rounded.Psychology, "drawer_memory"),
+            DrawerNavItem(PdaRoute.ToolManagement, "Agent Tools", Icons.Rounded.Build, "drawer_tool_management"),
             DrawerNavItem(PdaRoute.PermissionsCenter, "Permissions Center", Icons.Rounded.Shield, "drawer_permissions_center"),
             DrawerNavItem(PdaRoute.ControlledDev, "Controlled Dev", Icons.Rounded.Code, "drawer_controlled_dev"),
             DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Security", Icons.Rounded.Security, "drawer_privacy"),

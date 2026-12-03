@@ -38,6 +38,7 @@ data class ConversationEntity(
     val providerId: Long? = null,
     val modelName: String = "",
     val isArchived: Boolean = false,
+    val isPinned: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
@@ -61,6 +62,9 @@ data class ChatMessageEntity(
     val role: String, // "USER", "ASSISTANT", "SYSTEM_TOOL"
     val content: String,
     val toolProposalJson: String? = null,
+    val attachmentsJson: String = "[]",
+    val agentTraceJson: String = "",
+    val providerMeta: String = "",
     val timestampMillis: Long = System.currentTimeMillis()
 )
 
@@ -375,4 +379,14 @@ data class PermissionPolicyEntity(
     val allowAutonomous: Boolean = false,
     val description: String = "",
     val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(tableName = "tool_configs")
+data class ToolConfigEntity(
+    @PrimaryKey val toolName: String,
+    val enabled: Boolean = true,
+    val lastExecutedAtMillis: Long? = null,
+    val lastStatus: String = "NEVER",
+    val lastError: String = ""
 )

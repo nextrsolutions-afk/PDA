@@ -1,13 +1,29 @@
 package com.example.core.knowledge
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
+import com.example.core.ai.AttachmentType
+import com.example.core.ai.ChatAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.io.StringReader
+import java.util.UUID
 import java.util.zip.Inflater
+import java.util.zip.ZipInputStream
 
 data class ExtractedDocument(
     val title: String,
@@ -18,69 +34,449 @@ data class ExtractedDocument(
 
 object KnowledgeDocumentExtractor {
     private const val MAX_TEXT_CHARS = 80_000
-    private const val MAX_BYTES_READ = 2 * 1024 * 1024
+    private const val MAX_BYTES_READ = 4 * 1024 * 1024
+    const val MAX_ATTACHMENT_BYTES = 20L * 1024L * 1024L
+    private const val MAX_IMAGE_DIMENSION = 1600
+    private const val MAX_IMAGE_PAYLOAD_BYTES = 3_500_000
+    private const val MAX_SCANNED_PDF_PAGES = 4
 
     suspend fun extractFromUri(context: Context, uri: Uri): Result<ExtractedDocument> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val resolver = context.contentResolver
-                val mimeType = resolver.getType(uri) ?: "application/octet-stream"
-                var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Imported Document"
-                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0) {
-                            displayName = c.getString(idx) ?: displayName
-                        }
-                    }
+                val meta = resolveMeta(context, uri)
+                if (meta.sizeBytes > MAX_ATTACHMENT_BYTES) {
+                    throw IllegalArgumentException(
+                        "File '${meta.displayName}' is ${(meta.sizeBytes / (1024 * 1024))} MB. Maximum supported size is 20 MB."
+                    )
                 }
 
-                val isPdf = mimeType.contains("pdf", ignoreCase = true) ||
-                    displayName.endsWith(".pdf", ignoreCase = true)
+                val mimeLower = meta.mimeType.lowercase()
+                val nameLower = meta.displayName.lowercase()
 
-                if (isPdf) {
-                    val pageCount = runCatching {
-                        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                            PdfRenderer(pfd).use { renderer -> renderer.pageCount }
-                        } ?: 1
-                    }.getOrDefault(1)
-
-                    val bytes = resolver.openInputStream(uri)?.use { input ->
-                        readBoundedBytes(input, MAX_BYTES_READ)
-                    } ?: ByteArray(0)
-
-                    val parsedText = extractReadablePdfText(bytes).take(MAX_TEXT_CHARS)
-                    val finalBody = if (parsedText.isNotBlank()) {
-                        parsedText
-                    } else {
-                        "PDF imported ($pageCount pages). Embedded text could not be extracted automatically (the PDF may be scanned images or use encoded font streams)."
+                when {
+                    mimeLower.contains("pdf") || nameLower.endsWith(".pdf") -> {
+                        val pageCount = countPdfPages(context, uri)
+                        val bytes = resolver.openInputStream(uri)?.use { input ->
+                            readBoundedBytes(input, MAX_BYTES_READ)
+                        } ?: ByteArray(0)
+                        val parsedText = extractReadablePdfText(bytes).take(MAX_TEXT_CHARS)
+                        val finalBody = if (parsedText.isNotBlank()) {
+                            parsedText
+                        } else {
+                            "PDF imported ($pageCount pages). Embedded text could not be extracted automatically (likely scanned pages — attach in Chat to analyze visually)."
+                        }
+                        ExtractedDocument(
+                            title = meta.displayName,
+                            mimeType = "application/pdf",
+                            pageCount = pageCount,
+                            extractedText = finalBody
+                        )
                     }
-                    ExtractedDocument(
-                        title = displayName,
-                        mimeType = "application/pdf",
-                        pageCount = pageCount,
-                        extractedText = finalBody
-                    )
-                } else {
-                    val rawText = resolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                        val buf = CharArray(MAX_TEXT_CHARS)
-                        val count = reader.read(buf)
-                        if (count > 0) String(buf, 0, count) else ""
-                    }.orEmpty()
-                    if (rawText.isBlank()) {
-                        throw IllegalArgumentException("Selected file contains no readable text.")
+
+                    nameLower.endsWith(".docx") || mimeLower.contains("wordprocessingml") -> {
+                        val bytes = resolver.openInputStream(uri)?.use { input ->
+                            readBoundedBytes(input, MAX_BYTES_READ * 2)
+                        } ?: ByteArray(0)
+                        val extracted = extractDocxText(bytes).take(MAX_TEXT_CHARS)
+                        if (extracted.isBlank()) {
+                            throw IllegalArgumentException("Could not extract readable text from DOCX.")
+                        }
+                        ExtractedDocument(
+                            title = meta.displayName,
+                            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            pageCount = 1,
+                            extractedText = extracted
+                        )
                     }
-                    ExtractedDocument(
-                        title = displayName,
-                        mimeType = mimeType,
-                        pageCount = 1,
-                        extractedText = rawText.trim()
-                    )
+
+                    nameLower.endsWith(".xlsx") || mimeLower.contains("spreadsheetml") -> {
+                        val bytes = resolver.openInputStream(uri)?.use { input ->
+                            readBoundedBytes(input, MAX_BYTES_READ * 2)
+                        } ?: ByteArray(0)
+                        val extracted = extractXlsxText(bytes).take(MAX_TEXT_CHARS)
+                        if (extracted.isBlank()) {
+                            throw IllegalArgumentException("Could not extract readable cells from XLSX.")
+                        }
+                        ExtractedDocument(
+                            title = meta.displayName,
+                            mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            pageCount = 1,
+                            extractedText = extracted
+                        )
+                    }
+
+                    else -> {
+                        val rawText = resolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                            val buf = CharArray(MAX_TEXT_CHARS)
+                            val count = reader.read(buf)
+                            if (count > 0) String(buf, 0, count) else ""
+                        }.orEmpty()
+                        if (rawText.isBlank()) {
+                            throw IllegalArgumentException("Selected file contains no readable text.")
+                        }
+                        ExtractedDocument(
+                            title = meta.displayName,
+                            mimeType = meta.mimeType,
+                            pageCount = 1,
+                            extractedText = rawText.trim()
+                        )
+                    }
                 }
             }
         }
 
-    private fun readBoundedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+    suspend fun extractAttachmentFromUri(
+        context: Context,
+        uri: Uri,
+        forceImage: Boolean = false
+    ): Result<ChatAttachment> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val meta = resolveMeta(context, uri)
+            if (meta.sizeBytes > MAX_ATTACHMENT_BYTES) {
+                throw IllegalArgumentException(
+                    "'${meta.displayName}' exceeds the 20 MB attachment limit."
+                )
+            }
+            val mimeLower = meta.mimeType.lowercase()
+            val nameLower = meta.displayName.lowercase()
+            val isImage = forceImage ||
+                mimeLower.startsWith("image/") ||
+                nameLower.endsWith(".jpg") ||
+                nameLower.endsWith(".jpeg") ||
+                nameLower.endsWith(".png") ||
+                nameLower.endsWith(".webp")
+
+            val id = UUID.randomUUID().toString().take(12)
+
+            if (isImage) {
+                val decoded = decodeDownscaledBitmap(context, uri)
+                    ?: throw IllegalArgumentException("Could not decode image '${meta.displayName}'.")
+                val rotated = applyExifRotationIfNeeded(context, uri, decoded)
+                val jpegBytes = compressBitmapBounded(rotated, MAX_IMAGE_PAYLOAD_BYTES)
+                if (rotated !== decoded) rotated.recycle()
+                decoded.recycle()
+
+                val cachedFile = saveAttachmentPreview(context, "$id.jpg", jpegBytes)
+                val base64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+
+                return@runCatching ChatAttachment(
+                    id = id,
+                    title = meta.displayName.ifBlank { "Image_$id.jpg" },
+                    type = AttachmentType.IMAGE,
+                    mimeType = "image/jpeg",
+                    sizeBytes = jpegBytes.size.toLong(),
+                    pageCount = 1,
+                    previewUri = Uri.fromFile(cachedFile).toString(),
+                    imageBase64 = base64
+                )
+            }
+
+            val isPdf = mimeLower.contains("pdf") || nameLower.endsWith(".pdf")
+            if (isPdf) {
+                val pageCount = countPdfPages(context, uri)
+                val bytes = resolver.openInputStream(uri)?.use { input ->
+                    readBoundedBytes(input, MAX_BYTES_READ)
+                } ?: ByteArray(0)
+                val parsedText = extractReadablePdfText(bytes).take(MAX_TEXT_CHARS)
+                if (parsedText.isNotBlank()) {
+                    return@runCatching ChatAttachment(
+                        id = id,
+                        title = meta.displayName,
+                        type = AttachmentType.DOCUMENT,
+                        mimeType = "application/pdf",
+                        sizeBytes = meta.sizeBytes.takeIf { it > 0L } ?: bytes.size.toLong(),
+                        pageCount = pageCount,
+                        extractedText = parsedText
+                    )
+                }
+
+                // Scanned PDF fallback: render up to MAX_SCANNED_PDF_PAGES as images for Vision models
+                val renderedImages = renderPdfPagesBase64(context, uri, MAX_SCANNED_PDF_PAGES)
+                val previewUri = renderedImages.firstOrNull()?.let { firstB64 ->
+                    val rawPreview = Base64.decode(firstB64, Base64.DEFAULT)
+                    Uri.fromFile(saveAttachmentPreview(context, "${id}_p1.jpg", rawPreview)).toString()
+                }.orEmpty()
+                val noteText = if (renderedImages.isNotEmpty()) {
+                    "Scanned PDF ($pageCount pages; rendered ${renderedImages.size} page image(s) for visual reading)."
+                } else {
+                    "PDF ($pageCount pages) contains no extractable text or renderable pages."
+                }
+                return@runCatching ChatAttachment(
+                    id = id,
+                    title = meta.displayName,
+                    type = AttachmentType.DOCUMENT,
+                    mimeType = "application/pdf",
+                    sizeBytes = meta.sizeBytes.takeIf { it > 0L } ?: bytes.size.toLong(),
+                    pageCount = pageCount,
+                    extractedText = noteText,
+                    previewUri = previewUri,
+                    isScannedPdfFallback = renderedImages.isNotEmpty(),
+                    renderedPdfImagesBase64 = renderedImages
+                )
+            }
+
+            val doc = extractFromUri(context, uri).getOrThrow()
+            ChatAttachment(
+                id = id,
+                title = doc.title,
+                type = AttachmentType.DOCUMENT,
+                mimeType = doc.mimeType,
+                sizeBytes = meta.sizeBytes.takeIf { it > 0L } ?: doc.extractedText.length.toLong(),
+                pageCount = doc.pageCount,
+                extractedText = doc.extractedText
+            )
+        }
+    }
+
+    private data class UriMeta(
+        val displayName: String,
+        val mimeType: String,
+        val sizeBytes: Long
+    )
+
+    private fun resolveMeta(context: Context, uri: Uri): UriMeta {
+        val resolver = context.contentResolver
+        val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+        var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Imported Document"
+        var sizeBytes = 0L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0) {
+                    displayName = c.getString(nameIdx) ?: displayName
+                }
+                val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !c.isNull(sizeIdx)) {
+                    sizeBytes = c.getLong(sizeIdx)
+                }
+            }
+        }
+        return UriMeta(displayName, mimeType, sizeBytes)
+    }
+
+    private fun countPdfPages(context: Context, uri: Uri): Int = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+        } ?: 1
+    }.getOrDefault(1)
+
+    private fun renderPdfPagesBase64(context: Context, uri: Uri, maxPages: Int): List<String> = runCatching {
+        val result = mutableListOf<String>()
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                val count = minOf(renderer.pageCount, maxPages)
+                for (i in 0 until count) {
+                    renderer.openPage(i).use { page ->
+                        val scale = (1100f / page.width.coerceAtLeast(1)).coerceIn(0.5f, 2.0f)
+                        val w = (page.width * scale).toInt().coerceAtLeast(1)
+                        val h = (page.height * scale).toInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        Canvas(bmp).drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val jpeg = compressBitmapBounded(bmp, 900_000)
+                        bmp.recycle()
+                        result.add(Base64.encodeToString(jpeg, Base64.NO_WRAP))
+                    }
+                }
+            }
+        }
+        result
+    }.getOrDefault(emptyList())
+
+    private fun decodeDownscaledBitmap(context: Context, uri: Uri): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sampleSize = 1
+        var w = bounds.outWidth
+        var h = bounds.outHeight
+        while (w / 2 >= MAX_IMAGE_DIMENSION || h / 2 >= MAX_IMAGE_DIMENSION) {
+            sampleSize *= 2
+            w /= 2
+            h /= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)
+        }
+    }
+
+    private fun applyExifRotationIfNeeded(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+
+        val degrees = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        if (degrees == 0f) return bitmap
+        val matrix = Matrix().apply { postRotate(degrees) }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    private fun compressBitmapBounded(bitmap: Bitmap, maxBytes: Int): ByteArray {
+        var quality = 86
+        var outBytes: ByteArray
+        do {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            outBytes = out.toByteArray()
+            quality -= 12
+        } while (outBytes.size > maxBytes && quality >= 35)
+        return outBytes
+    }
+
+    private fun saveAttachmentPreview(context: Context, filename: String, bytes: ByteArray): File {
+        val dir = File(context.filesDir, "pda_attachments").apply { mkdirs() }
+        val target = File(dir, filename)
+        target.writeBytes(bytes)
+        return target
+    }
+
+    fun extractDocxText(docxBytes: ByteArray): String {
+        if (docxBytes.isEmpty()) return ""
+        return runCatching {
+            ZipInputStream(docxBytes.inputStream()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (entry.name == "word/document.xml") {
+                        val xml = zis.readBytes().toString(Charsets.UTF_8)
+                        return@runCatching parseWordXmlText(xml)
+                    }
+                    entry = zis.nextEntry
+                }
+                ""
+            }
+        }.getOrDefault("")
+    }
+
+    private fun parseWordXmlText(xml: String): String {
+        val factory = XmlPullParserFactory.newInstance()
+        factory.isNamespaceAware = false
+        val parser = factory.newPullParser()
+        parser.setInput(StringReader(xml))
+        val sb = StringBuilder()
+        var eventType = parser.eventType
+        while (eventType != XmlPullParser.END_DOCUMENT && sb.length < MAX_TEXT_CHARS) {
+            val name = parser.name
+            when (eventType) {
+                XmlPullParser.START_TAG -> {
+                    if (name == "w:tab") sb.append('\t')
+                    else if (name == "w:br") sb.append('\n')
+                }
+                XmlPullParser.TEXT -> sb.append(parser.text)
+                XmlPullParser.END_TAG -> {
+                    if (name == "w:p" || name == "w:tr") {
+                        if (sb.isNotEmpty() && !sb.endsWith("\n")) sb.append('\n')
+                    }
+                }
+            }
+            eventType = parser.next()
+        }
+        return sb.toString().replace(Regex("\n{3,}"), "\n\n").trim()
+    }
+
+    fun extractXlsxText(xlsxBytes: ByteArray): String {
+        if (xlsxBytes.isEmpty()) return ""
+        return runCatching {
+            var sharedStringsXml: String? = null
+            val sheets = linkedMapOf<String, String>()
+            ZipInputStream(xlsxBytes.inputStream()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    when {
+                        entry.name == "xl/sharedStrings.xml" ->
+                            sharedStringsXml = zis.readBytes().toString(Charsets.UTF_8)
+                        entry.name.startsWith("xl/worksheets/sheet") && entry.name.endsWith(".xml") ->
+                            sheets[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
+                    }
+                    entry = zis.nextEntry
+                }
+            }
+            val sharedStrings = sharedStringsXml?.let { parseSharedStrings(it) } ?: emptyList()
+            val out = StringBuilder()
+            sheets.toSortedMap().forEach { (sheetName, sheetXml) ->
+                out.append("## ").append(sheetName.substringAfterLast('/')).append('\n')
+                out.append(parseWorksheetXml(sheetXml, sharedStrings)).append("\n\n")
+            }
+            out.toString().trim()
+        }.getOrDefault("")
+    }
+
+    private fun parseSharedStrings(xml: String): List<String> {
+        val factory = XmlPullParserFactory.newInstance()
+        val parser = factory.newPullParser()
+        parser.setInput(StringReader(xml))
+        val items = mutableListOf<String>()
+        var inSi = false
+        var current = StringBuilder()
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> if (parser.name == "si") {
+                    inSi = true
+                    current = StringBuilder()
+                }
+                XmlPullParser.TEXT -> if (inSi) current.append(parser.text)
+                XmlPullParser.END_TAG -> if (parser.name == "si") {
+                    items.add(current.toString())
+                    inSi = false
+                }
+            }
+            event = parser.next()
+        }
+        return items
+    }
+
+    private fun parseWorksheetXml(xml: String, sharedStrings: List<String>): String {
+        val factory = XmlPullParserFactory.newInstance()
+        val parser = factory.newPullParser()
+        parser.setInput(StringReader(xml))
+        val sb = StringBuilder()
+        var cellType = ""
+        var inValue = false
+        var rowCells = mutableListOf<String>()
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT && sb.length < MAX_TEXT_CHARS) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "row" -> rowCells = mutableListOf()
+                    "c" -> cellType = parser.getAttributeValue(null, "t").orEmpty()
+                    "v", "t" -> inValue = true
+                }
+                XmlPullParser.TEXT -> if (inValue) {
+                    val raw = parser.text.orEmpty()
+                    val resolved = if (cellType == "s") {
+                        raw.toIntOrNull()?.let { idx -> sharedStrings.getOrNull(idx) } ?: raw
+                    } else raw
+                    if (resolved.isNotBlank()) rowCells.add(resolved)
+                }
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "v", "t" -> inValue = false
+                    "row" -> if (rowCells.isNotEmpty()) {
+                        sb.append(rowCells.joinToString(" | ")).append('\n')
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return sb.toString().trim()
+    }
+
+    private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var total = 0
@@ -101,7 +497,6 @@ object KnowledgeDocumentExtractor {
         val raw = String(pdfBytes, Charsets.ISO_8859_1)
         val collected = StringBuilder()
 
-        // 1. Decompress FlateDecode streams if present
         val streamRegex = Regex("stream\\r?\\n(.*?)\\r?\\nendstream", RegexOption.DOT_MATCHES_ALL)
         for (match in streamRegex.findAll(raw)) {
             val startOffset = match.groups[1]?.range?.first ?: continue
@@ -113,7 +508,6 @@ object KnowledgeDocumentExtractor {
             if (collected.length >= MAX_TEXT_CHARS) break
         }
 
-        // 2. Fallback scan if no stream blocks yielded text
         if (collected.isBlank()) {
             extractTextOperators(raw, collected)
         }

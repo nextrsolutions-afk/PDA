@@ -50,6 +50,9 @@ object HelloPdaBus {
     private val _wakeCommands = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val wakeCommands: SharedFlow<String> = _wakeCommands.asSharedFlow()
 
+    private val _pausedForInAppVoice = MutableStateFlow(false)
+    val pausedForInAppVoice: StateFlow<Boolean> = _pausedForInAppVoice.asStateFlow()
+
     internal fun updateRunning(running: Boolean, status: String) {
         _isRunning.value = running
         _statusText.value = status
@@ -62,6 +65,10 @@ object HelloPdaBus {
 
     internal fun updateHeard(text: String) {
         _lastHeardPhrase.value = text
+    }
+
+    fun setPausedForInAppVoice(paused: Boolean) {
+        _pausedForInAppVoice.value = paused
     }
 }
 
@@ -126,8 +133,16 @@ class HelloPdaWakeService : Service() {
         return START_REDELIVER_INTENT
     }
 
+    private var consecutiveErrors = 0
+
     private fun startRecognitionCycle() {
         if (!shouldKeepListening) return
+        if (HelloPdaBus.pausedForInAppVoice.value) {
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = null
+            scheduleNextCycle(900L)
+            return
+        }
         runCatching {
             speechRecognizer?.destroy()
             val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
@@ -146,12 +161,15 @@ class HelloPdaWakeService : Service() {
                 }
 
                 override fun onResults(results: Bundle?) {
+                    consecutiveErrors = 0
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     handleSpokenPhrase(spoken)
                     scheduleNextCycle(350L)
                 }
 
                 override fun onError(error: Int) {
+                    consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(5)
+                    val backoffMs = (500L * (1 shl (consecutiveErrors - 1))).coerceAtMost(4000L)
                     when (error) {
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                             HelloPdaBus.updateRunning(false, "Microphone permission revoked; stopped.")
@@ -169,10 +187,10 @@ class HelloPdaWakeService : Service() {
                                 true,
                                 "OS speech service needs network unless offline pack is downloaded"
                             )
-                            scheduleNextCycle(2500L)
+                            scheduleNextCycle(maxOf(2500L, backoffMs))
                         }
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleNextCycle(1200L)
-                        else -> scheduleNextCycle(550L)
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleNextCycle(maxOf(1200L, backoffMs))
+                        else -> scheduleNextCycle(backoffMs)
                     }
                 }
             })

@@ -21,6 +21,7 @@ import com.example.data.local.entity.PermissionTier
 import com.example.data.local.entity.PrivacyAccessLogEntity
 import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.ResearchItemEntity
+import com.example.data.local.entity.ToolConfigEntity
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
@@ -40,6 +41,7 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     val queuedMessages: Flow<List<QueuedMessageEntity>> = dao.observeQueuedMessages()
     val dynamicPages: Flow<List<DynamicPageEntity>> = dao.observeDynamicPages()
     val permissionPolicies: Flow<List<PermissionPolicyEntity>> = dao.observePermissionPolicies()
+    val toolConfigs: Flow<List<ToolConfigEntity>> = dao.observeToolConfigs()
 
     // Personal Memory (strictly separate from chat history)
     suspend fun getApprovedMemories(): List<MemoryEntity> = dao.getApprovedMemoriesSync()
@@ -101,13 +103,35 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         )
     }
 
+    suspend fun setConversationPinned(conversationId: Long, pinned: Boolean) {
+        val existing = dao.getConversationById(conversationId) ?: return
+        dao.updateConversation(existing.copy(isPinned = pinned))
+    }
+
     suspend fun renameConversation(id: Long, newTitle: String) {
         val existing = dao.getConversationById(id) ?: return
         if (newTitle.isBlank()) return
         dao.updateConversation(existing.copy(title = newTitle.trim(), updatedAtMillis = System.currentTimeMillis()))
     }
 
+    suspend fun clearConversationMessages(conversationId: Long) {
+        dao.deleteMessagesForConversation(conversationId)
+        dao.getConversationById(conversationId)?.let { conv ->
+            dao.updateConversation(conv.copy(updatedAtMillis = System.currentTimeMillis()))
+        }
+    }
+
     suspend fun deleteConversation(id: Long) = dao.deleteConversationById(id)
+
+    suspend fun searchConversationsSync(query: String): List<ConversationEntity> {
+        val clean = query.trim()
+        return if (clean.isBlank()) emptyList() else dao.searchConversationsSync(clean)
+    }
+
+    suspend fun searchMessagesByContentSync(query: String): List<ChatMessageEntity> {
+        val clean = query.trim()
+        return if (clean.isBlank()) emptyList() else dao.searchMessagesByContentSync(clean)
+    }
 
     suspend fun addMessage(message: ChatMessageEntity): Long {
         val id = dao.insertMessage(message)
@@ -118,6 +142,34 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     }
 
     suspend fun updateMessage(message: ChatMessageEntity) = dao.updateMessage(message)
+
+    suspend fun editUserMessageAndTrimFollowing(
+        conversationId: Long,
+        messageId: Long,
+        newContent: String
+    ): ChatMessageEntity? {
+        val target = dao.getMessageById(messageId) ?: return null
+        if (target.conversationId != conversationId) return null
+        val updated = target.copy(content = newContent.trim())
+        dao.updateMessage(updated)
+        dao.deleteMessagesStrictlyAfter(
+            conversationId = conversationId,
+            fromTimestampMillis = target.timestampMillis,
+            afterId = target.id
+        )
+        dao.getConversationById(conversationId)?.let { conv ->
+            dao.updateConversation(conv.copy(updatedAtMillis = System.currentTimeMillis()))
+        }
+        return updated
+    }
+
+    suspend fun deleteMessagesAfter(conversationId: Long, message: ChatMessageEntity) {
+        dao.deleteMessagesStrictlyAfter(
+            conversationId = conversationId,
+            fromTimestampMillis = message.timestampMillis,
+            afterId = message.id
+        )
+    }
 
     // Research
     suspend fun saveResearchItem(item: ResearchItemEntity): Long = dao.insertResearchItem(item)
@@ -369,4 +421,28 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
 
     suspend fun upsertPermissionPolicy(policy: PermissionPolicyEntity): Long =
         dao.upsertPermissionPolicy(policy.copy(updatedAtMillis = System.currentTimeMillis()))
+
+    // Agent Tool Configurations
+    suspend fun getToolConfigsSync(): List<ToolConfigEntity> = dao.getToolConfigsSync()
+
+    suspend fun isToolEnabled(toolName: String): Boolean =
+        dao.getToolConfig(toolName)?.enabled ?: true
+
+    suspend fun setToolEnabled(toolName: String, enabled: Boolean) {
+        val existing = dao.getToolConfig(toolName)
+        dao.upsertToolConfig(
+            (existing ?: ToolConfigEntity(toolName = toolName)).copy(enabled = enabled)
+        )
+    }
+
+    suspend fun recordToolExecution(toolName: String, status: String, error: String = "") {
+        val existing = dao.getToolConfig(toolName)
+        dao.upsertToolConfig(
+            (existing ?: ToolConfigEntity(toolName = toolName)).copy(
+                lastExecutedAtMillis = System.currentTimeMillis(),
+                lastStatus = status,
+                lastError = error.take(240)
+            )
+        )
+    }
 }

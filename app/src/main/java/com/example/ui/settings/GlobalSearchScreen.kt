@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.entity.ChatMessageEntity
 import com.example.ui.assistant.AssistantViewModel
 import com.example.ui.components.PdaCard
 import com.example.ui.components.PdaEmptyState
@@ -94,6 +96,16 @@ fun GlobalSearchScreen(
 
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(GlobalSearchCategory.ALL) }
+    var matchedMessages by remember { mutableStateOf<List<ChatMessageEntity>>(emptyList()) }
+
+    LaunchedEffect(query) {
+        val clean = query.trim()
+        matchedMessages = if (clean.length >= 2) {
+            assistantViewModel.searchMessageMatches(clean)
+        } else {
+            emptyList()
+        }
+    }
 
     val allResults = remember(
         query,
@@ -103,6 +115,7 @@ fun GlobalSearchScreen(
         prodState.plannerEvents,
         settingsState.memories,
         assistantState.conversations,
+        matchedMessages,
         settingsState.knowledgeDocs,
         lifeState.projects
     ) {
@@ -183,9 +196,12 @@ fun GlobalSearchScreen(
                 }
             }
             if (selectedCategory == GlobalSearchCategory.ALL || selectedCategory == GlobalSearchCategory.CHATS) {
+                val convMap = assistantState.conversations.associateBy { it.id }
+                val matchedByTitleIds = mutableSetOf<Long>()
                 assistantState.conversations.filter {
                     it.title.contains(q, ignoreCase = true)
                 }.forEach { conv ->
+                    matchedByTitleIds.add(conv.id)
                     add(
                         GlobalSearchResult(
                             id = "chat_${conv.id}",
@@ -200,6 +216,28 @@ fun GlobalSearchScreen(
                         )
                     )
                 }
+                matchedMessages
+                    .distinctBy { it.conversationId }
+                    .take(15)
+                    .forEach { msg ->
+                        val convTitle = convMap[msg.conversationId]?.title ?: "Conversation #${msg.conversationId}"
+                        val keyPrefix = if (msg.conversationId in matchedByTitleIds) "chatmsg_${msg.id}" else "chat_${msg.conversationId}"
+                        if (msg.conversationId !in matchedByTitleIds) {
+                            add(
+                                GlobalSearchResult(
+                                    id = keyPrefix,
+                                    title = convTitle,
+                                    subtitle = "Message match: ${msg.content.take(80).replace('\n', ' ')}",
+                                    category = GlobalSearchCategory.CHATS,
+                                    icon = Icons.Rounded.ChatBubbleOutline,
+                                    onOpen = {
+                                        assistantViewModel.selectConversation(msg.conversationId)
+                                        onNavigate(PdaRoute.Assistant)
+                                    }
+                                )
+                            )
+                        }
+                    }
             }
             if (selectedCategory == GlobalSearchCategory.ALL || selectedCategory == GlobalSearchCategory.DOCS) {
                 settingsState.knowledgeDocs.filter {

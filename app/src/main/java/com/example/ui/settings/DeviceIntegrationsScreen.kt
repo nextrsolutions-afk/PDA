@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.device.DeviceAppInfo
 import com.example.core.device.DeviceContactInfo
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.integrations.DriveFileEntry
 import com.example.core.integrations.ExternalConnectorService
 import com.example.core.integrations.IntegrationPluginDescriptor
 import com.example.core.integrations.OAuthCallbackBus
@@ -122,6 +123,9 @@ fun DeviceIntegrationsScreen(
 
     var showAddConnector by remember { mutableStateOf(false) }
     var connectorSeed by remember { mutableStateOf<IntegrationPluginDescriptor?>(null) }
+    var driveQuery by remember { mutableStateOf("") }
+    var activeDriveIntegration by remember { mutableStateOf<ExternalIntegrationEntity?>(null) }
+    var restoreDriveTarget by remember { mutableStateOf<Pair<ExternalIntegrationEntity, DriveFileEntry>?>(null) }
 
     val apps = remember(refreshTick, appFilter) {
         val all = deviceManager.getLaunchableApps()
@@ -340,6 +344,22 @@ fun DeviceIntegrationsScreen(
                                                         modifier = Modifier.minimumInteractiveComponentSize()
                                                     ) { Text("Revoke") }
                                                 }
+                                                if (integ.integrationType == IntegrationKind.GOOGLE_DRIVE.name) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            activeDriveIntegration = integ
+                                                            settingsViewModel.browseDriveFiles(integ, driveQuery)
+                                                        },
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    ) { Text("Browse Files") }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            activeDriveIntegration = integ
+                                                            settingsViewModel.uploadPdaBackupToDrive(integ)
+                                                        },
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    ) { Text("Backup Now") }
+                                                }
                                             }
                                             IntegrationKind.WHATSAPP_CLOUD.name -> {
                                                 OutlinedButton(
@@ -367,6 +387,81 @@ fun DeviceIntegrationsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
+                            }
+                        }
+                        val resolvedDriveIntegration = activeDriveIntegration
+                            ?: settingsState.integrations.firstOrNull { it.integrationType == IntegrationKind.GOOGLE_DRIVE.name }
+                        if (resolvedDriveIntegration != null && (settingsState.driveLoading || settingsState.driveFiles.isNotEmpty() || settingsState.drivePreviewText.isNotBlank())) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            PdaCard(containerColor = MaterialTheme.colorScheme.surface) {
+                                PdaSectionHeader(
+                                    title = "Google Drive Files (Optional)",
+                                    subtitle = if (settingsState.driveLoading) "Syncing with Google Drive..." else "${settingsState.driveFiles.size} file(s) • Import to Knowledge or restore backup"
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = driveQuery,
+                                        onValueChange = { driveQuery = it },
+                                        label = { Text("Search Drive file name") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedButton(
+                                        onClick = { settingsViewModel.browseDriveFiles(resolvedDriveIntegration, driveQuery) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) { Text("Search") }
+                                }
+                                settingsState.driveFiles.take(10).forEach { file ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(file.name, style = MaterialTheme.typography.titleSmall)
+                                            val kb = if (file.sizeBytes > 0L) " • ${(file.sizeBytes / 1024L).coerceAtLeast(1L)} KB" else ""
+                                            Text(
+                                                text = "${file.mimeType}$kb",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            OutlinedButton(
+                                                onClick = { settingsViewModel.importDriveFileToKnowledge(resolvedDriveIntegration, file) },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) { Text("Import") }
+                                            if (file.mimeType.contains("json", ignoreCase = true) || file.name.endsWith(".json", ignoreCase = true)) {
+                                                OutlinedButton(
+                                                    onClick = { restoreDriveTarget = resolvedDriveIntegration to file },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) { Text("Restore") }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (settingsState.drivePreviewText.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Preview: ${settingsState.drivePreviewTitle}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = { settingsViewModel.clearDrivePreview() }) { Text("Close") }
+                                    }
+                                    Text(
+                                        text = settingsState.drivePreviewText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -812,6 +907,20 @@ fun DeviceIntegrationsScreen(
                 confirmLaunchApp = null
             },
             onDismiss = { confirmLaunchApp = null }
+        )
+    }
+
+    restoreDriveTarget?.let { (integration, file) ->
+        PdaConfirmDialog(
+            title = "Restore Backup from Google Drive",
+            message = "Merge/restore PDA records from \"${file.name}\"? Existing local items may be updated.",
+            confirmLabel = "Restore",
+            isDestructive = false,
+            onConfirm = {
+                settingsViewModel?.restorePdaBackupFromDrive(integration, file)
+                restoreDriveTarget = null
+            },
+            onDismiss = { restoreDriveTarget = null }
         )
     }
 }

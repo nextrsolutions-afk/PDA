@@ -46,6 +46,14 @@ data class GithubRepoSummary(
     val htmlUrl: String
 )
 
+data class DriveFileEntry(
+    val id: String,
+    val name: String,
+    val mimeType: String,
+    val modifiedTime: String = "",
+    val sizeBytes: Long = 0L
+)
+
 @Serializable
 data class OAuthCredentialBundle(
     val accessToken: String = "",
@@ -400,7 +408,7 @@ class ExternalConnectorService(
         return when (kind) {
             IntegrationKind.GMAIL_API -> "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose"
             IntegrationKind.GOOGLE_CALENDAR -> "https://www.googleapis.com/auth/calendar.events"
-            IntegrationKind.GOOGLE_DRIVE -> "https://www.googleapis.com/auth/drive.readonly"
+            IntegrationKind.GOOGLE_DRIVE -> "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"
             IntegrationKind.GOOGLE_TASKS -> "https://www.googleapis.com/auth/tasks"
             else -> integration.scopes.ifBlank { "openid email profile" }
         }
@@ -679,6 +687,184 @@ class ExternalConnectorService(
                 repos
             }
         }
+
+    suspend fun listDriveFiles(
+        integration: ExternalIntegrationEntity,
+        query: String = ""
+    ): Result<List<DriveFileEntry>> = withContext(Dispatchers.IO) {
+        runCatching {
+            enforcePermission(integration.name, "List Google Drive files")
+            val bundle = readCredentialBundle(integration.secretSlot)
+            require(bundle.accessToken.isNotBlank()) {
+                "Google Drive requires OAuth 2.0 sign-in. Local storage & backup work without Google Drive."
+            }
+            val base = KeystoreCryptoManager.validateHttpsEndpoint(
+                integration.baseUrl.ifBlank { "https://www.googleapis.com/drive/v3" }
+            ).getOrThrow().trimEnd('/')
+            val filterClause = if (query.isBlank()) {
+                "trashed = false"
+            } else {
+                val safeQ = query.trim().replace("'", "\\'")
+                "trashed = false and name contains '$safeQ'"
+            }
+            val endpoint = "$base/files?pageSize=25&orderBy=modifiedTime%20desc&fields=files(id,name,mimeType,modifiedTime,size)&q=${
+                URLEncoder.encode(filterClause, "UTF-8")
+            }"
+            val (code, body, _) = executeAuthenticatedGetWithRefresh(endpoint, integration.secretSlot)
+            if (code !in 200..299) {
+                error("Google Drive HTTP $code: ${body.take(180)}")
+            }
+            val files = parseDriveFilesResponse(body)
+            updateStatus(integration, true, "CONNECTED", "Listed ${files.size} Drive file(s)")
+            aiMemoryRepo.logPrivacyAccess(
+                category = "EXTERNAL_INTEGRATION",
+                actor = integration.name,
+                detail = "Listed ${files.size} Google Drive files",
+                allowed = true
+            )
+            files
+        }
+    }
+
+    suspend fun downloadDriveFileText(
+        integration: ExternalIntegrationEntity,
+        fileId: String,
+        mimeType: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            enforcePermission(integration.name, "Download Google Drive file $fileId")
+            val base = KeystoreCryptoManager.validateHttpsEndpoint(
+                integration.baseUrl.ifBlank { "https://www.googleapis.com/drive/v3" }
+            ).getOrThrow().trimEnd('/')
+            val encodedId = URLEncoder.encode(fileId.trim(), "UTF-8")
+            val endpoint = if (mimeType.startsWith("application/vnd.google-apps.")) {
+                "$base/files/$encodedId/export?mimeType=text%2Fplain"
+            } else {
+                "$base/files/$encodedId?alt=media"
+            }
+            val (code, body, _) = executeAuthenticatedGetWithRefresh(endpoint, integration.secretSlot)
+            if (code !in 200..299) {
+                error("Drive download HTTP $code: ${body.take(160)}")
+            }
+            aiMemoryRepo.logPrivacyAccess(
+                category = "EXTERNAL_INTEGRATION",
+                actor = integration.name,
+                detail = "Downloaded Drive file $fileId (${body.length} chars)",
+                allowed = true
+            )
+            body
+        }
+    }
+
+    suspend fun uploadFileToDrive(
+        integration: ExternalIntegrationEntity,
+        fileName: String,
+        contentText: String,
+        mimeType: String = "application/json"
+    ): Result<DriveFileEntry> = withContext(Dispatchers.IO) {
+        runCatching {
+            enforcePermission(integration.name, "Upload '$fileName' to Google Drive")
+            var bundle = readCredentialBundle(integration.secretSlot)
+            require(bundle.accessToken.isNotBlank()) {
+                "Google Drive OAuth token is required to upload backups."
+            }
+            val base = KeystoreCryptoManager.validateHttpsEndpoint(
+                integration.baseUrl.ifBlank { "https://www.googleapis.com/drive/v3" }
+            ).getOrThrow().trimEnd('/')
+            val uploadEndpoint = if (base.contains("googleapis.com/drive/v3")) {
+                base.replace("googleapis.com/drive/v3", "googleapis.com/upload/drive/v3") + "/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size"
+            } else {
+                "$base/upload/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size"
+            }
+
+            fun performUpload(token: String): Pair<Int, String> {
+                val boundary = "pda_drive_boundary_${System.currentTimeMillis()}"
+                val metadataJson = JsonObject(
+                    mapOf(
+                        "name" to JsonPrimitive(fileName),
+                        "mimeType" to JsonPrimitive(mimeType)
+                    )
+                ).toString()
+                val multipartBody = buildString {
+                    append("--").append(boundary).append("\r\n")
+                    append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+                    append(metadataJson).append("\r\n")
+                    append("--").append(boundary).append("\r\n")
+                    append("Content-Type: ").append(mimeType).append("; charset=UTF-8\r\n\r\n")
+                    append(contentText).append("\r\n")
+                    append("--").append(boundary).append("--")
+                }
+                val conn = (URL(uploadEndpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 20_000
+                    readTimeout = 25_000
+                    setRequestProperty("Authorization", "Bearer ${token.trim()}")
+                    setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+                    setRequestProperty("User-Agent", "PDA-Android-Assistant")
+                }
+                return try {
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                        it.write(multipartBody)
+                        it.flush()
+                    }
+                    val rc = conn.responseCode
+                    val stream = if (rc in 200..299) conn.inputStream else conn.errorStream
+                    rc to stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                } finally {
+                    conn.disconnect()
+                }
+            }
+
+            var (code, body) = performUpload(bundle.accessToken)
+            if (code == 401 && bundle.refreshToken.isNotBlank() && bundle.clientId.isNotBlank()) {
+                val refreshed = refreshOAuthAccessToken(bundle)
+                if (refreshed != null) {
+                    saveCredentialBundle(integration.secretSlot, refreshed)
+                    bundle = refreshed
+                    val retry = performUpload(bundle.accessToken)
+                    code = retry.first
+                    body = retry.second
+                }
+            }
+            if (code !in 200..299) {
+                error("Drive upload HTTP $code: ${body.take(180)}")
+            }
+            val obj = json.parseToJsonElement(body).jsonObject
+            val uploaded = DriveFileEntry(
+                id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                name = obj["name"]?.jsonPrimitive?.contentOrNull ?: fileName,
+                mimeType = obj["mimeType"]?.jsonPrimitive?.contentOrNull ?: mimeType,
+                modifiedTime = obj["modifiedTime"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                sizeBytes = obj["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: contentText.length.toLong()
+            )
+            updateStatus(integration, true, "CONNECTED", "Uploaded ${uploaded.name}")
+            aiMemoryRepo.logPrivacyAccess(
+                category = "EXTERNAL_INTEGRATION",
+                actor = integration.name,
+                detail = "Uploaded '${uploaded.name}' to Google Drive",
+                allowed = true
+            )
+            uploaded
+        }
+    }
+
+    internal fun parseDriveFilesResponse(rawJson: String): List<DriveFileEntry> {
+        val obj = json.parseToJsonElement(rawJson).jsonObject
+        val arr = obj["files"]?.jsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val item = el.jsonObject
+            val id = item["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val name = item["name"]?.jsonPrimitive?.contentOrNull ?: id
+            DriveFileEntry(
+                id = id,
+                name = name,
+                mimeType = item["mimeType"]?.jsonPrimitive?.contentOrNull ?: "application/octet-stream",
+                modifiedTime = item["modifiedTime"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                sizeBytes = item["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+            )
+        }
+    }
 
     suspend fun sendWebhookEvent(
         integration: ExternalIntegrationEntity,

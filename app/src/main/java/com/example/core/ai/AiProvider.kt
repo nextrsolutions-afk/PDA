@@ -1,5 +1,7 @@
 package com.example.core.ai
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.util.Log
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.entity.AiProviderConfigEntity
@@ -83,6 +85,8 @@ interface AiProvider {
         userMessage: String,
         systemInstructionText: String,
         preferredProviderId: Long? = null,
+        attachments: List<ChatAttachment> = emptyList(),
+        modelOverride: String? = null,
         onPartialText: (String) -> Unit
     ): Pair<String, String> = streamConversation(history, userMessage, systemInstructionText, onPartialText) to providerName
 
@@ -300,9 +304,11 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         history: List<ChatMessageEntity>,
         userMessage: String,
         systemInstructionText: String,
+        attachments: List<ChatAttachment>,
+        modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String {
-        val modelId = config.modelName.ifBlank { "gemini-4-hydrogen" }
+        val modelId = modelOverride?.takeIf { it.isNotBlank() } ?: config.modelName.ifBlank { "gemini-4-hydrogen" }
         val level = if (modelId == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
         val primary = createChatModel(modelId, level, config.maxTokens, systemInstructionText)
         val fallback = createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, config.maxTokens, systemInstructionText)
@@ -316,10 +322,24 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
                 content(role) { text(msg.content) }
             }
 
+        val effectivePrompt = buildPromptWithDocumentAttachments(userMessage, attachments)
+        val imagePayloads = collectImageBase64Payloads(attachments)
+        val bitmaps = imagePayloads.mapNotNull { (_, b64) ->
+            runCatching {
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+
+        val messageContent = content("user") {
+            bitmaps.forEach { image(it) }
+            text(effectivePrompt)
+        }
+
         return runWithFallback(primary, fallback, primaryTimeoutMs = timeoutMs.coerceAtMost(PRIMARY_TIMEOUT_MS)) { model ->
             val chat = model.startChat(history = chatHistory)
             val buffer = StringBuilder()
-            chat.sendMessageStream(userMessage).collect { chunk ->
+            chat.sendMessageStream(messageContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
@@ -502,13 +522,21 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
                 22. manage_integration: {"action":"list|test|fetch_github","name":"..."}
                 23. launch_device_control: {"action":"whatsapp|youtube|dialer|accessibility_settings|notification_listener_settings","query":"..."}
                 24. dev_inspect_proposal: {"target":"...","ruleDescription":"..."}
+                25. list_tasks (read-only): {"filter":"open|today|completed|all"}
+                26. search_notes (read-only): {"query":"..."}
+                27. search_memories (read-only): {"query":"..."}
+                28. search_conversations (read-only): {"query":"..."}
+                29. list_calendar_events (read-only): {"daysAhead":"7"}
+                30. summarize_finance_month (read-only): {}
+                31. get_notifications_summary (read-only): {}
 
                 Single format:
                 <tool_call>{"tool":"create_task","summary":"Create task 'Review notes' for tomorrow","requiresConfirmation":true,"params":{"title":"Review notes","priority":"HIGH","dueDaysFromToday":"1","category":"Study"}}</tool_call>
                 Multi-step format:
                 <tool_calls>[{"tool":"schedule_event","summary":"Schedule Kotlin review","requiresConfirmation":true,"params":{"title":"Kotlin review","daysFromToday":"1","startHour":"18","durationMinutes":"60","category":"Study"}},{"tool":"create_reminder","summary":"Daily 6 PM study reminder","requiresConfirmation":true,"params":{"title":"Study time","minutesFromNow":"1440","recurrence":"DAILY"}}]</tool_calls>
 
-                Only emit tool calls when the user clearly intends an operation. For questions, summaries, or advice, reply directly without tool tags.
+                When you need facts from the user's tasks, notes, memories, schedule, finance, or past chats before answering, call a read-only tool with requiresConfirmation:false — PDA will execute it and feed the result right back to you for the final answer.
+                Only emit action tool calls when the user clearly intends an operation. For pure questions or advice without needed lookups, reply directly without tool tags.
                 NEVER ask the user to paste raw API keys directly into chat messages; instead use configure_provider_prompt so PDA opens the secure Keystore sheet.
             """.trimIndent()
         }
@@ -639,6 +667,8 @@ class AiRouter(
         userMessage: String,
         systemInstructionText: String,
         preferredProviderId: Long?,
+        attachments: List<ChatAttachment>,
+        modelOverride: String?,
         onPartialText: (String) -> Unit
     ): Pair<String, String> {
         val prefs = preferencesRepo.preferencesFlow.first()
@@ -676,6 +706,10 @@ class AiRouter(
 
             val apiKey = if (provider.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(provider.apiKeySlot) else null
             val adapter = adapterFor(provider.providerType)
+            val effectiveModelOverride = modelOverride?.takeIf {
+                it.isNotBlank() && (preferredProviderId == null || provider.id == preferredProviderId)
+            }
+            val modelLabel = effectiveModelOverride ?: provider.modelName
             try {
                 val reply = adapter.streamChat(
                     config = provider,
@@ -683,6 +717,8 @@ class AiRouter(
                     history = history,
                     userMessage = effectiveUserMsg,
                     systemInstructionText = effectiveSystem,
+                    attachments = attachments,
+                    modelOverride = effectiveModelOverride,
                     onPartialText = onPartialText
                 )
                 if (reply.isBlank()) {
@@ -691,12 +727,12 @@ class AiRouter(
                 aiMemoryRepo.incrementProviderUsage(provider)
                 aiMemoryRepo.logPrivacyAccess(
                     category = "EXTERNAL_AI",
-                    actor = "${provider.name} (${provider.modelName})",
-                    detail = "${taskKind.label} • ${effectiveUserMsg.length} chars sent" +
+                    actor = "${provider.name} ($modelLabel)",
+                    detail = "${taskKind.label} • ${effectiveUserMsg.length} chars + ${attachments.size} attachment(s)" +
                         if (prefs.privacyCategories.redactPiiInPrompts) " (PII redacted)" else "",
                     allowed = true
                 )
-                return reply to "${provider.name} (${provider.modelName})"
+                return reply to "${provider.name} ($modelLabel)"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

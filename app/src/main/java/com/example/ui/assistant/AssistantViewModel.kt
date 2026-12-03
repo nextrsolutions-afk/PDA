@@ -6,17 +6,25 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.ai.AgentActivityState
+import com.example.core.ai.AgentStepLog
+import com.example.core.ai.AgentStepStatus
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiProvider
 import com.example.core.ai.AiTaskKind
 import com.example.core.ai.AssistantReplyParser
+import com.example.core.ai.ChatAttachment
+import com.example.core.ai.ChatAttachmentCodec
 import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
+import com.example.core.device.DeviceIntegrationManager
 import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.offline.OfflineCapabilityInspector
 import com.example.core.offline.OfflineCommandProcessor
 import com.example.core.security.KeystoreCryptoManager
+import com.example.core.sharing.ConversationExporter
+import com.example.core.sharing.ExportFormat
 import com.example.core.voice.HelloPdaBus
 import com.example.core.voice.VoiceController
 import com.example.core.voice.VoiceState
@@ -26,6 +34,7 @@ import com.example.data.local.entity.AiProviderKind
 import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
+import com.example.data.local.entity.KnowledgeDocumentEntity
 import com.example.data.local.entity.MemoryCategory
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.ReminderStatus
@@ -38,6 +47,7 @@ import com.example.data.repository.ProductivityRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +67,15 @@ sealed interface GenerationUiState {
     data object Loading : GenerationUiState
     data class Streaming(val text: String) : GenerationUiState
     data class Error(val message: String) : GenerationUiState
+}
+
+enum class VoiceCaptureMode {
+    NONE,
+    RECORDING_FOR_EDIT,
+    RECORDING_FOR_DIRECT_SEND,
+    PENDING_REVIEW,
+    WAITING_SEND,
+    ERROR
 }
 
 data class PendingToolAction(
@@ -82,23 +101,35 @@ data class AssistantUiState(
     val archivedConversations: List<ConversationEntity> = emptyList(),
     val activeConversationId: Long? = null,
     val activeConversationProviderId: Long? = null,
+    val activeConversationModelName: String = "",
     val messages: List<ChatMessageEntity> = emptyList(),
     val isTemporaryMode: Boolean = false,
     val availableProviders: List<AiProviderConfigEntity> = emptyList(),
-    val activeProviderLabel: String = "Gemini (Firebase AI Logic)",
+    val activeProviderLabel: String = "Gemini (Built-in)",
     val generationState: GenerationUiState = GenerationUiState.Idle,
     val voiceState: VoiceState = VoiceState.IDLE,
     val partialVoiceText: String = "",
     val voiceError: String? = null,
+    val voiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.NONE,
+    val voiceTranscriptDraft: String = "",
+    val voiceRmsLevel: Float = 0f,
+    val voiceConversationActive: Boolean = false,
+    val lastSpokenText: String = "",
     val searchQuery: String = "",
+    val contentMatchedConversationIds: Set<Long> = emptySet(),
     val pendingToolActions: Map<Long, PendingToolAction> = emptyMap(),
+    val agentActivity: AgentActivityState = AgentActivityState(),
     val lastFailedPrompt: String? = null,
     val attachedLabel: String? = null,
     val attachedContextText: String? = null,
+    val attachments: List<ChatAttachment> = emptyList(),
     val attachmentError: String? = null,
     val messageFeedback: Map<Long, Boolean> = emptyMap(),
+    val selectedMessageIds: Set<Long> = emptySet(),
+    val pendingMemorySuggestions: List<MemoryEntity> = emptyList(),
     val providerKeyPrompt: ProviderKeyPromptRequest? = null,
-    val showArchivedHistory: Boolean = false
+    val showArchivedHistory: Boolean = false,
+    val statusBanner: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -112,27 +143,37 @@ class AssistantViewModel(
     private val preferencesRepo: UserPreferencesRepository,
     val voiceController: VoiceController,
     private val offlineCommandProcessor: OfflineCommandProcessor? = null,
-    private val keystoreCrypto: KeystoreCryptoManager? = null
+    private val keystoreCrypto: KeystoreCryptoManager? = null,
+    private val deviceManager: DeviceIntegrationManager? = null
 ) : ViewModel() {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val ephemeralIdGen = AtomicLong(-10L)
 
-    // Cold-start intentionally opens in a blank new chat (activeConversationId = null)
     private val _activeConversationId = MutableStateFlow<Long?>(null)
     private val _pendingNewChatProviderId = MutableStateFlow<Long?>(null)
+    private val _pendingNewChatModelName = MutableStateFlow("")
     private val _isTemporaryMode = MutableStateFlow(false)
     private val _ephemeralMessages = MutableStateFlow<List<ChatMessageEntity>>(emptyList())
     private val _generationState = MutableStateFlow<GenerationUiState>(GenerationUiState.Idle)
     private val _searchQuery = MutableStateFlow("")
+    private val _contentMatchedConvIds = MutableStateFlow<Set<Long>>(emptySet())
     private val _showArchivedHistory = MutableStateFlow(false)
     private val _pendingTools = MutableStateFlow<Map<Long, PendingToolAction>>(emptyMap())
+    private val _agentActivity = MutableStateFlow(AgentActivityState())
     private val _lastFailedPrompt = MutableStateFlow<String?>(null)
     private val _attachedLabel = MutableStateFlow<String?>(null)
     private val _attachedContextText = MutableStateFlow<String?>(null)
+    private val _attachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
     private val _attachmentError = MutableStateFlow<String?>(null)
     private val _messageFeedback = MutableStateFlow<Map<Long, Boolean>>(emptyMap())
+    private val _selectedMessageIds = MutableStateFlow<Set<Long>>(emptySet())
     private val _providerKeyPrompt = MutableStateFlow<ProviderKeyPromptRequest?>(null)
+    private val _voiceCaptureMode = MutableStateFlow(VoiceCaptureMode.NONE)
+    private val _voiceTranscriptDraft = MutableStateFlow("")
+    private val _voiceConversationActive = MutableStateFlow(false)
+    private val _statusBanner = MutableStateFlow<String?>(null)
+
     private var activeGenerationJob: Job? = null
     private var lastWakeCommandText: String = ""
     private var lastWakeCommandAtMillis: Long = 0L
@@ -148,9 +189,19 @@ class AssistantViewModel(
     private val voiceBundleFlow = combine(
         voiceController.voiceState,
         voiceController.partialTranscript,
-        voiceController.voiceError
-    ) { state, partial, err ->
-        Triple(state, partial, err)
+        voiceController.voiceError,
+        voiceController.rmsLevel,
+        voiceController.lastSpokenText
+    ) { state, partial, err, rms, lastSpoken ->
+        VoiceBundle(state, partial, err, rms, lastSpoken)
+    }
+
+    private val voiceUiBundleFlow = combine(
+        _voiceCaptureMode,
+        _voiceTranscriptDraft,
+        _voiceConversationActive
+    ) { mode, draft, convActive ->
+        Triple(mode, draft, convActive)
     }
 
     private val baseFlow = combine(
@@ -176,9 +227,11 @@ class AssistantViewModel(
         _isTemporaryMode,
         aiMemoryRepo.aiProviders,
         _searchQuery,
+        _contentMatchedConvIds,
         _pendingTools,
         _lastFailedPrompt,
         _pendingNewChatProviderId,
+        _pendingNewChatModelName,
         _showArchivedHistory
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
@@ -186,42 +239,68 @@ class AssistantViewModel(
             isTemp = arr[0] as Boolean,
             providers = arr[1] as List<AiProviderConfigEntity>,
             query = arr[2] as String,
-            pending = arr[3] as Map<Long, PendingToolAction>,
-            failed = arr[4] as String?,
-            pendingProviderId = arr[5] as Long?,
-            showArchived = arr[6] as Boolean
+            contentMatches = arr[3] as Set<Long>,
+            pending = arr[4] as Map<Long, PendingToolAction>,
+            failed = arr[5] as String?,
+            pendingProviderId = arr[6] as Long?,
+            pendingModelName = arr[7] as String,
+            showArchived = arr[8] as Boolean
         )
     }
 
     private val composerExtrasFlow = combine(
         _attachedLabel,
         _attachedContextText,
+        _attachments,
         _attachmentError,
         _messageFeedback,
-        _providerKeyPrompt
-    ) { label, ctx, err, feedback, keyPrompt ->
-        ComposerExtrasBundle(label, ctx, err, feedback, keyPrompt)
+        _providerKeyPrompt,
+        _selectedMessageIds,
+        _agentActivity,
+        aiMemoryRepo.memories,
+        _statusBanner
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        ComposerExtrasBundle(
+            attachedLabel = arr[0] as String?,
+            attachedContextText = arr[1] as String?,
+            attachments = arr[2] as List<ChatAttachment>,
+            attachmentError = arr[3] as String?,
+            messageFeedback = arr[4] as Map<Long, Boolean>,
+            providerKeyPrompt = arr[5] as ProviderKeyPromptRequest?,
+            selectedMessageIds = arr[6] as Set<Long>,
+            agentActivity = arr[7] as AgentActivityState,
+            pendingMemories = (arr[8] as List<MemoryEntity>).filter { !it.userApproved }.take(3),
+            statusBanner = arr[9] as String?
+        )
     }
 
     val uiState: StateFlow<AssistantUiState> = combine(
         baseFlow,
         voiceBundleFlow,
+        voiceUiBundleFlow,
         extrasFlow,
         composerExtrasFlow
-    ) { base, voice, ext, composer ->
+    ) { base, voice, voiceUi, ext, composer ->
         val filteredConvs = if (ext.query.isBlank()) {
             base.conversations
         } else {
-            base.conversations.filter { it.title.contains(ext.query, ignoreCase = true) }
+            base.conversations.filter {
+                it.title.contains(ext.query, ignoreCase = true) || it.id in ext.contentMatches
+            }
         }
         val filteredArchived = if (ext.query.isBlank()) {
             base.archived
         } else {
-            base.archived.filter { it.title.contains(ext.query, ignoreCase = true) }
+            base.archived.filter {
+                it.title.contains(ext.query, ignoreCase = true) || it.id in ext.contentMatches
+            }
         }
         val enabledProviders = ext.providers.filter { it.enabled }
         val activeConv = (base.conversations + base.archived).firstOrNull { it.id == base.activeId }
         val effectiveConvProviderId = activeConv?.providerId ?: ext.pendingProviderId
+        val effectiveConvModelName = activeConv?.modelName?.takeIf { it.isNotBlank() }
+            ?: ext.pendingModelName
 
         val activeProviderLabel = when {
             base.prefs.offlineModeEnabled -> "Offline System (Local Engine)"
@@ -234,7 +313,10 @@ class AssistantViewModel(
                     ?: enabledProviders.firstOrNull { it.id == base.prefs.modelRouting.chatProviderId }
                     ?: enabledProviders.firstOrNull { it.isDefault }
                     ?: enabledProviders.firstOrNull()
-                selected?.let { "${it.name} (${it.modelName})" } ?: aiProvider.providerName
+                val shownModel = effectiveConvModelName.ifBlank { selected?.modelName.orEmpty() }
+                selected?.let {
+                    if (shownModel.isNotBlank()) "${it.name} ($shownModel)" else it.name
+                } ?: aiProvider.providerName
             }
         }
 
@@ -244,23 +326,35 @@ class AssistantViewModel(
             archivedConversations = filteredArchived,
             activeConversationId = base.activeId,
             activeConversationProviderId = effectiveConvProviderId,
+            activeConversationModelName = effectiveConvModelName,
             messages = base.messages,
             isTemporaryMode = ext.isTemp,
             availableProviders = enabledProviders,
             activeProviderLabel = activeProviderLabel,
             generationState = base.genState,
-            voiceState = voice.first,
-            partialVoiceText = voice.second,
-            voiceError = voice.third,
+            voiceState = voice.voiceState,
+            partialVoiceText = voice.partialTranscript,
+            voiceError = voice.voiceError,
+            voiceCaptureMode = voiceUi.first,
+            voiceTranscriptDraft = voiceUi.second,
+            voiceRmsLevel = voice.rmsLevel,
+            voiceConversationActive = voiceUi.third,
+            lastSpokenText = voice.lastSpokenText,
             searchQuery = ext.query,
+            contentMatchedConversationIds = ext.contentMatches,
             pendingToolActions = ext.pending,
+            agentActivity = composer.agentActivity,
             lastFailedPrompt = ext.failed,
             attachedLabel = composer.attachedLabel,
             attachedContextText = composer.attachedContextText,
+            attachments = composer.attachments,
             attachmentError = composer.attachmentError,
             messageFeedback = composer.messageFeedback,
+            selectedMessageIds = composer.selectedMessageIds,
+            pendingMemorySuggestions = composer.pendingMemories,
             providerKeyPrompt = composer.providerKeyPrompt,
-            showArchivedHistory = ext.showArchived
+            showArchivedHistory = ext.showArchived,
+            statusBanner = composer.statusBanner
         )
     }.stateIn(
         scope = viewModelScope,
@@ -292,15 +386,21 @@ class AssistantViewModel(
         _isTemporaryMode.value = false
         _activeConversationId.value = id
         _pendingNewChatProviderId.value = null
+        _pendingNewChatModelName.value = ""
         _generationState.value = GenerationUiState.Idle
+        _selectedMessageIds.value = emptySet()
+        _agentActivity.value = AgentActivityState()
     }
 
     fun startNewConversation() {
         _ephemeralMessages.value = emptyList()
         _activeConversationId.value = null
         _pendingNewChatProviderId.value = null
+        _pendingNewChatModelName.value = ""
         _generationState.value = GenerationUiState.Idle
         _lastFailedPrompt.value = null
+        _selectedMessageIds.value = emptySet()
+        _agentActivity.value = AgentActivityState()
     }
 
     fun toggleTemporaryMode() {
@@ -309,20 +409,27 @@ class AssistantViewModel(
         _ephemeralMessages.value = emptyList()
         _generationState.value = GenerationUiState.Idle
         _lastFailedPrompt.value = null
+        _selectedMessageIds.value = emptySet()
+        _agentActivity.value = AgentActivityState()
     }
 
-    /**
-     * Switches the AI provider ONLY for the current conversation (preserving context),
-     * falling back cleanly if the provider was removed/disabled later.
-     */
     fun selectChatProvider(providerId: Long) {
         viewModelScope.launch {
             val provider = aiMemoryRepo.getAiProviderById(providerId) ?: return@launch
+            selectConversationModel(providerId, provider.modelName)
+        }
+    }
+
+    fun selectConversationModel(providerId: Long, modelName: String) {
+        viewModelScope.launch {
+            val provider = aiMemoryRepo.getAiProviderById(providerId) ?: return@launch
+            val cleanModel = modelName.trim().ifBlank { provider.modelName }
             val activeId = _activeConversationId.value
             if (activeId == null) {
                 _pendingNewChatProviderId.value = providerId
+                _pendingNewChatModelName.value = cleanModel
             } else {
-                aiMemoryRepo.updateConversationProvider(activeId, providerId, provider.modelName)
+                aiMemoryRepo.updateConversationProvider(activeId, providerId, cleanModel)
             }
         }
     }
@@ -336,13 +443,45 @@ class AssistantViewModel(
         }
     }
 
+    fun pinConversation(id: Long, pinned: Boolean) {
+        viewModelScope.launch {
+            aiMemoryRepo.setConversationPinned(id, pinned)
+        }
+    }
+
+    fun clearActiveConversation() {
+        viewModelScope.launch {
+            if (_isTemporaryMode.value) {
+                _ephemeralMessages.value = emptyList()
+            } else {
+                val activeId = _activeConversationId.value ?: return@launch
+                aiMemoryRepo.clearConversationMessages(activeId)
+            }
+            _pendingTools.value = emptyMap()
+            _selectedMessageIds.value = emptySet()
+            _agentActivity.value = AgentActivityState()
+        }
+    }
+
     fun toggleShowArchivedHistory(show: Boolean) {
         _showArchivedHistory.value = show
     }
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+        val clean = query.trim()
+        if (clean.isBlank()) {
+            _contentMatchedConvIds.value = emptySet()
+            return
+        }
+        viewModelScope.launch {
+            val matched = aiMemoryRepo.searchMessagesByContentSync(clean)
+            _contentMatchedConvIds.value = matched.map { it.conversationId }.toSet()
+        }
     }
+
+    suspend fun searchMessageMatches(query: String): List<ChatMessageEntity> =
+        aiMemoryRepo.searchMessagesByContentSync(query)
 
     fun renameConversation(id: Long, title: String) {
         viewModelScope.launch { aiMemoryRepo.renameConversation(id, title) }
@@ -367,6 +506,14 @@ class AssistantViewModel(
 
     fun dismissProviderKeyPrompt() {
         _providerKeyPrompt.value = null
+    }
+
+    fun dismissStatusBanner() {
+        _statusBanner.value = null
+    }
+
+    fun toggleAgentActivityExpanded() {
+        _agentActivity.value = _agentActivity.value.copy(isExpanded = !_agentActivity.value.isExpanded)
     }
 
     fun saveConversationalProviderKey(
@@ -435,6 +582,7 @@ class AssistantViewModel(
                 }
             }
         }
+        _agentActivity.value = _agentActivity.value.copy(isRunning = false, currentOperation = "Stopped by user")
         _generationState.value = GenerationUiState.Idle
     }
 
@@ -451,32 +599,159 @@ class AssistantViewModel(
         }
     }
 
+    // --- Multimodal Attachments ---
+
     fun attachDocument(context: Context, uri: Uri) {
         viewModelScope.launch {
             _attachmentError.value = null
-            KnowledgeDocumentExtractor.extractFromUri(context, uri)
-                .onSuccess { extracted ->
-                    _attachedLabel.value = extracted.title
-                    _attachedContextText.value = extracted.extractedText.take(8000)
-                }
+            KnowledgeDocumentExtractor.extractAttachmentFromUri(context, uri, forceImage = false)
+                .onSuccess { attachment -> addAttachment(attachment) }
                 .onFailure { e ->
                     _attachmentError.value = e.localizedMessage ?: "Unable to read attachment."
                 }
         }
     }
 
+    fun attachImage(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _attachmentError.value = null
+            KnowledgeDocumentExtractor.extractAttachmentFromUri(context, uri, forceImage = true)
+                .onSuccess { attachment -> addAttachment(attachment) }
+                .onFailure { e ->
+                    _attachmentError.value = e.localizedMessage ?: "Unable to load selected photo."
+                }
+        }
+    }
+
     fun attachImageLabel(uri: Uri) {
+        val ctx = appContext
+        if (ctx != null) {
+            attachImage(ctx, uri)
+            return
+        }
         val name = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected Image"
         _attachmentError.value = null
         _attachedLabel.value = "Image: $name"
-        _attachedContextText.value = "User selected an image ($name) from Android Photo Picker. Provide relevant guidance or ask the user for details if visual text isn't included."
+        _attachedContextText.value = "User selected an image ($name) from Android Photo Picker."
+    }
+
+    private fun addAttachment(attachment: ChatAttachment) {
+        val current = _attachments.value
+        val updated = (current + attachment).takeLast(MAX_ATTACHMENTS)
+        _attachments.value = updated
+        syncLegacyAttachmentFields(updated)
+    }
+
+    fun removeAttachment(attachmentId: String) {
+        val updated = _attachments.value.filterNot { it.id == attachmentId }
+        _attachments.value = updated
+        syncLegacyAttachmentFields(updated)
     }
 
     fun clearAttachment() {
+        _attachments.value = emptyList()
         _attachedLabel.value = null
         _attachedContextText.value = null
         _attachmentError.value = null
     }
+
+    private fun syncLegacyAttachmentFields(list: List<ChatAttachment>) {
+        if (list.isEmpty()) {
+            _attachedLabel.value = null
+            _attachedContextText.value = null
+        } else {
+            _attachedLabel.value = list.joinToString(", ") { it.title }
+            _attachedContextText.value = list.mapNotNull {
+                it.extractedText.takeIf { txt -> txt.isNotBlank() }?.let { txt -> "[${it.title}]\n$txt" }
+            }.joinToString("\n\n").take(12_000).ifBlank { null }
+        }
+    }
+
+    fun saveAttachmentToKnowledgeLibrary(attachment: ChatAttachment) {
+        if (attachment.extractedText.isBlank()) {
+            _statusBanner.value = "No extractable text in '${attachment.title}' to save to Library."
+            return
+        }
+        viewModelScope.launch {
+            aiMemoryRepo.saveKnowledgeDocument(
+                KnowledgeDocumentEntity(
+                    title = attachment.title,
+                    mimeType = attachment.mimeType,
+                    pageCount = attachment.pageCount,
+                    extractedText = attachment.extractedText
+                )
+            )
+            _statusBanner.value = "Saved \"${attachment.title}\" to Knowledge Library."
+        }
+    }
+
+    // --- Memory Suggestions ---
+
+    fun approveSuggestedMemory(memory: MemoryEntity) {
+        viewModelScope.launch {
+            aiMemoryRepo.saveMemory(memory.copy(userApproved = true))
+            _statusBanner.value = "Saved to Personal Memory."
+        }
+    }
+
+    fun dismissSuggestedMemory(memoryId: Long) {
+        viewModelScope.launch {
+            aiMemoryRepo.deleteMemory(memoryId)
+        }
+    }
+
+    // --- Sharing & Exporting ---
+
+    fun toggleMessageSelection(messageId: Long) {
+        val cur = _selectedMessageIds.value
+        _selectedMessageIds.value = if (messageId in cur) cur - messageId else cur + messageId
+    }
+
+    fun clearMessageSelection() {
+        _selectedMessageIds.value = emptySet()
+    }
+
+    fun shareMessageText(message: ChatMessageEntity) {
+        val mgr = deviceManager ?: return
+        mgr.shareText("PDA Response", message.content)
+    }
+
+    fun exportAndShareConversation(format: ExportFormat, onlySelected: Boolean = false) {
+        val ctx = appContext ?: return
+        val mgr = deviceManager ?: return
+        val state = uiState.value
+        val targetMessages = if (onlySelected && state.selectedMessageIds.isNotEmpty()) {
+            state.messages.filter { it.id in state.selectedMessageIds }
+        } else {
+            state.messages
+        }
+        if (targetMessages.isEmpty()) {
+            _statusBanner.value = "No messages available to export."
+            return
+        }
+        val activeConv = (state.conversations + state.archivedConversations)
+            .firstOrNull { it.id == state.activeConversationId }
+        val title = activeConv?.title ?: if (state.isTemporaryMode) "Incognito Chat" else "PDA Conversation"
+
+        viewModelScope.launch {
+            ConversationExporter.exportToCacheFile(ctx, title, targetMessages, format)
+                .onSuccess { (_, uri) ->
+                    mgr.shareFileUri(
+                        uri = uri,
+                        mimeType = format.mimeType,
+                        title = "$title (${format.extension.uppercase()})"
+                    ).onFailure { err ->
+                        _statusBanner.value = err.localizedMessage ?: "Failed to open share sheet."
+                    }
+                    if (onlySelected) _selectedMessageIds.value = emptySet()
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Export failed."
+                }
+        }
+    }
+
+    // --- Regenerate & Edit User Message ---
 
     fun regenerateLastResponse() {
         if (_generationState.value is GenerationUiState.Loading ||
@@ -494,8 +769,10 @@ class AssistantViewModel(
             try {
                 val prefs = preferencesRepo.preferencesFlow.first()
                 val temporary = _isTemporaryMode.value
-                val convProviderId = _activeConversationId.value?.let { aiMemoryRepo.getConversationById(it)?.providerId }
-                    ?: _pendingNewChatProviderId.value
+                val activeConv = if (!temporary) _activeConversationId.value?.let { aiMemoryRepo.getConversationById(it) } else null
+                val convProviderId = activeConv?.providerId ?: _pendingNewChatProviderId.value
+                val convModelName = activeConv?.modelName?.takeIf { it.isNotBlank() }
+                    ?: _pendingNewChatModelName.value.takeIf { it.isNotBlank() }
                 val historyBefore = if (prefs.privacyCategories.shareConversationsWithAi) {
                     currentMessages.take(lastUserIdx)
                 } else emptyList()
@@ -506,32 +783,36 @@ class AssistantViewModel(
                 ) {
                     val offlineResult = offlineCommandProcessor.process(lastUserMsg.content)
                     val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
-                    replaceOrAppendRegeneratedAssistant(temporary, existingAssistant, offlineText, null)
+                    replaceOrAppendRegeneratedAssistant(temporary, existingAssistant, offlineText, null, "", "Offline Engine")
                     _generationState.value = GenerationUiState.Idle
                     return@launch
                 }
 
-                val taskKind = resolveTaskKind(lastUserMsg.content, prefs, convProviderId)
-                val systemContext = buildSystemPrompt(prefs, temporary, lastUserMsg.content)
-                val (fullRawReply, _) = aiProvider.streamForTask(
-                    taskKind = taskKind,
-                    history = historyBefore,
-                    userMessage = lastUserMsg.content,
-                    systemInstructionText = systemContext,
+                val decodedAttachments = ChatAttachmentCodec.decode(lastUserMsg.attachmentsJson)
+                val (parsed, traceJson, providerMeta) = executeAgentLoop(
+                    prompt = lastUserMsg.content,
+                    aiUserMessage = lastUserMsg.content,
+                    historyBefore = historyBefore,
+                    prefs = prefs,
+                    temporary = temporary,
                     preferredProviderId = convProviderId,
-                    onPartialText = { partial ->
-                        if (partial.isNotBlank()) {
-                            _generationState.value = GenerationUiState.Streaming(partial)
-                        }
-                    }
-                )
-                if (fullRawReply.isBlank()) {
+                    preferredModelName = convModelName,
+                    attachments = decodedAttachments
+                ) ?: run {
                     _generationState.value = GenerationUiState.Error("Empty response during regeneration.")
                     return@launch
                 }
-                val parsed = AssistantReplyParser.parse(fullRawReply)
+
                 val proposalJson = parsed.toolProposals.firstOrNull()?.let { json.encodeToString(it) }
-                replaceOrAppendRegeneratedAssistant(temporary, existingAssistant, parsed.visibleText, proposalJson)
+                val assistantMsgId = replaceOrAppendRegeneratedAssistant(
+                    temporary = temporary,
+                    existingAssistant = existingAssistant,
+                    content = parsed.visibleText,
+                    proposalJson = proposalJson,
+                    agentTraceJson = traceJson,
+                    providerMeta = providerMeta
+                )
+                handlePostReplyProposals(assistantMsgId, parsed.toolProposals, prefs)
                 _generationState.value = GenerationUiState.Idle
             } catch (e: CancellationException) {
                 throw e
@@ -541,13 +822,104 @@ class AssistantViewModel(
                     val fallbackRes = offlineCommandProcessor.process(lastUserMsg.content)
                     if (fallbackRes.handled) {
                         val msg = "**[Local Fallback: ${fallbackRes.title}]**\n${fallbackRes.reply}"
-                        replaceOrAppendRegeneratedAssistant(_isTemporaryMode.value, existingAssistant, msg, null)
+                        replaceOrAppendRegeneratedAssistant(_isTemporaryMode.value, existingAssistant, msg, null, "", "Offline Fallback")
                         _generationState.value = GenerationUiState.Idle
                         return@launch
                     }
                 }
+                _agentActivity.value = _agentActivity.value.copy(isRunning = false, currentOperation = "Error")
                 _generationState.value = GenerationUiState.Error(
                     e.localizedMessage ?: "Failed to regenerate response."
+                )
+            }
+        }
+    }
+
+    fun editUserMessageAndRegenerate(messageId: Long, newContent: String) {
+        val clean = newContent.trim()
+        if (clean.isEmpty()) return
+        if (_generationState.value is GenerationUiState.Loading ||
+            _generationState.value is GenerationUiState.Streaming
+        ) return
+
+        activeGenerationJob = viewModelScope.launch {
+            val temporary = _isTemporaryMode.value
+            val convId = _activeConversationId.value
+            val updatedMsg: ChatMessageEntity?
+            val historyBefore: List<ChatMessageEntity>
+
+            if (temporary) {
+                val list = _ephemeralMessages.value
+                val idx = list.indexOfFirst { it.id == messageId && it.role == "USER" }
+                if (idx < 0) return@launch
+                updatedMsg = list[idx].copy(content = clean)
+                _ephemeralMessages.value = list.take(idx) + updatedMsg
+                historyBefore = list.take(idx)
+            } else {
+                if (convId == null) return@launch
+                updatedMsg = aiMemoryRepo.editUserMessageAndTrimFollowing(convId, messageId, clean)
+                    ?: return@launch
+                val allAfterTrim = aiMemoryRepo.getMessages(convId)
+                historyBefore = allAfterTrim.dropLast(1)
+            }
+
+            _pendingTools.value = emptyMap()
+            _lastFailedPrompt.value = null
+            _generationState.value = GenerationUiState.Loading
+
+            try {
+                val prefs = preferencesRepo.preferencesFlow.first()
+                val activeConv = if (!temporary && convId != null) aiMemoryRepo.getConversationById(convId) else null
+                val convProviderId = activeConv?.providerId ?: _pendingNewChatProviderId.value
+                val convModelName = activeConv?.modelName?.takeIf { it.isNotBlank() }
+                    ?: _pendingNewChatModelName.value.takeIf { it.isNotBlank() }
+
+                val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
+                if ((prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted()) &&
+                    offlineCommandProcessor != null
+                ) {
+                    val offlineResult = offlineCommandProcessor.process(clean)
+                    val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                    appendAssistantMessage(temporary, convId ?: -1L, offlineText, null, "", "Offline Engine")
+                    _generationState.value = GenerationUiState.Idle
+                    return@launch
+                }
+
+                val trimmedHistory = if (prefs.privacyCategories.shareConversationsWithAi) historyBefore else emptyList()
+                val (parsed, traceJson, providerMeta) = executeAgentLoop(
+                    prompt = clean,
+                    aiUserMessage = clean,
+                    historyBefore = trimmedHistory,
+                    prefs = prefs,
+                    temporary = temporary,
+                    preferredProviderId = convProviderId,
+                    preferredModelName = convModelName,
+                    attachments = ChatAttachmentCodec.decode(updatedMsg.attachmentsJson)
+                ) ?: run {
+                    _lastFailedPrompt.value = clean
+                    _generationState.value = GenerationUiState.Error("Empty response after editing.")
+                    return@launch
+                }
+
+                val proposalJson = parsed.toolProposals.firstOrNull()?.let { json.encodeToString(it) }
+                val assistantMsgId = appendAssistantMessage(
+                    temporary = temporary,
+                    convId = convId ?: -1L,
+                    content = parsed.visibleText,
+                    proposalJson = proposalJson,
+                    agentTraceJson = traceJson,
+                    providerMeta = providerMeta
+                )
+                handlePostReplyProposals(assistantMsgId, parsed.toolProposals, prefs)
+                _generationState.value = GenerationUiState.Idle
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Edit & regenerate failed", e)
+                _agentActivity.value = _agentActivity.value.copy(isRunning = false, currentOperation = "Error")
+                _lastFailedPrompt.value = clean
+                _generationState.value = GenerationUiState.Error(
+                    e.localizedMessage ?: "Failed to generate response for edited prompt."
                 )
             }
         }
@@ -557,57 +929,117 @@ class AssistantViewModel(
         temporary: Boolean,
         existingAssistant: ChatMessageEntity?,
         content: String,
-        proposalJson: String?
-    ) {
+        proposalJson: String?,
+        agentTraceJson: String = "",
+        providerMeta: String = ""
+    ): Long {
         if (temporary) {
             if (existingAssistant != null) {
                 _ephemeralMessages.value = _ephemeralMessages.value.map {
                     if (it.id == existingAssistant.id) {
-                        it.copy(content = content, toolProposalJson = proposalJson)
+                        it.copy(
+                            content = content,
+                            toolProposalJson = proposalJson,
+                            agentTraceJson = agentTraceJson,
+                            providerMeta = providerMeta
+                        )
                     } else it
                 }
-            } else {
-                appendEphemeralMessage("ASSISTANT", content, proposalJson)
+                return existingAssistant.id
             }
+            return appendEphemeralMessage("ASSISTANT", content, proposalJson, agentTraceJson = agentTraceJson, providerMeta = providerMeta)
         } else {
             if (existingAssistant != null) {
                 aiMemoryRepo.updateMessage(
                     existingAssistant.copy(
                         content = content,
                         toolProposalJson = proposalJson,
+                        agentTraceJson = agentTraceJson,
+                        providerMeta = providerMeta,
                         timestampMillis = System.currentTimeMillis()
                     )
                 )
-            } else {
-                _activeConversationId.value?.let { convId ->
-                    aiMemoryRepo.addMessage(
-                        ChatMessageEntity(
-                            conversationId = convId,
-                            role = "ASSISTANT",
-                            content = content,
-                            toolProposalJson = proposalJson
-                        )
-                    )
-                }
+                return existingAssistant.id
             }
+            val convId = _activeConversationId.value ?: return -1L
+            return aiMemoryRepo.addMessage(
+                ChatMessageEntity(
+                    conversationId = convId,
+                    role = "ASSISTANT",
+                    content = content,
+                    toolProposalJson = proposalJson,
+                    agentTraceJson = agentTraceJson,
+                    providerMeta = providerMeta
+                )
+            )
         }
     }
 
-    private fun appendEphemeralMessage(role: String, content: String, toolJson: String? = null): Long {
+    private suspend fun appendAssistantMessage(
+        temporary: Boolean,
+        convId: Long,
+        content: String,
+        proposalJson: String?,
+        agentTraceJson: String,
+        providerMeta: String
+    ): Long {
+        return if (temporary) {
+            appendEphemeralMessage(
+                role = "ASSISTANT",
+                content = content,
+                toolJson = proposalJson,
+                agentTraceJson = agentTraceJson,
+                providerMeta = providerMeta
+            )
+        } else {
+            aiMemoryRepo.addMessage(
+                ChatMessageEntity(
+                    conversationId = convId,
+                    role = "ASSISTANT",
+                    content = content,
+                    toolProposalJson = proposalJson,
+                    agentTraceJson = agentTraceJson,
+                    providerMeta = providerMeta
+                )
+            )
+        }
+    }
+
+    private fun appendEphemeralMessage(
+        role: String,
+        content: String,
+        toolJson: String? = null,
+        attachmentsJson: String = "[]",
+        agentTraceJson: String = "",
+        providerMeta: String = ""
+    ): Long {
         val id = ephemeralIdGen.decrementAndGet()
         _ephemeralMessages.value = _ephemeralMessages.value + ChatMessageEntity(
             id = id,
             conversationId = -1L,
             role = role,
             content = content,
-            toolProposalJson = toolJson
+            toolProposalJson = toolJson,
+            attachmentsJson = attachmentsJson,
+            agentTraceJson = agentTraceJson,
+            providerMeta = providerMeta
         )
         return id
     }
 
+    // --- Core Send Message + Multi-Step ReAct Agent Loop ---
+
     fun sendMessage(rawPrompt: String, speakResponse: Boolean = false) {
         val prompt = rawPrompt.trim()
-        if (prompt.isEmpty()) return
+        val pendingAttachments = _attachments.value
+        val attachedTitle = _attachedLabel.value
+        val attachedBody = _attachedContextText.value
+        val effectivePrompt = if (prompt.isEmpty() && pendingAttachments.isNotEmpty()) {
+            "Analyze the attached ${pendingAttachments.joinToString { it.title }}."
+        } else {
+            prompt
+        }
+        if (effectivePrompt.isEmpty()) return
         if (_generationState.value is GenerationUiState.Loading ||
             _generationState.value is GenerationUiState.Streaming
         ) return
@@ -619,23 +1051,27 @@ class AssistantViewModel(
                 val prefs = preferencesRepo.preferencesFlow.first()
                 val temporary = _isTemporaryMode.value
                 val pendingProviderId = _pendingNewChatProviderId.value
+                val pendingModel = _pendingNewChatModelName.value
                 val convId = if (temporary) -1L else {
                     _activeConversationId.value ?: run {
                         val prov = pendingProviderId?.let { aiMemoryRepo.getAiProviderById(it) }
                         aiMemoryRepo.createConversation(
-                            title = prompt.take(38),
+                            title = effectivePrompt.take(38),
                             languageCode = prefs.language.name,
                             providerId = pendingProviderId,
-                            modelName = prov?.modelName.orEmpty()
+                            modelName = pendingModel.ifBlank { prov?.modelName.orEmpty() }
                         ).also {
                             _activeConversationId.value = it
                             _pendingNewChatProviderId.value = null
+                            _pendingNewChatModelName.value = ""
                         }
                     }
                 }
 
                 val activeConv = if (!temporary && convId > 0L) aiMemoryRepo.getConversationById(convId) else null
                 val preferredProviderId = activeConv?.providerId ?: pendingProviderId
+                val preferredModelName = activeConv?.modelName?.takeIf { it.isNotBlank() }
+                    ?: pendingModel.takeIf { it.isNotBlank() }
 
                 val historyBefore = when {
                     !prefs.privacyCategories.shareConversationsWithAi -> emptyList()
@@ -643,166 +1079,343 @@ class AssistantViewModel(
                     else -> aiMemoryRepo.getMessages(convId)
                 }
 
-                val attachedTitle = _attachedLabel.value
-                val attachedBody = _attachedContextText.value
+                val attachmentsJson = ChatAttachmentCodec.encode(pendingAttachments)
                 val displayPrompt = if (!attachedTitle.isNullOrBlank()) {
-                    "[Attachment: $attachedTitle]\n$prompt"
+                    "[Attachment: $attachedTitle]\n$effectivePrompt"
                 } else {
-                    prompt
+                    effectivePrompt
                 }
                 val aiUserMessage = if (!attachedTitle.isNullOrBlank() && !attachedBody.isNullOrBlank()) {
                     KnowledgeDocumentExtractor.wrapUntrustedDocumentForAi(
                         title = attachedTitle,
                         body = attachedBody,
-                        userQuestion = prompt
+                        userQuestion = effectivePrompt
                     )
                 } else {
-                    prompt
+                    effectivePrompt
                 }
                 clearAttachment()
 
                 if (temporary) {
-                    appendEphemeralMessage("USER", displayPrompt)
+                    appendEphemeralMessage("USER", displayPrompt, attachmentsJson = attachmentsJson)
                 } else if (prefs.saveConversationHistory) {
                     aiMemoryRepo.addMessage(
                         ChatMessageEntity(
                             conversationId = convId,
                             role = "USER",
-                            content = displayPrompt
+                            content = displayPrompt,
+                            attachmentsJson = attachmentsJson
                         )
                     )
                 }
 
-                // Route through deterministic OfflineCommandProcessor when Offline Mode or no internet
                 val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
                 if ((prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted()) &&
                     offlineCommandProcessor != null
                 ) {
-                    val offlineResult = offlineCommandProcessor.process(prompt)
+                    val offlineResult = offlineCommandProcessor.process(effectivePrompt)
                     val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
-                    if (temporary) {
-                        appendEphemeralMessage("ASSISTANT", offlineText)
-                    } else {
-                        aiMemoryRepo.addMessage(
-                            ChatMessageEntity(
-                                conversationId = convId,
-                                role = "ASSISTANT",
-                                content = offlineText
-                            )
-                        )
-                    }
+                    appendAssistantMessage(temporary, convId, offlineText, null, "", "Offline System")
                     _generationState.value = GenerationUiState.Idle
-                    if (speakResponse || prefs.ttsEnabled) {
-                        voiceController.speak(offlineResult.reply, prefs.language, prefs.ttsSpeechRate)
+                    if (speakResponse || prefs.ttsEnabled || _voiceConversationActive.value) {
+                        speakWithVoiceConversationContinuation(offlineResult.reply, prefs)
                     }
                     return@launch
                 }
 
-                maybeSuggestPendingMemory(prompt, prefs, temporary)
+                maybeSuggestPendingMemory(effectivePrompt, prefs, temporary)
 
-                val taskKind = resolveTaskKind(prompt, prefs, preferredProviderId)
-                val systemContext = buildSystemPrompt(prefs, temporary, prompt)
-                val (fullRawReply, _) = aiProvider.streamForTask(
-                    taskKind = taskKind,
-                    history = historyBefore,
-                    userMessage = aiUserMessage,
-                    systemInstructionText = systemContext,
+                val loopOutcome = executeAgentLoop(
+                    prompt = effectivePrompt,
+                    aiUserMessage = aiUserMessage,
+                    historyBefore = historyBefore,
+                    prefs = prefs,
+                    temporary = temporary,
                     preferredProviderId = preferredProviderId,
-                    onPartialText = { partial ->
-                        if (partial.isNotBlank()) {
-                            _generationState.value = GenerationUiState.Streaming(partial)
-                        }
-                    }
+                    preferredModelName = preferredModelName,
+                    attachments = pendingAttachments
                 )
 
-                if (fullRawReply.isBlank()) {
-                    _lastFailedPrompt.value = prompt
+                if (loopOutcome == null) {
+                    _lastFailedPrompt.value = effectivePrompt
                     _generationState.value = GenerationUiState.Error("PDA received an empty response. Please retry.")
                     return@launch
                 }
 
-                val parsed = AssistantReplyParser.parse(fullRawReply)
+                val (parsed, traceJson, providerMeta) = loopOutcome
                 val proposalJson = parsed.toolProposals.firstOrNull()?.let { json.encodeToString(it) }
-                val assistantMsgId = if (temporary) {
-                    appendEphemeralMessage("ASSISTANT", parsed.visibleText, proposalJson)
-                } else {
-                    aiMemoryRepo.addMessage(
-                        ChatMessageEntity(
-                            conversationId = convId,
-                            role = "ASSISTANT",
-                            content = parsed.visibleText,
-                            toolProposalJson = proposalJson
-                        )
-                    )
-                }
+                val assistantMsgId = appendAssistantMessage(
+                    temporary = temporary,
+                    convId = convId,
+                    content = parsed.visibleText,
+                    proposalJson = proposalJson,
+                    agentTraceJson = traceJson,
+                    providerMeta = providerMeta
+                )
 
-                val validProposals = parsed.toolProposals.filter { toolRegistry.validateProposal(it).isSuccess }
-                if (validProposals.isNotEmpty()) {
-                    val auditIds = validProposals.map { toolRegistry.recordPending(it) }
-                    val risks = validProposals.map { toolRegistry.riskLevelOf(it.tool) }
-                    if (validProposals.size == 1 && toolRegistry.canAutoApprove(validProposals.first())) {
-                        val res = toolRegistry.executeProposal(validProposals.first(), prefs.searchProvider, auditIds.first())
-                        if (res.requiresUiPrompt == "PROVIDER_KEY_SHEET") {
-                            openProviderPromptFromParams(res.promptParams)
-                        }
-                        _pendingTools.value = _pendingTools.value + (
-                            assistantMsgId to PendingToolAction(
-                                messageId = assistantMsgId,
-                                proposals = validProposals,
-                                auditIds = auditIds,
-                                riskLevels = risks,
-                                statusMessage = res.message,
-                                stepOutcomes = listOf(res.message),
-                                isResolved = true
-                            )
-                        )
-                    } else {
-                        _pendingTools.value = _pendingTools.value + (
-                            assistantMsgId to PendingToolAction(
-                                messageId = assistantMsgId,
-                                proposals = validProposals,
-                                auditIds = auditIds,
-                                riskLevels = risks
-                            )
-                        )
-                    }
-                }
+                handlePostReplyProposals(assistantMsgId, parsed.toolProposals, prefs)
 
                 _generationState.value = GenerationUiState.Idle
-                if (speakResponse || (prefs.ttsEnabled && voiceController.voiceState.value == VoiceState.PROCESSING)) {
-                    voiceController.speak(parsed.visibleText, prefs.language, prefs.ttsSpeechRate)
+                if (speakResponse || prefs.voiceAutoSpeakReplies && _voiceConversationActive.value ||
+                    (prefs.ttsEnabled && voiceController.voiceState.value == VoiceState.PROCESSING)
+                ) {
+                    speakWithVoiceConversationContinuation(parsed.visibleText, prefs)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Assistant chat failed", e)
-                // If online call fails due to network, try deterministic local fallback gracefully
                 if (offlineCommandProcessor != null) {
-                    val fallbackRes = offlineCommandProcessor.process(prompt)
+                    val fallbackRes = offlineCommandProcessor.process(effectivePrompt)
                     if (fallbackRes.handled) {
                         val msg = "**[Local Fallback: ${fallbackRes.title}]**\n${fallbackRes.reply}"
                         val convId = _activeConversationId.value
                         if (_isTemporaryMode.value) {
-                            appendEphemeralMessage("ASSISTANT", msg)
+                            appendEphemeralMessage("ASSISTANT", msg, providerMeta = "Offline Fallback")
                         } else if (convId != null) {
                             aiMemoryRepo.addMessage(
                                 ChatMessageEntity(
                                     conversationId = convId,
                                     role = "ASSISTANT",
-                                    content = msg
+                                    content = msg,
+                                    providerMeta = "Offline Fallback"
                                 )
                             )
                         }
+                        _agentActivity.value = _agentActivity.value.copy(isRunning = false, currentOperation = "Used local fallback")
                         _generationState.value = GenerationUiState.Idle
                         return@launch
                     }
                 }
-                _lastFailedPrompt.value = prompt
+                _agentActivity.value = _agentActivity.value.copy(isRunning = false, currentOperation = "Failed")
+                _lastFailedPrompt.value = effectivePrompt
                 _generationState.value = GenerationUiState.Error(
                     e.localizedMessage ?: "Failed to connect to AI provider. Check Privacy Center or network."
                 )
             }
         }
+    }
+
+    private data class AgentLoopOutcome(
+        val parsed: com.example.core.ai.ParsedAssistantReply,
+        val traceJson: String,
+        val providerMeta: String
+    )
+
+    private suspend fun executeAgentLoop(
+        prompt: String,
+        aiUserMessage: String,
+        historyBefore: List<ChatMessageEntity>,
+        prefs: UserPreferences,
+        temporary: Boolean,
+        preferredProviderId: Long?,
+        preferredModelName: String?,
+        attachments: List<ChatAttachment>
+    ): AgentLoopOutcome? {
+        val taskKind = resolveTaskKind(prompt, prefs, preferredProviderId)
+        val systemContext = buildSystemPrompt(prefs, temporary, prompt)
+        val stepLogs = mutableListOf<AgentStepLog>()
+        val seenSignatures = mutableSetOf<String>()
+        val observationBuffer = StringBuilder()
+
+        _agentActivity.value = AgentActivityState(
+            goal = prompt.take(80),
+            isRunning = true,
+            steps = emptyList(),
+            currentOperation = "Thinking & planning..."
+        )
+
+        var stepNumber = 0
+        var lastParsed: com.example.core.ai.ParsedAssistantReply? = null
+        var lastMeta = ""
+
+        for (iteration in 0 until MAX_AGENT_STEPS) {
+            val iterMessage = if (iteration == 0) {
+                aiUserMessage
+            } else {
+                buildString {
+                    appendLine(aiUserMessage)
+                    appendLine()
+                    appendLine("[AGENT OBSERVATIONS FROM PREVIOUS READ TOOLS]")
+                    append(observationBuffer.toString())
+                    appendLine("Use these verified tool outputs to write the final helpful answer. Only call a tool again if a required write/device action remains.")
+                }
+            }
+
+            _generationState.value = GenerationUiState.Loading
+            val startMs = System.currentTimeMillis()
+            val (rawReply, usedProvider) = aiProvider.streamForTask(
+                taskKind = taskKind,
+                history = historyBefore,
+                userMessage = iterMessage,
+                systemInstructionText = systemContext,
+                preferredProviderId = preferredProviderId,
+                attachments = if (iteration == 0) attachments else emptyList(),
+                modelOverride = preferredModelName,
+                onPartialText = { partial ->
+                    if (partial.isNotBlank()) {
+                        _generationState.value = GenerationUiState.Streaming(partial)
+                    }
+                }
+            )
+            val elapsedMs = System.currentTimeMillis() - startMs
+            lastMeta = "$usedProvider • ${elapsedMs}ms"
+
+            if (rawReply.isBlank()) {
+                break
+            }
+            val parsed = AssistantReplyParser.parse(rawReply)
+            lastParsed = parsed
+
+            val validProposals = parsed.toolProposals.filter { toolRegistry.validateProposal(it).isSuccess }
+            if (validProposals.isEmpty()) {
+                _agentActivity.value = _agentActivity.value.copy(
+                    isRunning = false,
+                    currentOperation = "Completed",
+                    finalSummary = if (stepLogs.isNotEmpty()) "${stepLogs.size} tool step(s) executed." else ""
+                )
+                break
+            }
+
+            val allReadOnly = validProposals.all {
+                toolRegistry.isReadOnlyTool(it.tool) && (!it.requiresConfirmation || toolRegistry.canAutoApprove(it))
+            }
+            val signatures = validProposals.map { "${it.tool}:${it.params.entries.sortedBy { e -> e.key }.joinToString()}" }
+            val hasCycle = signatures.all { it in seenSignatures }
+
+            if (allReadOnly && iteration < MAX_AGENT_STEPS - 1 && !hasCycle) {
+                seenSignatures.addAll(signatures)
+                for (proposal in validProposals) {
+                    stepNumber++
+                    val logId = "step_$stepNumber"
+                    val runningLog = AgentStepLog(
+                        id = logId,
+                        stepNumber = stepNumber,
+                        toolName = proposal.tool,
+                        summary = proposal.summary,
+                        status = AgentStepStatus.RUNNING,
+                        proposal = proposal
+                    )
+                    stepLogs.add(runningLog)
+                    _agentActivity.value = _agentActivity.value.copy(
+                        isRunning = true,
+                        steps = stepLogs.toList(),
+                        currentOperation = "Running ${proposal.tool}..."
+                    )
+
+                    val auditId = toolRegistry.recordPending(proposal)
+                    val res = toolRegistry.executeProposal(proposal, prefs.searchProvider, auditId)
+                    val completedLog = runningLog.copy(
+                        status = if (res.success) AgentStepStatus.COMPLETED else AgentStepStatus.FAILED,
+                        resultMessage = if (res.success) res.message else "",
+                        errorMessage = if (res.success) "" else res.message,
+                        verified = res.verified
+                    )
+                    stepLogs[stepLogs.lastIndex] = completedLog
+                    _agentActivity.value = _agentActivity.value.copy(
+                        steps = stepLogs.toList(),
+                        currentOperation = if (res.success) "Analyzing ${proposal.tool} output..." else "Tool error on ${proposal.tool}"
+                    )
+                    observationBuffer.appendLine("- Tool `${proposal.tool}` (${if (res.success) "SUCCESS" else "FAILED"}): ${res.message.take(1500)}")
+                }
+                continue
+            }
+
+            // Either write/confirmation-required tools OR final step reached
+            validProposals.forEach { proposal ->
+                stepNumber++
+                stepLogs.add(
+                    AgentStepLog(
+                        id = "step_$stepNumber",
+                        stepNumber = stepNumber,
+                        toolName = proposal.tool,
+                        summary = proposal.summary,
+                        status = AgentStepStatus.WAITING_APPROVAL,
+                        proposal = proposal
+                    )
+                )
+            }
+            _agentActivity.value = _agentActivity.value.copy(
+                isRunning = false,
+                steps = stepLogs.toList(),
+                currentOperation = "Waiting for confirmation on ${validProposals.size} action(s)",
+                finalSummary = parsed.visibleText.take(120)
+            )
+            break
+        }
+
+        val finalParsed = lastParsed ?: return null
+        val traceJson = if (stepLogs.isNotEmpty()) json.encodeToString(stepLogs) else ""
+        return AgentLoopOutcome(
+            parsed = finalParsed,
+            traceJson = traceJson,
+            providerMeta = lastMeta
+        )
+    }
+
+    private suspend fun handlePostReplyProposals(
+        assistantMsgId: Long,
+        proposals: List<ToolProposal>,
+        prefs: UserPreferences
+    ) {
+        val validProposals = proposals.filter { toolRegistry.validateProposal(it).isSuccess }
+        if (validProposals.isEmpty()) return
+
+        val auditIds = validProposals.map { toolRegistry.recordPending(it) }
+        val risks = validProposals.map { toolRegistry.riskLevelOf(it.tool) }
+        if (validProposals.size == 1 && toolRegistry.canAutoApprove(validProposals.first())) {
+            val res = toolRegistry.executeProposal(validProposals.first(), prefs.searchProvider, auditIds.first())
+            if (res.requiresUiPrompt == "PROVIDER_KEY_SHEET") {
+                openProviderPromptFromParams(res.promptParams)
+            }
+            _pendingTools.value = _pendingTools.value + (
+                assistantMsgId to PendingToolAction(
+                    messageId = assistantMsgId,
+                    proposals = validProposals,
+                    auditIds = auditIds,
+                    riskLevels = risks,
+                    statusMessage = res.message,
+                    stepOutcomes = listOf(res.message),
+                    isResolved = true
+                )
+            )
+            updateWaitingAgentSteps(
+                outcomes = listOf(validProposals.first().tool to res.success),
+                resultText = res.message
+            )
+        } else {
+            _pendingTools.value = _pendingTools.value + (
+                assistantMsgId to PendingToolAction(
+                    messageId = assistantMsgId,
+                    proposals = validProposals,
+                    auditIds = auditIds,
+                    riskLevels = risks
+                )
+            )
+        }
+    }
+
+    private fun updateWaitingAgentSteps(outcomes: List<Pair<String, Boolean>>, resultText: String) {
+        val current = _agentActivity.value
+        if (current.steps.isEmpty()) return
+        var outcomeIdx = 0
+        val updatedSteps = current.steps.map { step ->
+            if (step.status == AgentStepStatus.WAITING_APPROVAL && outcomeIdx < outcomes.size) {
+                val (_, ok) = outcomes[outcomeIdx++]
+                step.copy(
+                    status = if (ok) AgentStepStatus.COMPLETED else AgentStepStatus.FAILED,
+                    resultMessage = if (ok) resultText else "",
+                    errorMessage = if (ok) "" else resultText,
+                    verified = ok
+                )
+            } else step
+        }
+        _agentActivity.value = current.copy(
+            isRunning = false,
+            steps = updatedSteps,
+            currentOperation = "Actions resolved",
+            finalSummary = resultText.take(140)
+        )
     }
 
     private fun openProviderPromptFromParams(params: Map<String, String>) {
@@ -848,6 +1461,10 @@ class AssistantViewModel(
                     stepOutcomes = outcomeStrings
                 )
             )
+            updateWaitingAgentSteps(
+                outcomes = outcomes.map { (p, r) -> p.tool to r.success },
+                resultText = summary
+            )
             if (_isTemporaryMode.value) {
                 appendEphemeralMessage("SYSTEM_TOOL", summary)
             } else {
@@ -877,22 +1494,175 @@ class AssistantViewModel(
                     statusMessage = "Cancelled by user."
                 )
             )
+            val current = _agentActivity.value
+            if (current.steps.isNotEmpty()) {
+                _agentActivity.value = current.copy(
+                    steps = current.steps.map {
+                        if (it.status == AgentStepStatus.WAITING_APPROVAL) {
+                            it.copy(status = AgentStepStatus.CANCELLED)
+                        } else it
+                    },
+                    currentOperation = "Cancelled by user"
+                )
+            }
         }
     }
 
+    // --- Voice Agent: 2-Button Capture + Voice Conversation Mode ---
+
     fun startVoiceCommand(wakePhraseOnly: Boolean = false) {
+        startVoiceDirectSend(wakePhraseOnly = wakePhraseOnly)
+    }
+
+    fun startVoiceForReviewEdit() {
         val prefs = uiState.value.preferences
+        _voiceTranscriptDraft.value = ""
+        _voiceCaptureMode.value = VoiceCaptureMode.RECORDING_FOR_EDIT
         voiceController.startListening(
             language = prefs.language,
-            wakePhraseOnly = wakePhraseOnly
+            wakePhraseOnly = false,
+            onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
         ) { transcript ->
-            sendMessage(transcript, speakResponse = prefs.ttsEnabled)
+            val outcome = evaluateVoiceTranscript(VoiceCaptureMode.RECORDING_FOR_EDIT, transcript)
+            _voiceCaptureMode.value = outcome.first
+            _voiceTranscriptDraft.value = outcome.second
         }
+    }
+
+    fun startVoiceDirectSend(wakePhraseOnly: Boolean = false) {
+        val prefs = uiState.value.preferences
+        _voiceTranscriptDraft.value = ""
+        _voiceCaptureMode.value = VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND
+        voiceController.startListening(
+            language = prefs.language,
+            wakePhraseOnly = wakePhraseOnly,
+            onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
+        ) { transcript ->
+            val outcome = evaluateVoiceTranscript(VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND, transcript)
+            _voiceCaptureMode.value = outcome.first
+            _voiceTranscriptDraft.value = outcome.second
+            if (outcome.first == VoiceCaptureMode.WAITING_SEND && outcome.second.isNotBlank()) {
+                viewModelScope.launch {
+                    delay(180L)
+                    if (_voiceCaptureMode.value == VoiceCaptureMode.WAITING_SEND) {
+                        val toSend = _voiceTranscriptDraft.value
+                        _voiceCaptureMode.value = VoiceCaptureMode.NONE
+                        _voiceTranscriptDraft.value = ""
+                        sendMessage(toSend, speakResponse = prefs.voiceAutoSpeakReplies || prefs.ttsEnabled)
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateVoiceTranscriptDraft(draft: String) {
+        _voiceTranscriptDraft.value = draft
+    }
+
+    fun sendVoiceDraft(speakResponse: Boolean = false) {
+        val clean = _voiceTranscriptDraft.value.trim()
+        if (clean.isEmpty()) return
+        _voiceCaptureMode.value = VoiceCaptureMode.NONE
+        _voiceTranscriptDraft.value = ""
+        sendMessage(clean, speakResponse = speakResponse)
+    }
+
+    fun cancelVoiceCapture() {
+        voiceController.stopListening()
+        voiceController.clearError()
+        voiceController.clearTranscripts()
+        _voiceTranscriptDraft.value = ""
+        _voiceCaptureMode.value = VoiceCaptureMode.NONE
+    }
+
+    fun startVoiceConversation() {
+        _voiceConversationActive.value = true
+        listenNextVoiceConversationTurn()
+    }
+
+    fun listenNextVoiceConversationTurn() {
+        if (!_voiceConversationActive.value) return
+        val prefs = uiState.value.preferences
+        voiceController.interruptSpeech()
+        _voiceTranscriptDraft.value = ""
+        _voiceCaptureMode.value = VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND
+        voiceController.startListening(
+            language = prefs.language,
+            wakePhraseOnly = false,
+            onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
+        ) { transcript ->
+            val clean = transcript.trim()
+            if (clean.isEmpty()) {
+                _voiceCaptureMode.value = VoiceCaptureMode.ERROR
+            } else {
+                _voiceCaptureMode.value = VoiceCaptureMode.NONE
+                sendMessage(clean, speakResponse = prefs.voiceAutoSpeakReplies)
+            }
+        }
+    }
+
+    fun stopVoiceConversation() {
+        _voiceConversationActive.value = false
+        voiceController.stopListening()
+        voiceController.interruptSpeech()
+        voiceController.clearError()
+        _voiceCaptureMode.value = VoiceCaptureMode.NONE
+        _voiceTranscriptDraft.value = ""
+    }
+
+    fun interruptAssistantSpeech() {
+        voiceController.interruptSpeech()
+        if (_voiceConversationActive.value) {
+            listenNextVoiceConversationTurn()
+        }
+    }
+
+    fun repeatAssistantSpeech() {
+        val prefs = uiState.value.preferences
+        val repeated = voiceController.repeatLastResponse(prefs.language, prefs.ttsSpeechRate, prefs.ttsPitch)
+        if (!repeated) {
+            val lastAssistant = uiState.value.messages.lastOrNull { it.role == "ASSISTANT" }?.content
+            if (!lastAssistant.isNullOrBlank()) {
+                speakMessage(lastAssistant)
+            }
+        }
+    }
+
+    fun updateVoiceSettings(
+        ttsEnabled: Boolean,
+        speechRate: Float,
+        pitch: Float,
+        autoSpeakReplies: Boolean,
+        continuousConversation: Boolean
+    ) {
+        viewModelScope.launch {
+            preferencesRepo.updateTtsSettings(ttsEnabled, speechRate, pitch)
+            preferencesRepo.updateVoiceAgentSettings(autoSpeakReplies, continuousConversation)
+        }
+    }
+
+    private fun speakWithVoiceConversationContinuation(text: String, prefs: UserPreferences) {
+        voiceController.speak(
+            text = text,
+            language = prefs.language,
+            speechRate = prefs.ttsSpeechRate,
+            pitch = prefs.ttsPitch,
+            onComplete = {
+                viewModelScope.launch {
+                    if (_voiceConversationActive.value && prefs.voiceContinuousConversation) {
+                        delay(350L)
+                        if (_voiceConversationActive.value) {
+                            listenNextVoiceConversationTurn()
+                        }
+                    }
+                }
+            }
+        )
     }
 
     fun speakMessage(text: String) {
         val prefs = uiState.value.preferences
-        voiceController.speak(text, prefs.language, prefs.ttsSpeechRate)
+        voiceController.speak(text, prefs.language, prefs.ttsSpeechRate, prefs.ttsPitch)
     }
 
     private fun resolveTaskKind(
@@ -1022,6 +1792,14 @@ class AssistantViewModel(
         )
     }
 
+    private data class VoiceBundle(
+        val voiceState: VoiceState,
+        val partialTranscript: String,
+        val voiceError: String?,
+        val rmsLevel: Float,
+        val lastSpokenText: String
+    )
+
     private data class BaseBundle(
         val prefs: UserPreferences,
         val conversations: List<ConversationEntity>,
@@ -1035,18 +1813,25 @@ class AssistantViewModel(
         val isTemp: Boolean,
         val providers: List<AiProviderConfigEntity>,
         val query: String,
+        val contentMatches: Set<Long>,
         val pending: Map<Long, PendingToolAction>,
         val failed: String?,
         val pendingProviderId: Long?,
+        val pendingModelName: String,
         val showArchived: Boolean
     )
 
     private data class ComposerExtrasBundle(
         val attachedLabel: String?,
         val attachedContextText: String?,
+        val attachments: List<ChatAttachment>,
         val attachmentError: String?,
         val messageFeedback: Map<Long, Boolean>,
-        val providerKeyPrompt: ProviderKeyPromptRequest?
+        val providerKeyPrompt: ProviderKeyPromptRequest?,
+        val selectedMessageIds: Set<Long>,
+        val agentActivity: AgentActivityState,
+        val pendingMemories: List<MemoryEntity>,
+        val statusBanner: String?
     )
 
     class Factory(
@@ -1059,7 +1844,8 @@ class AssistantViewModel(
         private val preferencesRepo: UserPreferencesRepository,
         private val voiceController: VoiceController,
         private val offlineCommandProcessor: OfflineCommandProcessor? = null,
-        private val keystoreCrypto: KeystoreCryptoManager? = null
+        private val keystoreCrypto: KeystoreCryptoManager? = null,
+        private val deviceManager: DeviceIntegrationManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1073,13 +1859,30 @@ class AssistantViewModel(
                 preferencesRepo,
                 voiceController,
                 offlineCommandProcessor,
-                keystoreCrypto
+                keystoreCrypto,
+                deviceManager
             ) as T
     }
 
     companion object {
         private const val TAG = "AssistantViewModel"
         private const val MAX_MEMORY_PROMPT_CHARS = 3500
+        private const val MAX_AGENT_STEPS = 4
+        private const val MAX_ATTACHMENTS = 5
+
+        fun evaluateVoiceTranscript(
+            mode: VoiceCaptureMode,
+            rawTranscript: String
+        ): Pair<VoiceCaptureMode, String> {
+            val clean = rawTranscript.trim()
+            if (clean.isEmpty()) return VoiceCaptureMode.ERROR to ""
+            return when (mode) {
+                VoiceCaptureMode.RECORDING_FOR_EDIT -> VoiceCaptureMode.PENDING_REVIEW to clean
+                VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND -> VoiceCaptureMode.WAITING_SEND to clean
+                else -> VoiceCaptureMode.PENDING_REVIEW to clean
+            }
+        }
+
         private val REASONING_HINTS = listOf(
             "step by step", "step-by-step", "analyze", "architecture", "debug", "proof",
             "trade-off", "tradeoff", "compare", "algorithm", "refactor", "root cause"

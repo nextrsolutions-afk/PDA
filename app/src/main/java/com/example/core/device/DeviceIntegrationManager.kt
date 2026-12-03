@@ -226,6 +226,24 @@ class DeviceIntegrationManager(private val context: Context) {
         context.startActivity(chooser)
     }
 
+    fun shareFileUri(uri: Uri, mimeType: String, title: String, extraText: String = ""): Result<String> = runCatching {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            if (extraText.isNotBlank()) {
+                putExtra(Intent.EXTRA_TEXT, extraText)
+            }
+            clipData = android.content.ClipData.newRawUri(title, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, title).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(chooser)
+        "Opened Android share sheet for \"$title\"."
+    }
+
     fun openExternalUrl(url: String): Boolean {
         return runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {

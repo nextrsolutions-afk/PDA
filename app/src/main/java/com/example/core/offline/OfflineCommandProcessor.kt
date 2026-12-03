@@ -27,7 +27,10 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.ProductivityRepository
 import kotlinx.coroutines.flow.first
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import kotlin.math.pow
 
@@ -395,7 +398,50 @@ class OfflineCommandProcessor(
             }
         }
 
-        // 8. What do you remember?
+        // 8a. Save explicit local memory offline
+        if (lower.startsWith("remember that ") || lower.startsWith("remember ") ||
+            lower.startsWith("save memory ") || lower.startsWith("save memory:") ||
+            lower.startsWith("yaad rakho ") || lower.startsWith("yaad rakhna ") || lower.startsWith("یاد رکھو ")
+        ) {
+            val prefs = preferencesRepo.preferencesFlow.first()
+            if (!prefs.memoryEnabled) {
+                return OfflineCommandResult(
+                    true,
+                    "Local Memory Disabled",
+                    "Personal memory is turned off in Privacy Center.",
+                    "MEMORY"
+                )
+            }
+            val fact = text
+                .replace(Regex("^(?i)(remember that|remember|save memory|yaad rakho|yaad rakhna|یاد رکھو)[:\\s]*"), "")
+                .trim()
+            if (fact.isBlank()) {
+                return OfflineCommandResult(true, "Memory Empty", "Specify what you want PDA to remember.", "MEMORY")
+            }
+            val lowerFact = fact.lowercase()
+            val sensitiveKeywords = listOf("password", "pin ", "pin:", "otp", "cvv", "cnic", "credit card", "bank account")
+            if (sensitiveKeywords.any { lowerFact.contains(it) }) {
+                return OfflineCommandResult(
+                    true,
+                    "Sensitive Memory Held",
+                    "This looks sensitive (${sensitiveKeywords.first { lowerFact.contains(it) }}). Please save sensitive credentials explicitly inside the Memory screen so they can be marked Sensitive.",
+                    "MEMORY"
+                )
+            }
+            val title = fact.lineSequence().first().take(40)
+            aiMemoryRepo.saveMemory(
+                MemoryEntity(
+                    title = title,
+                    content = fact,
+                    category = MemoryCategory.USER_FACT.name,
+                    userApproved = true,
+                    isSensitive = false
+                )
+            )
+            return OfflineCommandResult(true, "Saved to Local Memory", "Remembered locally: \"$fact\".", "MEMORY")
+        }
+
+        // 8b. What do you remember?
         if (lower.contains("what do you remember") || lower.contains("show memory") || lower.contains("my memories") ||
             lower.contains("tumhe kya yaad") || lower.contains("meri yaad") || lower.contains("میری یادیں") || lower.contains("تمہیں کیا یاد")
         ) {
@@ -419,6 +465,44 @@ class OfflineCommandProcessor(
                 }
             }
             return OfflineCommandResult(true, "Local Memory", reply, "MEMORY")
+        }
+
+        // 8c. Today's schedule / calendar & reminders offline
+        if (lower.contains("my schedule") || lower.contains("today's schedule") || lower.contains("todays schedule") ||
+            lower.contains("upcoming events") || lower == "schedule" || lower == "calendar" ||
+            lower.contains("aaj ka schedule") || lower.contains("آج کا شیڈول")
+        ) {
+            val todayEpoch = LocalDate.now().toEpochDay()
+            val tomorrowEpoch = todayEpoch + 1L
+            val events = productivityRepo.plannerEvents.first()
+                .filter { it.dateEpochDay in todayEpoch..tomorrowEpoch }
+                .sortedWith(compareBy({ it.dateEpochDay }, { it.startMinuteOfDay }))
+            val nowMs = System.currentTimeMillis()
+            val next48h = nowMs + TimeUnit.HOURS.toMillis(48)
+            val reminders = productivityRepo.reminders.first()
+                .filter { it.status == ReminderStatus.SCHEDULED.name && it.triggerAtMillis in nowMs..next48h }
+                .sortedBy { it.triggerAtMillis }
+            val lines = mutableListOf<String>()
+            events.forEach { ev ->
+                val dayLabel = if (ev.dateEpochDay == todayEpoch) "Today" else "Tomorrow"
+                val hh = ev.startMinuteOfDay / 60
+                val mm = ev.startMinuteOfDay % 60
+                lines += "• [$dayLabel %02d:%02d] ${ev.title}".format(hh, mm)
+            }
+            val timeFmt = DateTimeFormatter.ofPattern("MMM d HH:mm")
+            reminders.forEach { rem ->
+                val whenStr = Instant.ofEpochMilli(rem.triggerAtMillis)
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDateTime()
+                    .format(timeFmt)
+                lines += "• [Reminder $whenStr] ${rem.title}"
+            }
+            val reply = if (lines.isEmpty()) {
+                "No scheduled events or reminders for today or tomorrow."
+            } else {
+                "Upcoming Local Schedule (${lines.size}):\n" + lines.joinToString("\n")
+            }
+            return OfflineCommandResult(true, "Local Schedule", reply, "PLANNER")
         }
 
         // 9. Local math calculation
@@ -449,9 +533,11 @@ class OfflineCommandProcessor(
             title = "Offline Command Processor",
             reply = "Offline mode supports English, Roman Urdu & Urdu commands:\n" +
                 "• \"Create a task for tomorrow to review notes\" / \"Naya kaam kal ke liye: Bill jama karna\"\n" +
-                "• \"Save this note: Meeting summary\" / \"Note likho: Wifi password\"\n" +
+                "• \"Save this note: Meeting summary\" / \"Note likho: Wifi details\"\n" +
                 "• \"Show my pending tasks\" / \"Mere tasks dikhao\"\n" +
+                "• \"Today's schedule\" / \"Aaj ka schedule\"\n" +
                 "• \"Remind me in 30 minutes to call Ali\" / \"Mujhe yaad dila 15 min baad\"\n" +
+                "• \"Remember that my dentist is Dr. Ahmed\" / \"Yaad rakho...\"\n" +
                 "• \"Prepare a message to Ali saying I will call tomorrow\"\n" +
                 "• \"Calculate (1250 * 4) + 300\" / \"Hisab 1250 * 4\"\n" +
                 "• \"Search local project\" / \"Talash project\"\n" +

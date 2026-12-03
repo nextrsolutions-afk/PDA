@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AutomationRuleEntity
+import com.example.data.local.entity.ChatMessageEntity
+import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.FinanceBudgetEntity
@@ -23,13 +25,15 @@ import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.TaskEntity
+import com.example.data.local.entity.ToolConfigEntity
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
 data class PdaBackupSnapshot(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val exportedAtMillis: Long = System.currentTimeMillis(),
     val tasks: List<TaskEntity> = emptyList(),
     val goals: List<GoalEntity> = emptyList(),
@@ -52,7 +56,10 @@ data class PdaBackupSnapshot(
     val externalIntegrations: List<ExternalIntegrationEntity> = emptyList(),
     val queuedMessages: List<QueuedMessageEntity> = emptyList(),
     val dynamicPages: List<DynamicPageEntity> = emptyList(),
-    val permissionPolicies: List<PermissionPolicyEntity> = emptyList()
+    val permissionPolicies: List<PermissionPolicyEntity> = emptyList(),
+    val conversations: List<ConversationEntity> = emptyList(),
+    val chatMessages: List<ChatMessageEntity> = emptyList(),
+    val toolConfigs: List<ToolConfigEntity> = emptyList()
 )
 
 class BackupRepository(private val database: PdaDatabase) {
@@ -66,6 +73,8 @@ class BackupRepository(private val database: PdaDatabase) {
         val prodDao = database.productivityDao()
         val lifeDao = database.lifeModulesDao()
         val aiDao = database.aiAndMemoryDao()
+        val allConversations = aiDao.observeAllConversations().first()
+        val allMessages = allConversations.flatMap { aiDao.getMessagesSync(it.id) }
         val snapshot = PdaBackupSnapshot(
             tasks = prodDao.getAllTasksSync(),
             goals = prodDao.getAllGoalsSync(),
@@ -87,7 +96,10 @@ class BackupRepository(private val database: PdaDatabase) {
             externalIntegrations = aiDao.getExternalIntegrationsSync(),
             queuedMessages = aiDao.getQueuedMessagesSync(),
             dynamicPages = aiDao.getDynamicPagesSync(),
-            permissionPolicies = aiDao.getPermissionPoliciesSync()
+            permissionPolicies = aiDao.getPermissionPoliciesSync(),
+            conversations = allConversations,
+            chatMessages = allMessages,
+            toolConfigs = aiDao.getToolConfigsSync()
         )
         return json.encodeToString(snapshot)
     }
@@ -126,6 +138,9 @@ class BackupRepository(private val database: PdaDatabase) {
             snapshot.queuedMessages.forEach { aiDao.insertQueuedMessage(it); restoredCount++ }
             snapshot.dynamicPages.forEach { aiDao.insertDynamicPage(it); restoredCount++ }
             snapshot.permissionPolicies.forEach { aiDao.upsertPermissionPolicy(it); restoredCount++ }
+            snapshot.conversations.forEach { aiDao.insertConversation(it); restoredCount++ }
+            snapshot.chatMessages.forEach { aiDao.insertMessage(it); restoredCount++ }
+            snapshot.toolConfigs.forEach { aiDao.upsertToolConfig(it); restoredCount++ }
         }
         restoredCount
     }

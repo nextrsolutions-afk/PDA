@@ -2,6 +2,7 @@ package com.example.core.ai
 
 import com.example.core.dev.ControlledDevAdvisor
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.device.PdaDeviceServiceBridge
 import com.example.core.device.ScreenAwarenessHelper
 import com.example.core.dynamic.DynamicPageSchemaDefinition
 import com.example.core.dynamic.DynamicPageSchemaEngine
@@ -35,7 +36,11 @@ import com.example.data.repository.ProductivityRepository
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 enum class ToolRiskLevel(val label: String) {
@@ -43,6 +48,25 @@ enum class ToolRiskLevel(val label: String) {
     MEDIUM("Medium Risk"),
     HIGH("High Risk")
 }
+
+enum class ToolCategory(val label: String) {
+    PRODUCTIVITY("Productivity"),
+    KNOWLEDGE("Knowledge & Search"),
+    FINANCE("Finance (PKR)"),
+    COMMUNICATION("Messaging & Connectors"),
+    DEVICE("Device Controls"),
+    WORKSPACE("Workspace & Dev")
+}
+
+data class ToolDescriptor(
+    val name: String,
+    val displayName: String,
+    val description: String,
+    val category: ToolCategory,
+    val riskLevel: ToolRiskLevel,
+    val scopeKey: String,
+    val isReadOnly: Boolean = false
+)
 
 data class ToolExecutionResult(
     val success: Boolean,
@@ -69,36 +93,17 @@ class AgentToolRegistry(
     private val externalConnectorService: ExternalConnectorService? = null
 ) {
 
-    fun riskLevelOf(toolName: String): ToolRiskLevel = when (toolName) {
-        "web_search", "create_note", "manage_integration", "set_offline_mode",
-        "start_focus_mode", "stop_focus_mode" -> ToolRiskLevel.LOW
-        "create_task", "complete_task", "create_reminder", "create_goal",
-        "schedule_event", "log_expense_pkr", "log_income_pkr", "create_dynamic_page",
-        "update_setting" -> ToolRiskLevel.MEDIUM
-        else -> ToolRiskLevel.HIGH
-    }
+    fun riskLevelOf(toolName: String): ToolRiskLevel =
+        toolCatalog.firstOrNull { it.name == toolName }?.riskLevel ?: ToolRiskLevel.HIGH
 
-    fun permissionScopeFor(toolName: String): String = when (toolName) {
-        "create_task", "complete_task", "create_reminder", "create_note",
-        "create_goal", "schedule_event", "log_expense_pkr", "log_income_pkr",
-        "start_focus_mode", "stop_focus_mode", "set_offline_mode", "update_setting" -> "local_routine_ops"
-        "create_dynamic_page" -> "local_dynamic_pages"
-        "web_search", "manage_integration", "configure_provider_prompt" -> "integration_read_sync"
-        "queue_message", "prepare_message" -> "external_messaging_send"
-        "launch_app", "lookup_contact", "open_device_settings", "launch_device_control" -> "device_accessibility_control"
-        else -> "high_impact_irreversible"
-    }
+    fun permissionScopeFor(toolName: String): String =
+        toolCatalog.firstOrNull { it.name == toolName }?.scopeKey ?: "high_impact_irreversible"
+
+    fun isReadOnlyTool(toolName: String): Boolean =
+        toolCatalog.firstOrNull { it.name == toolName }?.isReadOnly ?: false
 
     fun validateProposal(proposal: ToolProposal): Result<ToolProposal> {
-        val supportedTools = setOf(
-            "create_task", "complete_task", "create_reminder", "create_note",
-            "create_goal", "schedule_event", "log_expense_pkr", "log_income_pkr",
-            "save_memory", "web_search", "launch_app", "lookup_contact",
-            "open_device_settings", "prepare_message",
-            "queue_message", "create_dynamic_page", "start_focus_mode", "stop_focus_mode",
-            "set_offline_mode", "update_setting", "configure_provider_prompt",
-            "manage_integration", "launch_device_control", "dev_inspect_proposal"
-        )
+        val supportedTools = toolCatalog.map { it.name }.toSet()
         if (proposal.tool !in supportedTools) {
             return Result.failure(IllegalArgumentException("Unsupported tool '${proposal.tool}' rejected."))
         }
@@ -185,49 +190,89 @@ class AgentToolRegistry(
             return ToolExecutionResult(false, err, verified = false)
         }
 
+        if (!aiMemoryRepo.isToolEnabled(proposal.tool)) {
+            val disabledMsg = "Tool '${proposal.tool}' is disabled in Agent Tools Manager."
+            val disabledRes = ToolExecutionResult(false, disabledMsg, verified = false)
+            persistAudit(auditId, proposal, JSONObject(proposal.params).toString(), disabledRes)
+            aiMemoryRepo.recordToolExecution(proposal.tool, "DISABLED", disabledMsg)
+            return disabledRes
+        }
+
         val permissionError = checkPrivacyPermission(proposal)
         val paramsJson = JSONObject(proposal.params).toString()
         if (permissionError != null) {
             val blocked = ToolExecutionResult(false, permissionError, verified = false)
             persistAudit(auditId, proposal, paramsJson, blocked)
+            aiMemoryRepo.recordToolExecution(proposal.tool, "BLOCKED", permissionError)
             return blocked
         }
 
-        val result = runCatching {
-            when (proposal.tool) {
-                "create_task" -> execCreateTask(proposal.params)
-                "complete_task" -> execCompleteTask(proposal.params)
-                "create_reminder" -> execCreateReminder(proposal.params)
-                "create_note" -> execCreateNote(proposal.params)
-                "create_goal" -> execCreateGoal(proposal.params)
-                "schedule_event" -> execScheduleEvent(proposal.params)
-                "log_expense_pkr" -> execLogFinance(proposal.params, TransactionType.EXPENSE)
-                "log_income_pkr" -> execLogFinance(proposal.params, TransactionType.INCOME)
-                "save_memory" -> execSaveMemory(proposal.params)
-                "web_search" -> execWebSearch(proposal.params, searchProviderType)
-                "launch_app" -> execLaunchApp(proposal.params)
-                "lookup_contact" -> execLookupContact(proposal.params)
-                "open_device_settings" -> execOpenSettings(proposal.params)
-                "prepare_message" -> execPrepareMessage(proposal.params)
-                "queue_message" -> execQueueMessage(proposal.params)
-                "create_dynamic_page" -> execCreateDynamicPage(proposal.params)
-                "start_focus_mode" -> execStartFocusMode(proposal.params)
-                "stop_focus_mode" -> execStopFocusMode()
-                "set_offline_mode" -> execSetOfflineMode(proposal.params)
-                "update_setting" -> execUpdateSetting(proposal.params)
-                "configure_provider_prompt" -> execConfigureProviderPrompt(proposal.params)
-                "manage_integration" -> execManageIntegration(proposal.params)
-                "launch_device_control" -> execLaunchDeviceControl(proposal.params)
-                "dev_inspect_proposal" -> execDevInspectProposal(proposal.params)
-                else -> ToolExecutionResult(false, "Unknown tool.", verified = false)
+        val retryable = isReadOnlyTool(proposal.tool) || proposal.tool in setOf("web_search", "manage_integration")
+        val maxAttempts = if (retryable) 2 else 1
+        var result = ToolExecutionResult(false, "Not executed", verified = false)
+        for (attempt in 1..maxAttempts) {
+            result = try {
+                executeToolInternal(proposal, searchProviderType)
+            } catch (e: Exception) {
+                val isTransient = e is IOException ||
+                    e is SocketTimeoutException ||
+                    (e.message?.let { m -> "timeout" in m.lowercase() || "503" in m || "429" in m } == true)
+                if (attempt < maxAttempts && isTransient) {
+                    continue
+                }
+                ToolExecutionResult(false, e.localizedMessage ?: "Tool execution error.", verified = false)
             }
-        }.getOrElse { e ->
-            ToolExecutionResult(false, e.localizedMessage ?: "Tool execution error.", verified = false)
+            if (result.success) break
+            val isTransientMsg = "timeout" in result.message.lowercase() || "503" in result.message || "429" in result.message
+            if (attempt >= maxAttempts || !isTransientMsg) break
         }
 
         val verifiedResult = if (result.success) verifyOutcome(proposal, result) else result
         persistAudit(auditId, proposal, paramsJson, verifiedResult)
+        aiMemoryRepo.recordToolExecution(
+            toolName = proposal.tool,
+            status = if (verifiedResult.success) "SUCCESS" else "FAILED",
+            error = if (verifiedResult.success) "" else verifiedResult.message
+        )
         return verifiedResult
+    }
+
+    private suspend fun executeToolInternal(
+        proposal: ToolProposal,
+        searchProviderType: SearchProviderType
+    ): ToolExecutionResult = when (proposal.tool) {
+        "list_tasks" -> execListTasks(proposal.params)
+        "search_notes" -> execSearchNotes(proposal.params)
+        "search_memories" -> execSearchMemories(proposal.params)
+        "search_conversations" -> execSearchConversations(proposal.params)
+        "list_calendar_events" -> execListCalendarEvents(proposal.params)
+        "summarize_finance_month" -> execSummarizeFinanceMonth()
+        "get_notifications_summary" -> execGetNotificationsSummary()
+        "create_task" -> execCreateTask(proposal.params)
+        "complete_task" -> execCompleteTask(proposal.params)
+        "create_reminder" -> execCreateReminder(proposal.params)
+        "create_note" -> execCreateNote(proposal.params)
+        "create_goal" -> execCreateGoal(proposal.params)
+        "schedule_event" -> execScheduleEvent(proposal.params)
+        "log_expense_pkr" -> execLogFinance(proposal.params, TransactionType.EXPENSE)
+        "log_income_pkr" -> execLogFinance(proposal.params, TransactionType.INCOME)
+        "save_memory" -> execSaveMemory(proposal.params)
+        "web_search" -> execWebSearch(proposal.params, searchProviderType)
+        "launch_app" -> execLaunchApp(proposal.params)
+        "lookup_contact" -> execLookupContact(proposal.params)
+        "open_device_settings" -> execOpenSettings(proposal.params)
+        "prepare_message" -> execPrepareMessage(proposal.params)
+        "queue_message" -> execQueueMessage(proposal.params)
+        "create_dynamic_page" -> execCreateDynamicPage(proposal.params)
+        "start_focus_mode" -> execStartFocusMode(proposal.params)
+        "stop_focus_mode" -> execStopFocusMode()
+        "set_offline_mode" -> execSetOfflineMode(proposal.params)
+        "update_setting" -> execUpdateSetting(proposal.params)
+        "configure_provider_prompt" -> execConfigureProviderPrompt(proposal.params)
+        "manage_integration" -> execManageIntegration(proposal.params)
+        "launch_device_control" -> execLaunchDeviceControl(proposal.params)
+        "dev_inspect_proposal" -> execDevInspectProposal(proposal.params)
+        else -> ToolExecutionResult(false, "Unknown tool.", verified = false)
     }
 
     private suspend fun checkPrivacyPermission(proposal: ToolProposal): String? {
@@ -264,6 +309,26 @@ class AgentToolRegistry(
                         allowed = false
                     )
                     "Contacts access by AI tools is disabled in Privacy Center."
+                } else null
+            }
+            "summarize_finance_month" -> {
+                if (!prefs.privacyCategories.shareFinanceSummary) {
+                    "Finance summary access is disabled in Privacy Center."
+                } else null
+            }
+            "search_memories" -> {
+                if (!prefs.memoryEnabled || !prefs.privacyCategories.shareMemoriesWithAi) {
+                    "Memory sharing with AI is disabled in Privacy Center."
+                } else null
+            }
+            "search_conversations" -> {
+                if (!prefs.privacyCategories.shareConversationsWithAi) {
+                    "Conversation history sharing with AI is disabled in Privacy Center."
+                } else null
+            }
+            "list_tasks", "list_calendar_events", "search_notes" -> {
+                if (!prefs.privacyCategories.shareTasksAndSchedule) {
+                    "Tasks, notes & schedule sharing is disabled in Privacy Center."
                 } else null
             }
             else -> null
@@ -747,6 +812,192 @@ class AgentToolRegistry(
         return ToolExecutionResult(
             proposal.status != com.example.core.dev.DevProposalStatus.REJECTED,
             "Level B Dev Proposal (${proposal.status.label}):\n${proposal.unifiedDiff}"
+        )
+    }
+
+    private suspend fun execListTasks(params: Map<String, String>): ToolExecutionResult {
+        val filter = params["filter"].orEmpty().lowercase().ifBlank { "open" }
+        val today = LocalDate.now().toEpochDay()
+        val tasks = productivityRepo.tasks.first()
+        val filtered = when (filter) {
+            "completed" -> tasks.filter { it.isCompleted }
+            "today" -> tasks.filter { !it.isCompleted && it.dueDateEpochDay == today }
+            "all" -> tasks
+            else -> tasks.filter { !it.isCompleted }
+        }
+        if (filtered.isEmpty()) {
+            return ToolExecutionResult(true, "No tasks found for filter '$filter'.")
+        }
+        val lines = filtered.take(15).joinToString("\n") { t ->
+            val due = t.dueDateEpochDay?.let { "due ${LocalDate.ofEpochDay(it)}" } ?: "no due date"
+            val status = if (t.isCompleted) "[Done]" else "[Open]"
+            "• $status ${t.title} (${t.priority}, ${t.category}, $due)"
+        }
+        return ToolExecutionResult(true, "Tasks ($filter, showing ${minOf(filtered.size, 15)}/${filtered.size}):\n$lines")
+    }
+
+    private suspend fun execSearchNotes(params: Map<String, String>): ToolExecutionResult {
+        val query = params["query"].orEmpty().trim().lowercase()
+        val notes = productivityRepo.notes.first()
+        val matched = if (query.isBlank()) {
+            notes.take(8)
+        } else {
+            notes.filter {
+                it.title.lowercase().contains(query) ||
+                    it.content.lowercase().contains(query) ||
+                    it.category.lowercase().contains(query)
+            }
+        }
+        if (matched.isEmpty()) {
+            return ToolExecutionResult(true, "No notes matching \"$query\" found.")
+        }
+        val summary = matched.take(10).joinToString("\n") { n ->
+            "• [${n.category}] ${n.title}: ${n.content.take(140).replace('\n', ' ')}"
+        }
+        return ToolExecutionResult(true, "Notes (${matched.size} found):\n$summary")
+    }
+
+    private suspend fun execSearchMemories(params: Map<String, String>): ToolExecutionResult {
+        val query = params["query"].orEmpty().trim().lowercase()
+        val prefs = preferencesRepo?.preferencesFlow?.first()
+        val allowSensitive = prefs?.privacyCategories?.shareSensitiveMemories == true
+        val memories = aiMemoryRepo.getApprovedMemories()
+            .filter { allowSensitive || !it.isSensitive }
+        val matched = if (query.isBlank()) {
+            memories.take(10)
+        } else {
+            memories.filter {
+                it.title.lowercase().contains(query) ||
+                    it.content.lowercase().contains(query) ||
+                    it.category.lowercase().contains(query)
+            }
+        }
+        if (matched.isEmpty()) {
+            return ToolExecutionResult(true, "No approved memories matching \"$query\" found.")
+        }
+        val summary = matched.take(10).joinToString("\n") { m ->
+            "• [${m.category}] ${m.title}: ${m.content.take(140)}"
+        }
+        return ToolExecutionResult(true, "Personal Memories (${matched.size} found):\n$summary")
+    }
+
+    private suspend fun execSearchConversations(params: Map<String, String>): ToolExecutionResult {
+        val query = params["query"].orEmpty().trim()
+        if (query.isBlank()) {
+            return ToolExecutionResult(false, "Search query is required for conversation search.")
+        }
+        val messages = aiMemoryRepo.searchMessagesByContentSync(query)
+        if (messages.isEmpty()) {
+            return ToolExecutionResult(true, "No past conversation messages matched \"$query\".")
+        }
+        val summary = messages.take(10).joinToString("\n") { msg ->
+            val date = Instant.ofEpochMilli(msg.timestampMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+            "• [$date • ${msg.role}] ${msg.content.take(140).replace('\n', ' ')}"
+        }
+        return ToolExecutionResult(true, "Matched ${messages.size} past messages:\n$summary")
+    }
+
+    private suspend fun execListCalendarEvents(params: Map<String, String>): ToolExecutionResult {
+        val daysAhead = (params["daysAhead"]?.toLongOrNull() ?: 7L).coerceIn(1L, 60L)
+        val today = LocalDate.now().toEpochDay()
+        val endDay = today + daysAhead
+        val events = productivityRepo.plannerEvents.first()
+            .filter { it.dateEpochDay in today..endDay }
+            .sortedWith(compareBy({ it.dateEpochDay }, { it.startMinuteOfDay }))
+        if (events.isEmpty()) {
+            return ToolExecutionResult(true, "No planner events scheduled in the next $daysAhead day(s).")
+        }
+        val lines = events.take(15).joinToString("\n") { ev ->
+            val date = LocalDate.ofEpochDay(ev.dateEpochDay)
+            val hr = ev.startMinuteOfDay / 60
+            val min = ev.startMinuteOfDay % 60
+            "• $date %02d:%02d — ${ev.title} (${ev.durationMinutes}m, ${ev.category})".format(hr, min)
+        }
+        return ToolExecutionResult(true, "Upcoming Events (next $daysAhead days):\n$lines")
+    }
+
+    private suspend fun execSummarizeFinanceMonth(): ToolExecutionResult {
+        val now = LocalDate.now()
+        val monthStart = now.withDayOfMonth(1).toEpochDay()
+        val txs = lifeModulesRepo.transactions.first()
+            .filter { it.dateEpochDay >= monthStart }
+        val income = txs.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amountPkr }
+        val expense = txs.filter { it.type == TransactionType.EXPENSE.name }.sumOf { it.amountPkr }
+        val net = income - expense
+        val topExpenseCats = txs.filter { it.type == TransactionType.EXPENSE.name }
+            .groupBy { it.category }
+            .mapValues { (_, list) -> list.sumOf { it.amountPkr } }
+            .entries.sortedByDescending { it.value }
+            .take(5)
+            .joinToString("\n") { "• ${it.key}: PKR ${"%.0f".format(it.value)}" }
+        val budget = preferencesRepo?.preferencesFlow?.first()?.monthlyBudgetPkr ?: 0f
+        val budgetLine = if (budget > 0f) {
+            "\nMonthly Budget: PKR ${"%.0f".format(budget)} (${"%.0f".format((expense / budget) * 100)}% used)"
+        } else ""
+        return ToolExecutionResult(
+            true,
+            "Finance Summary (${now.month} ${now.year}):\n" +
+                "Income: PKR ${"%.0f".format(income)} • Expense: PKR ${"%.0f".format(expense)} • Net: PKR ${"%.0f".format(net)}" +
+                budgetLine +
+                if (topExpenseCats.isNotBlank()) "\nTop Expenses:\n$topExpenseCats" else ""
+        )
+    }
+
+    private fun execGetNotificationsSummary(): ToolExecutionResult {
+        if (!PdaDeviceServiceBridge.notificationListenerConnected.value &&
+            PdaDeviceServiceBridge.recentNotifications.value.isEmpty()
+        ) {
+            return ToolExecutionResult(
+                false,
+                "Notification Listener is not enabled. Enable PDA Notification Listener in Phone Control or Android Settings."
+            )
+        }
+        val items = PdaDeviceServiceBridge.recentNotifications.value
+        if (items.isEmpty()) {
+            return ToolExecutionResult(true, "Notification Listener is active, with no recent captured notifications.")
+        }
+        val summary = items.take(12).joinToString("\n") { n ->
+            val app = n.packageName.substringAfterLast('.')
+            "• [$app] ${n.title}: ${n.text}"
+        }
+        return ToolExecutionResult(true, "Recent Device Notifications (${items.size}):\n$summary")
+    }
+
+    companion object {
+        val toolCatalog: List<ToolDescriptor> = listOf(
+            // Read / Query Tools
+            ToolDescriptor("list_tasks", "List Tasks", "Read open, today's, or completed tasks from Room.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.LOW, "local_routine_ops", isReadOnly = true),
+            ToolDescriptor("search_notes", "Search Notes", "Search personal notes by title, content, or category.", ToolCategory.KNOWLEDGE, ToolRiskLevel.LOW, "local_routine_ops", isReadOnly = true),
+            ToolDescriptor("search_memories", "Search Personal Memory", "Query user-approved persistent facts and preferences.", ToolCategory.KNOWLEDGE, ToolRiskLevel.LOW, "local_routine_ops", isReadOnly = true),
+            ToolDescriptor("search_conversations", "Search Chat History", "Search past conversation messages across local history.", ToolCategory.KNOWLEDGE, ToolRiskLevel.LOW, "local_routine_ops", isReadOnly = true),
+            ToolDescriptor("list_calendar_events", "List Planner Events", "Read upcoming scheduled calendar blocks and durations.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.LOW, "local_routine_ops", isReadOnly = true),
+            ToolDescriptor("summarize_finance_month", "Summarize Monthly Finance", "Summarize monthly PKR income, expenses, categories, and budget.", ToolCategory.FINANCE, ToolRiskLevel.LOW, "local_routine_ops", isReadOnly = true),
+            ToolDescriptor("get_notifications_summary", "Read Notification Feed", "Summarize recent device notifications if Notification Listener is enabled.", ToolCategory.DEVICE, ToolRiskLevel.LOW, "device_accessibility_control", isReadOnly = true),
+            // Action Tools
+            ToolDescriptor("create_task", "Create Task", "Create a new prioritized task with due date and category.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("complete_task", "Complete Task", "Mark a matching open task as completed.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("create_reminder", "Schedule Reminder", "Schedule a one-time or recurring notification reminder.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("create_note", "Create Note", "Save a new structured personal note.", ToolCategory.KNOWLEDGE, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("create_goal", "Create Goal", "Add a personal goal with target deadline.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("schedule_event", "Schedule Planner Event", "Add a time-blocked event to the local planner.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("log_expense_pkr", "Log Expense (PKR)", "Record an expense transaction in PKR.", ToolCategory.FINANCE, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("log_income_pkr", "Log Income (PKR)", "Record an income transaction in PKR.", ToolCategory.FINANCE, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("save_memory", "Save Memory Fact", "Save a user-approved preference or personal fact.", ToolCategory.KNOWLEDGE, ToolRiskLevel.HIGH, "high_impact_irreversible"),
+            ToolDescriptor("web_search", "Web Search", "Search Wikipedia, Tavily, or Google CSE (respects Privacy Mode).", ToolCategory.KNOWLEDGE, ToolRiskLevel.LOW, "integration_read_sync"),
+            ToolDescriptor("launch_app", "Launch Installed App", "Open an installed Android app via package/label match.", ToolCategory.DEVICE, ToolRiskLevel.HIGH, "device_accessibility_control"),
+            ToolDescriptor("lookup_contact", "Lookup Contact", "Search Android Contacts when READ_CONTACTS permission is granted.", ToolCategory.COMMUNICATION, ToolRiskLevel.HIGH, "device_accessibility_control", isReadOnly = true),
+            ToolDescriptor("open_device_settings", "Open Android Settings", "Launch Wi-Fi, Bluetooth, Notification, Location, or Date settings.", ToolCategory.DEVICE, ToolRiskLevel.HIGH, "device_accessibility_control"),
+            ToolDescriptor("prepare_message", "Prepare SMS/Email Draft", "Open native SMS or Email composer pre-filled with draft.", ToolCategory.COMMUNICATION, ToolRiskLevel.HIGH, "external_messaging_send"),
+            ToolDescriptor("queue_message", "Queue Offline/Live Message", "Queue SMS, Telegram, Email, WhatsApp, or Webhook message for delivery.", ToolCategory.COMMUNICATION, ToolRiskLevel.HIGH, "external_messaging_send"),
+            ToolDescriptor("create_dynamic_page", "Create Dynamic Page", "Build a custom structured data tracker table.", ToolCategory.WORKSPACE, ToolRiskLevel.MEDIUM, "local_dynamic_pages"),
+            ToolDescriptor("start_focus_mode", "Start Focus Mode", "Activate distraction-blocking Focus Mode and optional DND.", ToolCategory.DEVICE, ToolRiskLevel.LOW, "local_routine_ops"),
+            ToolDescriptor("stop_focus_mode", "Stop Focus Mode", "End the active Focus Mode session.", ToolCategory.DEVICE, ToolRiskLevel.LOW, "local_routine_ops"),
+            ToolDescriptor("set_offline_mode", "Toggle Offline Mode", "Pause or resume all external AI and network integrations.", ToolCategory.DEVICE, ToolRiskLevel.LOW, "local_routine_ops"),
+            ToolDescriptor("update_setting", "Update App Setting", "Change language, theme, TTS, notifications, memory, or wake phrase.", ToolCategory.WORKSPACE, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("configure_provider_prompt", "Open API Key Setup Sheet", "Open the encrypted Keystore API provider setup dialog.", ToolCategory.WORKSPACE, ToolRiskLevel.HIGH, "integration_read_sync"),
+            ToolDescriptor("manage_integration", "Check External Connectors", "List or test configured GitHub, Google Drive, Telegram, or Webhook connectors.", ToolCategory.COMMUNICATION, ToolRiskLevel.LOW, "integration_read_sync"),
+            ToolDescriptor("launch_device_control", "Device Control Shortcut", "Open WhatsApp chat, YouTube search, Dialer, or Accessibility status.", ToolCategory.DEVICE, ToolRiskLevel.HIGH, "device_accessibility_control"),
+            ToolDescriptor("dev_inspect_proposal", "Controlled Dev Proposal", "Create a validated specification/diff proposal in Controlled Dev.", ToolCategory.WORKSPACE, ToolRiskLevel.HIGH, "high_impact_irreversible")
         )
     }
 }

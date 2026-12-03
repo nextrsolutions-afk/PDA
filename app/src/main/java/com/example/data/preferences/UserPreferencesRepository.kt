@@ -128,6 +128,9 @@ data class UserPreferences(
     val language: AssistantLanguage = AssistantLanguage.ENGLISH,
     val ttsEnabled: Boolean = true,
     val ttsSpeechRate: Float = 1.0f,
+    val ttsPitch: Float = 1.0f,
+    val voiceAutoSpeakReplies: Boolean = true,
+    val voiceContinuousConversation: Boolean = false,
     val inAppWakePhraseEnabled: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val memoryEnabled: Boolean = true,
@@ -194,6 +197,9 @@ class UserPreferencesRepository(context: Context) {
         val LANGUAGE = stringPreferencesKey("language")
         val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
+        val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val VOICE_AUTO_SPEAK = booleanPreferencesKey("voice_auto_speak")
+        val VOICE_CONTINUOUS = booleanPreferencesKey("voice_continuous")
         val IN_APP_WAKE_PHRASE = booleanPreferencesKey("in_app_wake_phrase")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
@@ -254,6 +260,9 @@ class UserPreferencesRepository(context: Context) {
             language = AssistantLanguage.fromName(prefs[Keys.LANGUAGE] ?: AssistantLanguage.ENGLISH.name),
             ttsEnabled = prefs[Keys.TTS_ENABLED] ?: true,
             ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
+            ttsPitch = prefs[Keys.TTS_PITCH] ?: 1.0f,
+            voiceAutoSpeakReplies = prefs[Keys.VOICE_AUTO_SPEAK] ?: true,
+            voiceContinuousConversation = prefs[Keys.VOICE_CONTINUOUS] ?: false,
             inAppWakePhraseEnabled = prefs[Keys.IN_APP_WAKE_PHRASE] ?: false,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
             memoryEnabled = prefs[Keys.MEMORY_ENABLED] ?: true,
@@ -303,10 +312,18 @@ class UserPreferencesRepository(context: Context) {
         dataStore.edit { it[Keys.LANGUAGE] = language.name }
     }
 
-    suspend fun updateTtsSettings(enabled: Boolean, speechRate: Float) {
+    suspend fun updateTtsSettings(enabled: Boolean, speechRate: Float, pitch: Float = 1.0f) {
         dataStore.edit {
             it[Keys.TTS_ENABLED] = enabled
             it[Keys.TTS_SPEECH_RATE] = speechRate.coerceIn(0.6f, 1.6f)
+            it[Keys.TTS_PITCH] = pitch.coerceIn(0.7f, 1.4f)
+        }
+    }
+
+    suspend fun updateVoiceAgentSettings(autoSpeakReplies: Boolean, continuousConversation: Boolean) {
+        dataStore.edit {
+            it[Keys.VOICE_AUTO_SPEAK] = autoSpeakReplies
+            it[Keys.VOICE_CONTINUOUS] = continuousConversation
         }
     }
 
