@@ -482,9 +482,16 @@ fun SettingsScreen(
         // 6. Memory
         if (sectionVisibility[5].second) {
             item(key = "sec_memory") {
+                val approvedCount = state.memories.count { it.userApproved }
+                val pendingCount = state.memories.count { !it.userApproved }
+                val memorySubtitle = if (pendingCount > 0) {
+                    "$approvedCount approved • $pendingCount pending review"
+                } else {
+                    "$approvedCount approved personal facts stored"
+                }
                 SettingsSectionCard(
                     title = "Memory",
-                    subtitle = "${state.memories.size} approved personal facts stored",
+                    subtitle = memorySubtitle,
                     icon = Icons.Rounded.Psychology,
                     testTag = "settings_section_memory"
                 ) {

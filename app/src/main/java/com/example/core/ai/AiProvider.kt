@@ -10,6 +10,7 @@ import com.example.data.preferences.UserPreferences
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -177,7 +178,7 @@ object AssistantReplyParser {
 
 object PrivacyRedactor {
     private val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val phoneRegex = Regex("(?:\\+?\\d{1,3}[\\s-]?)?(?:0\\d{2,4}|\\(\\d{3}\\)|\\d{3})[\\s-]?\\d{3,4}[\\s-]?\\d{3,4}")
+    private val phoneRegex = Regex("(?:\\+\\d{1,3}[\\s-]?|\\(\\d{3}\\)[\\s-]?|\\b0\\d{2,3}[\\s-]?)\\d{3,4}[\\s-]?\\d{3,4}\\b")
     private val cnicRegex = Regex("\\b\\d{5}-\\d{7}-\\d\\b")
     private val cardRegex = Regex("\\b(?:\\d[ -]*?){13,16}\\b")
 
@@ -194,21 +195,32 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
     override val providerName: String = "Gemini (Firebase AI Logic)"
     override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.FIREBASE_GEMINI)
 
+    private fun ensureFirebaseInitialized() {
+        if (runCatching { FirebaseApp.getInstance() }.isFailure) {
+            throw IllegalStateException(
+                "Firebase AI Logic is not configured (missing google-services.json). Configure Firebase or select OpenAI/Gemini REST in API Settings."
+            )
+        }
+    }
+
     private fun createChatModel(
         modelName: String,
         level: ThinkingLevel,
         maxTokens: Int,
         systemInstructionText: String
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        generationConfig = generationConfig {
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
-            }
-            maxOutputTokens = maxTokens.coerceIn(256, 8192)
-        },
-        systemInstruction = content { text(systemInstructionText) }
-    )
+    ): GenerativeModel {
+        ensureFirebaseInitialized()
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+                maxOutputTokens = maxTokens.coerceIn(256, 8192)
+            },
+            systemInstruction = content { text(systemInstructionText) }
+        )
+    }
 
     private val weeklyPlanSchema = Schema.obj(
         properties = mapOf(
@@ -232,18 +244,21 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         modelName: String,
         level: ThinkingLevel,
         systemContext: String
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        generationConfig = generationConfig {
-            responseMimeType = "application/json"
-            responseSchema = weeklyPlanSchema
-            maxOutputTokens = 4096
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
-            }
-        },
-        systemInstruction = content { text(systemContext) }
-    )
+    ): GenerativeModel {
+        ensureFirebaseInitialized()
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = weeklyPlanSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = content { text(systemContext) }
+        )
+    }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
@@ -368,18 +383,38 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
     override suspend fun generateWeeklyPlan(
         userPrompt: String,
         systemContext: String
+    ): StructuredPlanSuggestion = generateWeeklyPlan(
+        userPrompt = userPrompt,
+        systemContext = systemContext,
+        modelName = "gemini-4-hydrogen"
+    )
+
+    suspend fun generateWeeklyPlan(
+        userPrompt: String,
+        systemContext: String,
+        modelName: String = "gemini-4-hydrogen"
     ): StructuredPlanSuggestion {
-        val primary = createPlanModel("gemini-4-hydrogen", ThinkingLevel.LOW, systemContext)
-        val fallback = createPlanModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, systemContext)
-
-        val jsonText = runWithFallback(primary, fallback) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(userPrompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
+        val resolvedModel = modelName.ifBlank { "gemini-4-hydrogen" }
+        val primaryLevel = if (resolvedModel == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
+        val primary = createPlanModel(resolvedModel, primaryLevel, systemContext)
+        val jsonText = if (resolvedModel == "gemini-3.5-flash-lite") {
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                val buffer = StringBuilder()
+                primary.generateContentStream(userPrompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
             }
-            buffer.toString()
+        } else {
+            val fallback = createPlanModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, systemContext)
+            runWithFallback(primary, fallback) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(userPrompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
         }
-
         return parsePlanSuggestion(jsonText)
     }
 
@@ -541,9 +576,24 @@ class AiRouter(
     }
 
     suspend fun testProviderConnection(config: AiProviderConfigEntity): ProviderConnectivityResult {
+        val prefs = preferencesRepo.preferencesFlow.first()
+        try {
+            enforcePrivacyGate(prefs, AiTaskKind.CHAT)
+        } catch (e: PrivacyBlockedException) {
+            return ProviderConnectivityResult(
+                success = false,
+                message = e.message ?: "Blocked by Privacy Center"
+            )
+        }
         val apiKey = if (config.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(config.apiKeySlot) else null
         val adapter = adapterFor(config.providerType)
         val result = adapter.testConnection(config, apiKey)
+        aiMemoryRepo.logPrivacyAccess(
+            category = "EXTERNAL_AI",
+            actor = "${config.name} (${config.modelName})",
+            detail = "Connectivity test: ${if (result.success) "OK" else "FAILED"}",
+            allowed = true
+        )
         if (config.id > 0L) {
             aiMemoryRepo.updateProviderTestResult(
                 id = config.id,
@@ -555,9 +605,18 @@ class AiRouter(
     }
 
     suspend fun fetchAvailableModels(config: AiProviderConfigEntity): Result<List<String>> = runCatching {
+        val prefs = preferencesRepo.preferencesFlow.first()
+        enforcePrivacyGate(prefs, AiTaskKind.CHAT)
         val apiKey = if (config.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(config.apiKeySlot) else null
         val adapter = adapterFor(config.providerType)
-        adapter.fetchAvailableModels(config, apiKey)
+        val models = adapter.fetchAvailableModels(config, apiKey)
+        aiMemoryRepo.logPrivacyAccess(
+            category = "EXTERNAL_AI",
+            actor = config.name,
+            detail = "Model discovery (${models.size} models)",
+            allowed = true
+        )
+        models
     }
 
     override suspend fun streamConversation(
@@ -626,6 +685,9 @@ class AiRouter(
                     systemInstructionText = effectiveSystem,
                     onPartialText = onPartialText
                 )
+                if (reply.isBlank()) {
+                    throw IllegalStateException("${provider.name} returned an empty response.")
+                }
                 aiMemoryRepo.incrementProviderUsage(provider)
                 aiMemoryRepo.logPrivacyAccess(
                     category = "EXTERNAL_AI",
@@ -658,27 +720,81 @@ class AiRouter(
         val prefs = preferencesRepo.preferencesFlow.first()
         enforcePrivacyGate(prefs, AiTaskKind.SUMMARY)
         val chain = resolveProviderChain(AiTaskKind.SUMMARY)
-        val primary = chain.firstOrNull()
-        if (primary != null && primary.providerType == AiProviderKind.FIREBASE_GEMINI.name) {
-            aiMemoryRepo.incrementProviderUsage(primary)
-            aiMemoryRepo.logPrivacyAccess(
-                category = "EXTERNAL_AI",
-                actor = primary.name,
-                detail = "Weekly Plan JSON generation",
-                allowed = true
-            )
-            return firebaseAdapter.generateWeeklyPlan(userPrompt, systemContext)
+        if (chain.isEmpty()) {
+            throw IllegalStateException("No enabled AI providers configured. Enable one in API Management.")
         }
-        val jsonInstruction = "$systemContext\nReturn ONLY raw JSON matching: {\"summary\":\"...\",\"items\":[{\"title\":\"...\",\"dayOffset\":0,\"startHour\":9,\"durationMinutes\":60,\"category\":\"Study\"}]}"
-        val (reply, _) = streamForTask(
-            taskKind = AiTaskKind.SUMMARY,
-            history = emptyList(),
-            userMessage = userPrompt,
-            systemInstructionText = jsonInstruction,
-            preferredProviderId = null,
-            onPartialText = {}
-        )
-        return FirebaseGeminiAiProvider.parsePlanSuggestion(reply)
+
+        val today = LocalDate.now().toEpochDay()
+        val effectivePrompt = if (prefs.privacyCategories.redactPiiInPrompts) {
+            PrivacyRedactor.redact(userPrompt)
+        } else userPrompt
+        val effectiveSystem = if (prefs.privacyCategories.redactPiiInPrompts) {
+            PrivacyRedactor.redact(systemContext)
+        } else systemContext
+        val jsonInstruction = "$effectiveSystem\nReturn ONLY raw JSON matching: {\"summary\":\"...\",\"items\":[{\"title\":\"...\",\"dayOffset\":0,\"startHour\":9,\"durationMinutes\":60,\"category\":\"Study\"}]}"
+
+        var lastError: Exception? = null
+        for ((index, provider) in chain.withIndex()) {
+            val usedToday = if (provider.lastResetEpochDay == today) provider.requestsToday else 0
+            if (provider.dailyRequestLimit > 0 && usedToday >= provider.dailyRequestLimit) {
+                lastError = ProviderQuotaExceededException(
+                    "Daily limit (${provider.dailyRequestLimit}) reached for ${provider.name}."
+                )
+                aiMemoryRepo.logPrivacyAccess(
+                    category = "EXTERNAL_AI",
+                    actor = provider.name,
+                    detail = "${AiTaskKind.SUMMARY.label} plan skipped (quota reached)",
+                    allowed = false
+                )
+                continue
+            }
+
+            val apiKey = if (provider.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(provider.apiKeySlot) else null
+            val adapter = adapterFor(provider.providerType)
+            try {
+                val plan = if (provider.providerType == AiProviderKind.FIREBASE_GEMINI.name) {
+                    firebaseAdapter.generateWeeklyPlan(
+                        userPrompt = effectivePrompt,
+                        systemContext = effectiveSystem,
+                        modelName = provider.modelName
+                    )
+                } else {
+                    val reply = adapter.streamChat(
+                        config = provider,
+                        apiKey = apiKey,
+                        history = emptyList(),
+                        userMessage = effectivePrompt,
+                        systemInstructionText = jsonInstruction,
+                        onPartialText = {}
+                    )
+                    if (reply.isBlank()) {
+                        throw IllegalStateException("${provider.name} returned empty plan JSON.")
+                    }
+                    FirebaseGeminiAiProvider.parsePlanSuggestion(reply)
+                }
+                aiMemoryRepo.incrementProviderUsage(provider)
+                aiMemoryRepo.logPrivacyAccess(
+                    category = "EXTERNAL_AI",
+                    actor = "${provider.name} (${provider.modelName})",
+                    detail = "Weekly Plan JSON generation" +
+                        if (prefs.privacyCategories.redactPiiInPrompts) " (PII redacted)" else "",
+                    allowed = true
+                )
+                return plan
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "Weekly plan provider '${provider.name}' failed (attempt $index)", e)
+                aiMemoryRepo.logPrivacyAccess(
+                    category = "EXTERNAL_AI",
+                    actor = provider.name,
+                    detail = "Weekly Plan error: ${e.message?.take(100) ?: "failed"}",
+                    allowed = true
+                )
+            }
+        }
+        throw lastError ?: IllegalStateException("All configured AI providers failed.")
     }
 
     private suspend fun enforcePrivacyGate(prefs: UserPreferences, taskKind: AiTaskKind) {

@@ -399,7 +399,18 @@ class OfflineCommandProcessor(
         if (lower.contains("what do you remember") || lower.contains("show memory") || lower.contains("my memories") ||
             lower.contains("tumhe kya yaad") || lower.contains("meri yaad") || lower.contains("میری یادیں") || lower.contains("تمہیں کیا یاد")
         ) {
-            val memories = aiMemoryRepo.getApprovedMemories()
+            val prefs = preferencesRepo.preferencesFlow.first()
+            if (!prefs.memoryEnabled) {
+                return OfflineCommandResult(
+                    true,
+                    "Local Memory Disabled",
+                    "Personal memory access is disabled in Privacy Center.",
+                    "MEMORY"
+                )
+            }
+            val memories = aiMemoryRepo.getApprovedMemories().filter {
+                !it.isSensitive || prefs.privacyCategories.shareSensitiveMemories
+            }
             val reply = if (memories.isEmpty()) {
                 "No personal memories saved yet."
             } else {
@@ -452,15 +463,19 @@ class OfflineCommandProcessor(
     suspend fun searchLocalRecords(query: String): String {
         val q = query.trim()
         if (q.isEmpty()) return "Enter a search keyword."
+        val prefs = preferencesRepo.preferencesFlow.first()
         val tasks = productivityRepo.tasks.first().filter {
             it.title.contains(q, true) || it.description.contains(q, true)
         }
         val notes = productivityRepo.notes.first().filter {
             it.title.contains(q, true) || it.content.contains(q, true)
         }
-        val memories = aiMemoryRepo.getApprovedMemories().filter {
-            it.title.contains(q, true) || it.content.contains(q, true)
-        }
+        val memories = if (prefs.memoryEnabled) {
+            aiMemoryRepo.getApprovedMemories().filter {
+                (!it.isSensitive || prefs.privacyCategories.shareSensitiveMemories) &&
+                    (it.title.contains(q, true) || it.content.contains(q, true))
+            }
+        } else emptyList()
         val docs = aiMemoryRepo.getKnowledgeDocumentsSync().filter {
             it.title.contains(q, true) || it.extractedText.contains(q, true)
         }

@@ -16,6 +16,7 @@ import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.AutomationConditionType
 import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.AutomationTriggerType
+import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.FinanceTransactionEntity
 import com.example.data.local.entity.RecurrenceType
 import com.example.data.local.entity.TaskEntity
@@ -24,6 +25,10 @@ import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -128,12 +133,16 @@ class PdaDomainAndMathTest {
 
     @Test
     fun privacyRedactor_redactsSensitiveIdentifiers() {
-        val input = "Contact ali@example.com or 0300-1234567, CNIC 12345-1234567-1, card 4111 2222 3333 4444."
+        val input = "Meeting on 2026-12-03 budget 1200 PKR. Contact ali@example.com or 0300-1234567, +92 300 1234567, CNIC 12345-1234567-1, card 4111 2222 3333 4444."
         val redacted = PrivacyRedactor.redact(input)
+        assertTrue(redacted.contains("2026-12-03"))
+        assertTrue(redacted.contains("1200 PKR"))
         assertFalse(redacted.contains("ali@example.com"))
+        assertFalse(redacted.contains("0300-1234567"))
         assertFalse(redacted.contains("12345-1234567-1"))
         assertFalse(redacted.contains("4111"))
         assertTrue(redacted.contains("[REDACTED_EMAIL]"))
+        assertTrue(redacted.contains("[REDACTED_PHONE]"))
         assertTrue(redacted.contains("[REDACTED_ID]"))
         assertTrue(redacted.contains("[REDACTED_CARD]"))
     }
@@ -262,6 +271,142 @@ class PdaDomainAndMathTest {
             val customRes = customAdapter.testConnection(customCfg, null)
             assertTrue(customRes.success)
             assertEquals("Custom REST OK", customRes.sampleReply)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun openAiAdapter_streamsSseHistoryReasoningPayloadsAndMidStreamErrors() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        var capturedReasoningPayload = ""
+        try {
+            server.createContext("/v1/chat/completions") { exchange ->
+                val reqBody = exchange.requestBody.bufferedReader().readText()
+                val reqJson = Json.parseToJsonElement(reqBody).jsonObject
+                val model = reqJson["model"]?.jsonPrimitive?.content ?: ""
+                if (model == "o3-mini") {
+                    capturedReasoningPayload = reqBody
+                }
+                val lastUser = reqJson["messages"]?.jsonArray?.lastOrNull()?.jsonObject
+                    ?.get("content")?.jsonPrimitive?.content.orEmpty()
+                if (lastUser == "trigger-sse-error") {
+                    exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                    val sseErr = "data: {\"error\":{\"message\":\"Rate limit mid-stream\"}}\n\n".toByteArray()
+                    exchange.sendResponseHeaders(200, sseErr.size.toLong())
+                    exchange.responseBody.use { it.write(sseErr) }
+                } else {
+                    exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                    val sse = buildString {
+                        append("data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n")
+                        append("data: {\"choices\":[{\"delta\":{\"content\":\"OpenAI!\"}}]}\n\n")
+                        append("data: [DONE]\n\n")
+                    }.toByteArray()
+                    exchange.sendResponseHeaders(200, sse.size.toLong())
+                    exchange.responseBody.use { it.write(sse) }
+                }
+            }
+            server.createContext("/v1/models") { exchange ->
+                val resp = """{"data":[{"id":"gpt-4o-mini"},{"id":"o3-mini"}]}""".toByteArray()
+                exchange.sendResponseHeaders(200, resp.size.toLong())
+                exchange.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            val adapter = OpenAiCompatibleAdapter()
+            val cfg = AiProviderConfigEntity(
+                name = "OpenAI Reasoning",
+                providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                baseUrl = "http://127.0.0.1:$port/v1",
+                endpointPath = "/chat/completions",
+                authMethod = AiAuthMethod.BEARER_TOKEN.name,
+                modelName = "o3-mini",
+                temperature = 0.7f,
+                maxTokens = 1024
+            )
+            val partials = mutableListOf<String>()
+            val history = listOf(
+                ChatMessageEntity(conversationId = 1L, role = "USER", content = "Earlier question"),
+                ChatMessageEntity(conversationId = 1L, role = "ASSISTANT", content = "Earlier answer")
+            )
+            val full = adapter.streamChat(cfg, "sk-test", history, "Hi", "Sys", onPartialText = { partials += it })
+            assertEquals("Hello OpenAI!", full)
+            assertEquals(listOf("Hello ", "Hello OpenAI!"), partials)
+            assertTrue(capturedReasoningPayload.contains("\"max_completion_tokens\""))
+            assertFalse(capturedReasoningPayload.contains("\"max_tokens\""))
+            assertFalse(capturedReasoningPayload.contains("\"temperature\""))
+            assertTrue(capturedReasoningPayload.contains("Earlier question"))
+
+            val models = adapter.fetchAvailableModels(cfg, "sk-test")
+            assertEquals(listOf("gpt-4o-mini", "o3-mini"), models)
+
+            var streamErrMsg = ""
+            try {
+                adapter.streamChat(cfg, "sk-test", emptyList(), "trigger-sse-error", "Sys") {}
+            } catch (e: IllegalStateException) {
+                streamErrMsg = e.message.orEmpty()
+            }
+            assertTrue(streamErrMsg.contains("Rate limit mid-stream"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun geminiRestAdapter_streamsSseAndReportsSafetyBlocks() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/v1beta/models/gemini-2.5-flash:streamGenerateContent") { exchange ->
+                val reqBody = exchange.requestBody.bufferedReader().readText()
+                if (reqBody.contains("unsafe-test")) {
+                    exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                    val blocked = "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n".toByteArray()
+                    exchange.sendResponseHeaders(200, blocked.size.toLong())
+                    exchange.responseBody.use { it.write(blocked) }
+                } else {
+                    exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                    val sse = buildString {
+                        append("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gemini \"}]}}]}\n\n")
+                        append("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Stream OK\"}]}}]}\n\n")
+                    }.toByteArray()
+                    exchange.sendResponseHeaders(200, sse.size.toLong())
+                    exchange.responseBody.use { it.write(sse) }
+                }
+            }
+            server.createContext("/v1beta/models") { exchange ->
+                val resp = """{"models":[{"name":"models/gemini-2.5-flash"},{"name":"models/gemini-2.5-pro"}]}""".toByteArray()
+                exchange.sendResponseHeaders(200, resp.size.toLong())
+                exchange.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            val adapter = GeminiRestAdapter()
+            val cfg = AiProviderConfigEntity(
+                name = "Gemini REST Stream",
+                providerType = AiProviderKind.GEMINI_REST.name,
+                baseUrl = "http://127.0.0.1:$port/v1beta",
+                endpointPath = "",
+                authMethod = AiAuthMethod.API_KEY_HEADER.name,
+                authHeaderName = "x-goog-api-key",
+                modelName = "gemini-2.5-flash"
+            )
+            val partials = mutableListOf<String>()
+            val reply = adapter.streamChat(cfg, "gem-key", emptyList(), "Hello", "Sys") { partials += it }
+            assertEquals("Gemini Stream OK", reply)
+            assertEquals(listOf("Gemini ", "Gemini Stream OK"), partials)
+
+            val models = adapter.fetchAvailableModels(cfg, "gem-key")
+            assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), models)
+
+            var safetyErr = ""
+            try {
+                adapter.streamChat(cfg, "gem-key", emptyList(), "unsafe-test", "Sys") {}
+            } catch (e: IllegalStateException) {
+                safetyErr = e.message.orEmpty()
+            }
+            assertTrue(safetyErr.contains("SAFETY"))
         } finally {
             server.stop(0)
         }

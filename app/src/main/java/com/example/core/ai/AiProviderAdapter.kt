@@ -6,6 +6,9 @@ import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AiProviderKind
 import com.example.data.local.entity.ChatMessageEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -19,12 +22,15 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 enum class AiTaskKind(val label: String) {
     CHAT("General Chat"),
@@ -157,11 +163,21 @@ class OpenAiCompatibleAdapter(
             })
         }
 
+        val modelId = config.modelName.ifBlank { "gpt-4o-mini" }
+        val isReasoning = isReasoningOrNewerOpenAiModel(modelId)
+
         val payload = buildJsonObject {
-            put("model", config.modelName.ifBlank { "gpt-4o-mini" })
+            put("model", modelId)
             put("messages", messages)
-            put("temperature", config.temperature.toDouble())
-            put("max_tokens", config.maxTokens.coerceIn(128, 16384))
+            if (isReasoning) {
+                put("max_completion_tokens", config.maxTokens.coerceIn(128, 32768))
+                if (abs(config.temperature - 1.0f) < 0.01f) {
+                    put("temperature", 1.0)
+                }
+            } else {
+                put("temperature", config.temperature.toDouble())
+                put("max_tokens", config.maxTokens.coerceIn(128, 32768))
+            }
             put("stream", true)
         }
 
@@ -175,7 +191,8 @@ class OpenAiCompatibleAdapter(
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
         applyAuthAndHeaders(reqBuilder, config, apiKey)
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
+        val callContext = currentCoroutineContext()
+        executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
                 throw IllegalStateException("API HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
@@ -186,12 +203,19 @@ class OpenAiCompatibleAdapter(
                 val acc = StringBuilder()
                 body.charStream().buffered().useLines { lines ->
                     for (line in lines) {
+                        callContext.ensureActive()
                         val trimmed = line.trim()
                         if (!trimmed.startsWith("data:")) continue
                         val data = trimmed.removePrefix("data:").trim()
                         if (data == "[DONE]") break
+                        val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull()
+                            ?: continue
+                        val errObj = obj["error"]?.jsonObject
+                        if (errObj != null) {
+                            val errMsg = errObj["message"]?.jsonPrimitive?.contentOrNull ?: errObj.toString()
+                            throw IllegalStateException("API stream error: $errMsg")
+                        }
                         val delta = runCatching {
-                            val obj = json.parseToJsonElement(data).jsonObject
                             val choices = obj["choices"]?.jsonArray ?: return@runCatching null
                             val first = choices.firstOrNull()?.jsonObject ?: return@runCatching null
                             val deltaObj = first["delta"]?.jsonObject ?: first["message"]?.jsonObject
@@ -203,15 +227,20 @@ class OpenAiCompatibleAdapter(
                         }
                     }
                 }
-                return@withContext acc.toString()
+                return@executeCancellable acc.toString()
             } else {
                 val raw = body.string()
+                val errObj = runCatching { json.parseToJsonElement(raw).jsonObject["error"]?.jsonObject }.getOrNull()
+                if (errObj != null) {
+                    val errMsg = errObj["message"]?.jsonPrimitive?.contentOrNull ?: errObj.toString()
+                    throw IllegalStateException("API error: $errMsg")
+                }
                 val pathToUse = config.responseJsonPath.ifBlank { "choices[0].message.content" }
                 val text = JsonPathExtractor.extract(raw, pathToUse).orEmpty()
                 if (text.isNotEmpty()) {
                     onPartialText(AssistantReplyParser.stripToolTagForDisplay(text))
                 }
-                return@withContext text
+                return@executeCancellable text
             }
         }
     }
@@ -223,7 +252,7 @@ class OpenAiCompatibleAdapter(
         val start = System.currentTimeMillis()
         runCatching {
             val reply = streamChat(
-                config = config.copy(maxTokens = 64),
+                config = config.copy(maxTokens = 128),
                 apiKey = apiKey,
                 history = emptyList(),
                 userMessage = "Reply with OK.",
@@ -256,12 +285,12 @@ class OpenAiCompatibleAdapter(
         val url = buildTargetUrl("$validatedBase/models", config.authMethod, apiKey)
         val reqBuilder = Request.Builder().url(url).get()
         applyAuthAndHeaders(reqBuilder, config, apiKey)
-        baseClient.newCall(reqBuilder.build()).execute().use { resp ->
+        executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Model list HTTP ${resp.code}")
             }
             val raw = resp.body?.string().orEmpty()
-            val arr = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray ?: return@withContext emptyList()
+            val arr = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray ?: return@executeCancellable emptyList()
             arr.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }.sorted()
         }
     }
@@ -271,6 +300,7 @@ class GeminiRestAdapter(
     private val baseClient: OkHttpClient = OkHttpClient()
 ) : AiProviderAdapter {
     override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.GEMINI_REST)
+    private val json = Json { ignoreUnknownKeys = true }
 
     override suspend fun streamChat(
         config: AiProviderConfigEntity,
@@ -285,8 +315,14 @@ class GeminiRestAdapter(
         ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
 
         val model = config.modelName.ifBlank { "gemini-2.5-flash" }
-        val endpoint = config.endpointPath.ifBlank { "/models/$model:generateContent" }
+        val rawEndpoint = config.endpointPath.ifBlank { "/models/$model:streamGenerateContent?alt=sse" }
             .replace("{{model}}", model)
+        val endpoint = if (":streamGenerateContent" in rawEndpoint && "alt=" !in rawEndpoint) {
+            val sep = if ('?' in rawEndpoint) '&' else '?'
+            "$rawEndpoint${sep}alt=sse"
+        } else {
+            rawEndpoint
+        }
         val rawUrl = "$validatedBase${if (endpoint.startsWith("/")) endpoint else "/$endpoint"}"
         val finalUrl = buildTargetUrl(rawUrl, config.authMethod, apiKey)
 
@@ -320,7 +356,7 @@ class GeminiRestAdapter(
             put("contents", contents)
             put("generationConfig", buildJsonObject {
                 put("temperature", config.temperature.toDouble())
-                put("maxOutputTokens", config.maxTokens.coerceIn(128, 16384))
+                put("maxOutputTokens", config.maxTokens.coerceIn(128, 32768))
             })
         }
 
@@ -334,20 +370,100 @@ class GeminiRestAdapter(
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
         applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
+        val callContext = currentCoroutineContext()
+        executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
                 throw IllegalStateException("Gemini REST HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
             }
-            val raw = resp.body?.string().orEmpty()
-            val pathToUse = config.responseJsonPath
-                .takeIf { it.isNotBlank() && it != "choices[0].message.content" }
-                ?: "candidates[0].content.parts[0].text"
-            val text = JsonPathExtractor.extract(raw, pathToUse).orEmpty()
-            if (text.isNotEmpty()) {
-                onPartialText(AssistantReplyParser.stripToolTagForDisplay(text))
+            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+            val body = resp.body ?: throw IllegalStateException("Empty response body from Gemini REST.")
+
+            if ("text/event-stream" in contentType) {
+                val acc = StringBuilder()
+                var lastBlockDiagnostic: String? = null
+                body.charStream().buffered().useLines { lines ->
+                    for (line in lines) {
+                        callContext.ensureActive()
+                        val trimmed = line.trim()
+                        if (!trimmed.startsWith("data:")) continue
+                        val data = trimmed.removePrefix("data:").trim()
+                        if (data == "[DONE]" || data.isEmpty()) continue
+                        val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull()
+                            ?: continue
+                        extractGeminiErrorMessage(obj)?.let { err ->
+                            throw IllegalStateException("Gemini REST error: $err")
+                        }
+                        extractGeminiBlockReason(obj)?.let { lastBlockDiagnostic = it }
+                        val chunkText = extractGeminiCandidateText(obj)
+                        if (chunkText.isNotEmpty()) {
+                            acc.append(chunkText)
+                            onPartialText(AssistantReplyParser.stripToolTagForDisplay(acc.toString()))
+                        }
+                    }
+                }
+                val resultText = acc.toString()
+                if (resultText.isBlank() && lastBlockDiagnostic != null) {
+                    throw IllegalStateException("Gemini REST blocked response: $lastBlockDiagnostic")
+                }
+                return@executeCancellable resultText
+            } else {
+                val raw = body.string()
+                val parsedObj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+                if (parsedObj != null) {
+                    extractGeminiErrorMessage(parsedObj)?.let { err ->
+                        throw IllegalStateException("Gemini REST error: $err")
+                    }
+                }
+                val customPath = config.responseJsonPath
+                    .takeIf { it.isNotBlank() && it != "choices[0].message.content" && it != "candidates[0].content.parts[0].text" }
+                val text = if (customPath != null) {
+                    JsonPathExtractor.extract(raw, customPath).orEmpty()
+                } else {
+                    parsedObj?.let { extractGeminiCandidateText(it) }
+                        ?: JsonPathExtractor.extract(raw, "candidates[0].content.parts[0].text").orEmpty()
+                }
+                if (text.isBlank() && parsedObj != null) {
+                    extractGeminiBlockReason(parsedObj)?.let { blockReason ->
+                        throw IllegalStateException("Gemini REST blocked response: $blockReason")
+                    }
+                }
+                if (text.isNotEmpty()) {
+                    onPartialText(AssistantReplyParser.stripToolTagForDisplay(text))
+                }
+                return@executeCancellable text
             }
-            text
+        }
+    }
+
+    private fun extractGeminiErrorMessage(obj: JsonObject): String? {
+        val errObj = obj["error"]?.jsonObject ?: return null
+        return errObj["message"]?.jsonPrimitive?.contentOrNull ?: errObj.toString()
+    }
+
+    private fun extractGeminiBlockReason(obj: JsonObject): String? {
+        val promptBlock = obj["promptFeedback"]?.jsonObject
+            ?.get("blockReason")?.jsonPrimitive?.contentOrNull
+        if (!promptBlock.isNullOrBlank()) return "prompt blocked ($promptBlock)"
+
+        val finishReason = obj["candidates"]?.jsonArray
+            ?.firstOrNull()?.jsonObject
+            ?.get("finishReason")?.jsonPrimitive?.contentOrNull
+        if (finishReason in BLOCKED_FINISH_REASONS) return "finishReason=$finishReason"
+        return null
+    }
+
+    private fun extractGeminiCandidateText(obj: JsonObject): String {
+        val parts = obj["candidates"]?.jsonArray
+            ?.firstOrNull()?.jsonObject
+            ?.get("content")?.jsonObject
+            ?.get("parts")?.jsonArray
+            ?: return ""
+        return buildString {
+            parts.forEach { part ->
+                val text = part.jsonObject["text"]?.jsonPrimitive?.contentOrNull
+                if (!text.isNullOrEmpty()) append(text)
+            }
         }
     }
 
@@ -392,16 +508,26 @@ class GeminiRestAdapter(
         val url = buildTargetUrl("$validatedBase/models", config.authMethod, apiKey)
         val reqBuilder = Request.Builder().url(url).get()
         applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
-        baseClient.newCall(reqBuilder.build()).execute().use { resp ->
+        executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Gemini model list HTTP ${resp.code}")
             }
             val raw = resp.body?.string().orEmpty()
-            val arr = Json.parseToJsonElement(raw).jsonObject["models"]?.jsonArray ?: return@withContext emptyList()
+            val arr = json.parseToJsonElement(raw).jsonObject["models"]?.jsonArray ?: return@executeCancellable emptyList()
             arr.mapNotNull {
                 it.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.removePrefix("models/")
             }.sorted()
         }
+    }
+
+    companion object {
+        private val BLOCKED_FINISH_REASONS = setOf(
+            "SAFETY",
+            "RECITATION",
+            "BLOCKLIST",
+            "PROHIBITED_CONTENT",
+            "SPII"
+        )
     }
 }
 
@@ -452,7 +578,7 @@ class CustomRestAdapter(
             .post(requestJson.toRequestBody("application/json".toMediaType()))
         applyAuthAndHeaders(reqBuilder, config, apiKey)
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
+        executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
                 throw IllegalStateException("Custom API HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
@@ -553,5 +679,24 @@ internal fun applyAuthAndHeaders(
     }
     JsonPathExtractor.parseHeadersMap(config.customHeadersJson).forEach { (k, v) ->
         if (k.isNotBlank()) builder.header(k, v)
+    }
+}
+
+internal fun isReasoningOrNewerOpenAiModel(modelName: String): Boolean {
+    val normalized = modelName.trim().lowercase().substringAfterLast('/')
+    return normalized.startsWith("o1") ||
+        normalized.startsWith("o3") ||
+        normalized.startsWith("o4") ||
+        normalized.startsWith("gpt-5")
+}
+
+internal suspend inline fun <T> executeCancellable(call: Call, block: (Response) -> T): T {
+    val ctx = currentCoroutineContext()
+    ctx.ensureActive()
+    val handle = ctx[Job]?.invokeOnCompletion { call.cancel() }
+    return try {
+        call.execute().use(block)
+    } finally {
+        handle?.dispose()
     }
 }

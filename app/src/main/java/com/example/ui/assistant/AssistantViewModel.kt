@@ -26,6 +26,8 @@ import com.example.data.local.entity.AiProviderKind
 import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
+import com.example.data.local.entity.MemoryCategory
+import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.ReminderStatus
 import com.example.data.preferences.AssistantLanguage
 import com.example.data.preferences.UserPreferences
@@ -498,9 +500,21 @@ class AssistantViewModel(
                     currentMessages.take(lastUserIdx)
                 } else emptyList()
 
-                val systemContext = buildSystemPrompt(prefs, temporary)
+                val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
+                if ((prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted()) &&
+                    offlineCommandProcessor != null
+                ) {
+                    val offlineResult = offlineCommandProcessor.process(lastUserMsg.content)
+                    val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                    replaceOrAppendRegeneratedAssistant(temporary, existingAssistant, offlineText, null)
+                    _generationState.value = GenerationUiState.Idle
+                    return@launch
+                }
+
+                val taskKind = resolveTaskKind(lastUserMsg.content, prefs, convProviderId)
+                val systemContext = buildSystemPrompt(prefs, temporary, lastUserMsg.content)
                 val (fullRawReply, _) = aiProvider.streamForTask(
-                    taskKind = AiTaskKind.CHAT,
+                    taskKind = taskKind,
                     history = historyBefore,
                     userMessage = lastUserMsg.content,
                     systemInstructionText = systemContext,
@@ -517,46 +531,64 @@ class AssistantViewModel(
                 }
                 val parsed = AssistantReplyParser.parse(fullRawReply)
                 val proposalJson = parsed.toolProposals.firstOrNull()?.let { json.encodeToString(it) }
-                if (temporary) {
-                    if (existingAssistant != null) {
-                        _ephemeralMessages.value = _ephemeralMessages.value.map {
-                            if (it.id == existingAssistant.id) {
-                                it.copy(content = parsed.visibleText, toolProposalJson = proposalJson)
-                            } else it
-                        }
-                    } else {
-                        appendEphemeralMessage("ASSISTANT", parsed.visibleText, proposalJson)
-                    }
-                } else {
-                    if (existingAssistant != null) {
-                        aiMemoryRepo.updateMessage(
-                            existingAssistant.copy(
-                                content = parsed.visibleText,
-                                toolProposalJson = proposalJson,
-                                timestampMillis = System.currentTimeMillis()
-                            )
-                        )
-                    } else {
-                        _activeConversationId.value?.let { convId ->
-                            aiMemoryRepo.addMessage(
-                                ChatMessageEntity(
-                                    conversationId = convId,
-                                    role = "ASSISTANT",
-                                    content = parsed.visibleText,
-                                    toolProposalJson = proposalJson
-                                )
-                            )
-                        }
-                    }
-                }
+                replaceOrAppendRegeneratedAssistant(temporary, existingAssistant, parsed.visibleText, proposalJson)
                 _generationState.value = GenerationUiState.Idle
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Regenerate failed", e)
+                if (offlineCommandProcessor != null) {
+                    val fallbackRes = offlineCommandProcessor.process(lastUserMsg.content)
+                    if (fallbackRes.handled) {
+                        val msg = "**[Local Fallback: ${fallbackRes.title}]**\n${fallbackRes.reply}"
+                        replaceOrAppendRegeneratedAssistant(_isTemporaryMode.value, existingAssistant, msg, null)
+                        _generationState.value = GenerationUiState.Idle
+                        return@launch
+                    }
+                }
                 _generationState.value = GenerationUiState.Error(
                     e.localizedMessage ?: "Failed to regenerate response."
                 )
+            }
+        }
+    }
+
+    private suspend fun replaceOrAppendRegeneratedAssistant(
+        temporary: Boolean,
+        existingAssistant: ChatMessageEntity?,
+        content: String,
+        proposalJson: String?
+    ) {
+        if (temporary) {
+            if (existingAssistant != null) {
+                _ephemeralMessages.value = _ephemeralMessages.value.map {
+                    if (it.id == existingAssistant.id) {
+                        it.copy(content = content, toolProposalJson = proposalJson)
+                    } else it
+                }
+            } else {
+                appendEphemeralMessage("ASSISTANT", content, proposalJson)
+            }
+        } else {
+            if (existingAssistant != null) {
+                aiMemoryRepo.updateMessage(
+                    existingAssistant.copy(
+                        content = content,
+                        toolProposalJson = proposalJson,
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                _activeConversationId.value?.let { convId ->
+                    aiMemoryRepo.addMessage(
+                        ChatMessageEntity(
+                            conversationId = convId,
+                            role = "ASSISTANT",
+                            content = content,
+                            toolProposalJson = proposalJson
+                        )
+                    )
+                }
             }
         }
     }
@@ -666,9 +698,12 @@ class AssistantViewModel(
                     return@launch
                 }
 
-                val systemContext = buildSystemPrompt(prefs, temporary)
+                maybeSuggestPendingMemory(prompt, prefs, temporary)
+
+                val taskKind = resolveTaskKind(prompt, prefs, preferredProviderId)
+                val systemContext = buildSystemPrompt(prefs, temporary, prompt)
                 val (fullRawReply, _) = aiProvider.streamForTask(
-                    taskKind = AiTaskKind.CHAT,
+                    taskKind = taskKind,
                     history = historyBefore,
                     userMessage = aiUserMessage,
                     systemInstructionText = systemContext,
@@ -860,13 +895,92 @@ class AssistantViewModel(
         voiceController.speak(text, prefs.language, prefs.ttsSpeechRate)
     }
 
-    private suspend fun buildSystemPrompt(prefs: UserPreferences, temporary: Boolean): String {
+    private fun resolveTaskKind(
+        prompt: String,
+        prefs: UserPreferences,
+        preferredProviderId: Long?
+    ): AiTaskKind {
+        if (preferredProviderId != null && preferredProviderId > 0L) return AiTaskKind.CHAT
+        if (prefs.modelRouting.reasoningProviderId <= 0L) return AiTaskKind.CHAT
+        val lower = prompt.trim().lowercase()
+        val isExplicitOrComplex = lower.startsWith("/reason") ||
+            lower.startsWith("/think") ||
+            REASONING_HINTS.any { it in lower } ||
+            lower.length >= 240
+        return if (isExplicitOrComplex) AiTaskKind.REASONING else AiTaskKind.CHAT
+    }
+
+    private suspend fun maybeSuggestPendingMemory(
+        prompt: String,
+        prefs: UserPreferences,
+        temporary: Boolean
+    ) {
+        if (temporary || !prefs.memoryEnabled || !prefs.memoryAutoSuggest || !prefs.privacyCategories.shareMemoriesWithAi) {
+            return
+        }
+        val clean = prompt.trim()
+        if (clean.length < 12 || clean.length > 260) return
+        val lower = clean.lowercase()
+        if (SENSITIVE_MEMORY_KEYWORDS.any { it in lower }) return
+
+        val category = when {
+            lower.startsWith("i prefer ") || lower.startsWith("my favorite ") || lower.startsWith("always respond ") ->
+                MemoryCategory.PREFERENCE
+            lower.startsWith("my goal is ") || lower.startsWith("i want to learn ") ->
+                MemoryCategory.GOAL
+            lower.startsWith("i am a ") || lower.startsWith("i work as ") || lower.startsWith("my name is ") ->
+                MemoryCategory.USER_FACT
+            else -> return
+        }
+        val existing = aiMemoryRepo.memories.first()
+        if (existing.any { it.content.equals(clean, ignoreCase = true) }) return
+
+        val title = clean.take(40).trimEnd('.', ' ')
+        aiMemoryRepo.saveMemory(
+            MemoryEntity(
+                category = category.name,
+                title = "Suggested: $title",
+                content = clean,
+                userApproved = false,
+                isSensitive = false
+            )
+        )
+    }
+
+    private suspend fun buildSystemPrompt(
+        prefs: UserPreferences,
+        temporary: Boolean,
+        userQuery: String = ""
+    ): String {
         val memoriesText = if (!temporary && prefs.memoryEnabled && prefs.privacyCategories.shareMemoriesWithAi) {
             val memories = aiMemoryRepo.getApprovedMemories().filter {
                 !it.isSensitive || prefs.privacyCategories.shareSensitiveMemories
             }
-            if (memories.isEmpty()) "None saved yet."
-            else memories.take(20).joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
+            if (memories.isEmpty()) {
+                "None saved yet."
+            } else {
+                val queryTokens = userQuery.lowercase()
+                    .split(Regex("[^a-z0-9]+"))
+                    .filter { it.length >= 3 }
+                    .toSet()
+                val ranked = memories.sortedWith(
+                    compareByDescending<MemoryEntity> { mem ->
+                        if (queryTokens.isEmpty()) 0
+                        else queryTokens.count { tok ->
+                            mem.title.contains(tok, ignoreCase = true) ||
+                                mem.content.contains(tok, ignoreCase = true)
+                        }
+                    }.thenByDescending { it.updatedAtMillis }
+                )
+                val sb = StringBuilder()
+                for (mem in ranked.take(25)) {
+                    val line = "- [${mem.category}] ${mem.title}: ${mem.content}"
+                    if (sb.length + line.length + 1 > MAX_MEMORY_PROMPT_CHARS) break
+                    if (sb.isNotEmpty()) sb.append('\n')
+                    sb.append(line)
+                }
+                sb.toString().ifBlank { "None saved yet." }
+            }
         } else {
             "Memory context disabled for this conversation."
         }
@@ -965,5 +1079,13 @@ class AssistantViewModel(
 
     companion object {
         private const val TAG = "AssistantViewModel"
+        private const val MAX_MEMORY_PROMPT_CHARS = 3500
+        private val REASONING_HINTS = listOf(
+            "step by step", "step-by-step", "analyze", "architecture", "debug", "proof",
+            "trade-off", "tradeoff", "compare", "algorithm", "refactor", "root cause"
+        )
+        private val SENSITIVE_MEMORY_KEYWORDS = listOf(
+            "password", "pin", "otp", "api key", "secret", "token", "cnic", "credit card", "cvv"
+        )
     }
 }

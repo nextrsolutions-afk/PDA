@@ -169,6 +169,13 @@ fun MemoryScreen(
                                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
+                                    if (!mem.userApproved) {
+                                        PdaStatusChip(
+                                            label = "Pending Approval",
+                                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
                                     if (mem.isSensitive) {
                                         PdaStatusChip(
                                             label = "Sensitive",
@@ -195,6 +202,23 @@ fun MemoryScreen(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(mem.content, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!mem.userApproved) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { viewModel.approveMemory(mem) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text("Approve for AI")
+                                }
+                                TextButton(
+                                    onClick = { viewModel.deleteMemory(mem.id) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text("Dismiss")
+                                }
+                            }
+                        }
                     }
                 }
             }

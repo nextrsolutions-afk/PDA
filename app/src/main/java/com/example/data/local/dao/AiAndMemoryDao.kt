@@ -62,6 +62,9 @@ interface AiAndMemoryDao {
     @Update
     suspend fun updateConversation(conversation: ConversationEntity)
 
+    @Query("UPDATE conversations SET modelName = :modelName WHERE providerId = :providerId")
+    suspend fun syncConversationModelNames(providerId: Long, modelName: String)
+
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversationById(id: Long)
 
@@ -121,6 +124,14 @@ interface AiAndMemoryDao {
 
     @Query("UPDATE ai_provider_configs SET isDefault = 0")
     suspend fun clearDefaultAiProvider()
+
+    @Query(
+        "UPDATE ai_provider_configs " +
+            "SET requestsToday = CASE WHEN lastResetEpochDay = :today THEN requestsToday + 1 ELSE 1 END, " +
+            "lastResetEpochDay = :today " +
+            "WHERE id = :id"
+    )
+    suspend fun incrementProviderUsageAtomic(id: Long, today: Long)
 
     @Query("DELETE FROM ai_provider_configs WHERE id = :id")
     suspend fun deleteAiProviderById(id: Long)

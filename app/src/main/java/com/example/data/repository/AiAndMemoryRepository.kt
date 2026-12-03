@@ -198,7 +198,12 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         if (provider.isDefault) {
             dao.clearDefaultAiProvider()
         }
-        return dao.insertAiProvider(provider)
+        val savedId = dao.insertAiProvider(provider)
+        val effectiveId = if (provider.id > 0L) provider.id else savedId
+        if (effectiveId > 0L && provider.modelName.isNotBlank()) {
+            dao.syncConversationModelNames(effectiveId, provider.modelName)
+        }
+        return effectiveId
     }
 
     suspend fun setDefaultAiProvider(id: Long) {
@@ -211,13 +216,9 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
 
     suspend fun incrementProviderUsage(provider: AiProviderConfigEntity) {
         val today = LocalDate.now().toEpochDay()
-        val nextCount = if (provider.lastResetEpochDay == today) provider.requestsToday + 1 else 1
-        dao.updateAiProvider(
-            provider.copy(
-                requestsToday = nextCount,
-                lastResetEpochDay = today
-            )
-        )
+        if (provider.id > 0L) {
+            dao.incrementProviderUsageAtomic(provider.id, today)
+        }
     }
 
     suspend fun updateProviderTestResult(id: Long, status: String, message: String) {

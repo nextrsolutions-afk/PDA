@@ -202,6 +202,12 @@ class KnowledgeAndSettingsViewModel(
         viewModelScope.launch { aiMemoryRepo.deleteMemory(id) }
     }
 
+    fun approveMemory(memory: MemoryEntity) {
+        viewModelScope.launch {
+            aiMemoryRepo.saveMemory(memory.copy(userApproved = true))
+        }
+    }
+
     // Knowledge Documents
     fun importKnowledgeDocument(context: Context, uri: Uri) {
         viewModelScope.launch {

@@ -12,11 +12,13 @@ import androidx.work.WorkManager
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
+import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.PrivacyBlockedException
 import com.example.core.ai.SearchOutcome
 import com.example.core.ai.SearchProvider
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
+import com.example.core.ai.configureAppCheck
 import com.example.core.device.DeviceIntegrationManager
 import com.example.core.notifications.ReminderScheduler
 import com.example.core.security.KeystoreCryptoManager
@@ -26,6 +28,7 @@ import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AiProviderKind
 import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.MemoryCategory
+import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.QueuedMessageChannel
 import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.QueuedMessageStatus
@@ -775,5 +778,158 @@ class PdaDatabaseAndToolTest {
         val source = loaded.getOrThrow()
         assertTrue(source.contains("class OfflineCommandProcessor"))
         assertTrue(source.lines().size > 50)
+    }
+
+    @Test
+    fun aiRouter_blocksTestAndDiscoveryWhenPrivate_fallsBackOnEmptyReplyAndProtectsWeeklyPlan() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        var hitNetworkDuringLockdown = false
+        try {
+            server.createContext("/empty-primary") { ex ->
+                val resp = """{"reply":""}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.createContext("/plan-fallback") { ex ->
+                val body = ex.requestBody.bufferedReader().readText()
+                assertFalse(body.contains("secret@example.com"))
+                val resp = """{"reply":"{\"summary\":\"Safe plan\",\"items\":[{\"title\":\"Review\",\"dayOffset\":0,\"startHour\":9,\"durationMinutes\":45,\"category\":\"Study\"}]}"}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.createContext("/v1/models") { ex ->
+                hitNetworkDuringLockdown = true
+                val resp = """{"data":[]}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            val primaryId = aiRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = "Empty Primary",
+                    providerType = AiProviderKind.CUSTOM_REST.name,
+                    baseUrl = "http://127.0.0.1:$port",
+                    endpointPath = "/empty-primary",
+                    authMethod = AiAuthMethod.NONE.name,
+                    modelName = "empty-m1",
+                    requestFormat = AiRequestFormat.CUSTOM_JSON_TEMPLATE.name,
+                    responseJsonPath = "reply",
+                    enabled = true,
+                    isDefault = true
+                )
+            )
+            val fallbackId = aiRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = "Plan Fallback",
+                    providerType = AiProviderKind.CUSTOM_REST.name,
+                    baseUrl = "http://127.0.0.1:$port",
+                    endpointPath = "/plan-fallback",
+                    authMethod = AiAuthMethod.NONE.name,
+                    modelName = "plan-m2",
+                    requestFormat = AiRequestFormat.CUSTOM_JSON_TEMPLATE.name,
+                    responseJsonPath = "reply",
+                    enabled = true
+                )
+            )
+            val convId = aiRepo.createConversation("Model Sync Chat", "ENGLISH", providerId = primaryId, modelName = "empty-m1")
+            val primaryRow = aiRepo.getAiProviderById(primaryId)!!
+            aiRepo.saveAiProvider(primaryRow.copy(modelName = "empty-m1-v2"))
+            assertEquals("empty-m1-v2", aiRepo.getConversationById(convId)?.modelName)
+
+            prefsRepo.updateModelRouting(
+                ModelRoutingConfig(chatProviderId = primaryId, summaryProviderId = primaryId, fallbackProviderId = fallbackId)
+            )
+            val router = AiRouter(aiRepo, prefsRepo, keystore)
+
+            // 1. Offline / Local Private mode must block testProviderConnection and fetchAvailableModels
+            prefsRepo.updatePrivacyMode(PrivacyMode.LOCAL_PRIVATE)
+            val openAiForModels = AiProviderConfigEntity(
+                name = "Locked OpenAI",
+                providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                baseUrl = "http://127.0.0.1:$port/v1",
+                authMethod = AiAuthMethod.NONE.name,
+                modelName = "gpt-4o-mini"
+            )
+            val testBlocked = router.testProviderConnection(openAiForModels)
+            assertFalse(testBlocked.success)
+            val discoveryBlocked = router.fetchAvailableModels(openAiForModels)
+            assertTrue(discoveryBlocked.isFailure)
+            assertFalse(hitNetworkDuringLockdown)
+
+            // 2. AI mode: empty primary reply triggers fallback + weekly plan redacts PII and falls back
+            prefsRepo.updatePrivacyMode(PrivacyMode.AI_PROCESSING)
+            val plan = router.generateWeeklyPlan("Plan for secret@example.com", "System context")
+            assertEquals("Safe plan", plan.summary)
+            assertEquals(1, plan.items.size)
+            assertEquals(1, aiRepo.getAiProviderById(fallbackId)?.requestsToday)
+            assertEquals(0, aiRepo.getAiProviderById(primaryId)?.requestsToday)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun offlineCommandProcessor_enforcesMemoryEnabledAndSensitiveFlags() = runTest {
+        aiRepo.saveMemory(
+            MemoryEntity(
+                category = MemoryCategory.USER_FACT.name,
+                title = "Coffee Habit",
+                content = "Drinks green tea in morning",
+                userApproved = true,
+                isSensitive = false
+            )
+        )
+        aiRepo.saveMemory(
+            MemoryEntity(
+                category = MemoryCategory.IMPORTANT_INFO.name,
+                title = "Bank Secret",
+                content = "Private bank vault code",
+                userApproved = true,
+                isSensitive = true
+            )
+        )
+        aiRepo.saveMemory(
+            MemoryEntity(
+                category = MemoryCategory.PREFERENCE.name,
+                title = "Pending Note",
+                content = "Unapproved morning preference",
+                userApproved = false,
+                isSensitive = false
+            )
+        )
+
+        val processor = OfflineCommandProcessor(prodRepo, aiRepo, prefsRepo)
+
+        // Memory disabled -> recall & search must exclude memories
+        prefsRepo.updateMemoryEnabled(false)
+        val disabledRecall = processor.process("What do you remember?")
+        assertTrue(disabledRecall.reply.contains("disabled", ignoreCase = true))
+        val disabledSearch = processor.process("Search vault")
+        assertFalse(disabledSearch.reply.contains("Private bank vault code"))
+
+        // Memory enabled, sensitive sharing disabled -> only non-sensitive approved returned
+        prefsRepo.updateMemoryEnabled(true)
+        prefsRepo.updatePrivacyCategories(PrivacyCategoryPermissions(shareSensitiveMemories = false))
+        val safeRecall = processor.process("What do you remember?")
+        assertTrue(safeRecall.reply.contains("Drinks green tea"))
+        assertFalse(safeRecall.reply.contains("Private bank vault code"))
+        assertFalse(safeRecall.reply.contains("Unapproved morning preference"))
+    }
+
+    @Test
+    fun appCheckAndFirebaseProvider_handleMissingGoogleServicesGracefully() = runTest {
+        configureAppCheck(context, null)
+        val result = FirebaseGeminiAiProvider().testConnection(
+            config = AiProviderConfigEntity(
+                name = "Firebase Gemini",
+                providerType = AiProviderKind.FIREBASE_GEMINI.name,
+                modelName = "gemini-4-hydrogen"
+            ),
+            apiKey = null
+        )
+        assertFalse(result.success)
+        assertTrue(result.message.contains("google-services.json", ignoreCase = true) || result.message.contains("Firebase", ignoreCase = true))
     }
 }

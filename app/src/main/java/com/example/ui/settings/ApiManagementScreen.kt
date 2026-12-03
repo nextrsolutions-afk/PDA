@@ -209,6 +209,12 @@ fun ApiManagementScreen(
                             onSelect = { viewModel.updateModelRouting(routing.copy(summaryProviderId = it)) }
                         )
                         RoutingDropdown(
+                            label = "Complex Reasoning",
+                            selectedId = routing.reasoningProviderId,
+                            options = routingOptions,
+                            onSelect = { viewModel.updateModelRouting(routing.copy(reasoningProviderId = it)) }
+                        )
+                        RoutingDropdown(
                             label = "Fallback Provider",
                             selectedId = routing.fallbackProviderId,
                             options = routingOptions,
@@ -513,6 +519,7 @@ private fun ProviderEditorDialog(
         )
     }
     var timeoutSec by remember(initial) { mutableStateOf((initial?.timeoutSeconds ?: 30).toString()) }
+    var temperatureInput by remember(initial) { mutableStateOf((initial?.temperature ?: 0.7f).toString()) }
     var maxTokens by remember(initial) { mutableStateOf((initial?.maxTokens ?: 4096).toString()) }
     var dailyLimit by remember(initial) { mutableStateOf((initial?.dailyRequestLimit ?: 0).toString()) }
     var secret by remember(initial) { mutableStateOf("") }
@@ -652,6 +659,7 @@ private fun ProviderEditorDialog(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(value = timeoutSec, onValueChange = { timeoutSec = it }, label = { Text("Timeout (s)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = temperatureInput, onValueChange = { temperatureInput = it }, label = { Text("Temp (0–2)") }, singleLine = true, modifier = Modifier.weight(1f).testTag("provider_temperature_input"))
                     OutlinedTextField(value = maxTokens, onValueChange = { maxTokens = it }, label = { Text("Max Tokens") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = dailyLimit, onValueChange = { dailyLimit = it }, label = { Text("Daily Cap") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
@@ -681,7 +689,7 @@ private fun ProviderEditorDialog(
                             requestTemplate = requestTemplate,
                             responseJsonPath = responseJsonPath,
                             timeoutSeconds = timeoutSec.toIntOrNull() ?: 30,
-                            temperature = initial?.temperature ?: 0.7f,
+                            temperature = temperatureInput.toFloatOrNull()?.coerceIn(0f, 2f) ?: 0.7f,
                             maxTokens = maxTokens.toIntOrNull() ?: 4096,
                             dailyLimit = dailyLimit.toIntOrNull() ?: 0,
                             enabled = enabled,
