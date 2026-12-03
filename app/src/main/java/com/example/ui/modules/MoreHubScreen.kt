@@ -100,12 +100,6 @@ fun MoreHubScreen(
     )
 
     val intelligenceModules = listOf(
-        MoreModuleItem("Multi-Agent Control Center", "10 specialized agents, A2A handoffs & tool scopes", Icons.Rounded.AccountTree, PdaRoute.Agents, "more_agents"),
-        MoreModuleItem("Universal Workflow Engine", "Notification triggers, multi-step pipelines & retries", Icons.Rounded.Schema, PdaRoute.Workflows, "more_workflows"),
-        MoreModuleItem("Digital Twin & Briefing", "Daily intelligence briefing, predictive insights & project scopes", Icons.Rounded.Person, PdaRoute.Personalization, "more_personalization"),
-        MoreModuleItem("Voice Agent & History", "Two-button speech modes, wake disclosure & session log", Icons.Rounded.Mic, PdaRoute.Voice, "more_voice"),
-        MoreModuleItem("Biometric & Owner Shield Lock", "Passphrase, Android BiometricPrompt, modes & security log", Icons.Rounded.Lock, PdaRoute.Security, "more_security"),
-        MoreModuleItem("Self-Audit & Recovery", "Database, provider health checks & safe repair tools", Icons.Rounded.HealthAndSafety, PdaRoute.SelfAudit, "more_self_audit"),
         MoreModuleItem("Offline System & Local AI", "Offline capability matrix, command runner & device check", Icons.Rounded.CloudOff, PdaRoute.OfflineSystem, "more_offline_system"),
         MoreModuleItem("Offline Message Queue", "Queued SMS, Telegram, Email, Webhook & WhatsApp drafts", Icons.Rounded.Outbox, PdaRoute.OfflineMessageQueue, "more_message_queue"),
         MoreModuleItem("Phone Control Services", "Accessibility, Notification Reader, MediaProjection & Hello PDA", Icons.Rounded.AccessibilityNew, PdaRoute.PhoneControl, "more_phone_control"),

@@ -126,37 +126,8 @@ fun HomeScreen(
                 now = now,
                 privacyMode = state.preferences.privacyMode,
                 isLockdown = state.preferences.masterExternalLockdown,
-                onPrivacyClick = { onNavigate(PdaRoute.Security) }
+                onPrivacyClick = { onNavigate(PdaRoute.PrivacyCenter) }
             )
-        }
-
-        if (state.preferences.dailyBriefingEnabled && state.dailyBriefing != null) {
-            item(key = "daily_briefing_card") {
-                val briefing = state.dailyBriefing!!
-                PdaWidgetCard(
-                    title = "Daily Briefing & Predictive Alerts",
-                    icon = Icons.Rounded.AutoAwesome,
-                    subtitle = "${briefing.dueTodayCount} due today • ${briefing.overdueCount} overdue • ${state.predictiveInsights.size} insight(s)",
-                    actionLabel = "Digital Twin",
-                    onActionClick = { onNavigate(PdaRoute.Personalization) },
-                    modifier = Modifier.testTag("widget_daily_briefing")
-                ) {
-                    briefing.bulletLines.take(3).forEach { line ->
-                        Text(
-                            text = "• $line",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    briefing.suppressedPrivateDetailsNotice?.let { notice ->
-                        Text(
-                            text = notice,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
         }
 
         if (visibleWidgets.isEmpty()) {

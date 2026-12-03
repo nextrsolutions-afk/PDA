@@ -6,12 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
-import androidx.lifecycle.lifecycleScope
 import com.example.core.ai.configureAppCheck
 import com.example.core.integrations.OAuthCallbackBus
 import com.example.core.voice.HelloPdaWakeService
 import com.example.ui.PdaApp
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val wakeCommandState = mutableStateOf<String?>(null)
@@ -26,26 +24,12 @@ class MainActivity : ComponentActivity() {
         // STEP 2: Enable edge-to-edge layout and render PDA UI.
         enableEdgeToEdge()
         val container = (application as PdaApplication).container
-        container.biometricAppLockManager.recordUserActivity()
         setContent {
             PdaApp(
                 container = container,
                 externalWakeCommand = wakeCommandState.value,
                 onConsumeExternalWakeCommand = { wakeCommandState.value = null }
             )
-        }
-    }
-
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        (application as? PdaApplication)?.container?.biometricAppLockManager?.recordUserActivity()
-    }
-
-    override fun onStop() {
-        super.onStop()
-        val mgr = (application as? PdaApplication)?.container?.biometricAppLockManager ?: return
-        lifecycleScope.launch {
-            mgr.onAppBackgrounded()
         }
     }
 
