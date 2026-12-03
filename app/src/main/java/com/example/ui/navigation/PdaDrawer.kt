@@ -38,15 +38,18 @@ import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Outbox
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,6 +103,7 @@ private val drawerSections = listOf(
         items = listOf(
             DrawerNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, "drawer_automations"),
             DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
+            DrawerNavItem(PdaRoute.ImageStudio, "AI Image Studio", Icons.Rounded.Image, "drawer_image_studio"),
             DrawerNavItem(PdaRoute.DynamicPages, "Dynamic Pages", Icons.Rounded.DynamicFeed, "drawer_dynamic_pages"),
             DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
             DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
@@ -111,6 +115,7 @@ private val drawerSections = listOf(
         items = listOf(
             DrawerNavItem(PdaRoute.Tasks, "Tasks", Icons.Rounded.CheckCircle, "drawer_tasks"),
             DrawerNavItem(PdaRoute.Planner, "Calendar & Planner", Icons.Rounded.CalendarMonth, "drawer_planner"),
+            DrawerNavItem(PdaRoute.ExamPlanner, "Exam & Study Planner", Icons.Rounded.School, "drawer_exam_planner"),
             DrawerNavItem(PdaRoute.Notes, "Notes", Icons.Rounded.Description, "drawer_notes"),
             DrawerNavItem(PdaRoute.Reminders, "Reminders", Icons.Rounded.NotificationsActive, "drawer_reminders"),
             DrawerNavItem(PdaRoute.Goals, "Goals", Icons.Rounded.Flag, "drawer_goals"),
@@ -133,6 +138,7 @@ private val drawerSections = listOf(
         items = listOf(
             DrawerNavItem(PdaRoute.EditDashboard, "Edit Dashboard", Icons.Rounded.DashboardCustomize, "drawer_edit_dashboard"),
             DrawerNavItem(PdaRoute.Memory, "Memory", Icons.Rounded.Psychology, "drawer_memory"),
+            DrawerNavItem(PdaRoute.SecurityCenter, "Security Center", Icons.Rounded.VerifiedUser, "drawer_security_center"),
             DrawerNavItem(PdaRoute.ToolManagement, "Agent Tools", Icons.Rounded.Build, "drawer_tool_management"),
             DrawerNavItem(PdaRoute.PermissionsCenter, "Permissions Center", Icons.Rounded.Shield, "drawer_permissions_center"),
             DrawerNavItem(PdaRoute.ControlledDev, "Controlled Dev", Icons.Rounded.Code, "drawer_controlled_dev"),

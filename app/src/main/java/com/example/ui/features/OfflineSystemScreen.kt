@@ -2,6 +2,8 @@ package com.example.ui.features
 
 import android.Manifest
 import android.speech.SpeechRecognizer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,17 +18,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Queue
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.PdaAppContainer
 import com.example.core.offline.CapabilityAvailability
+import com.example.core.offline.LocalLlmRuntimeState
 import com.example.core.offline.OfflineCapabilityInspector
 import com.example.core.offline.OfflineCapabilityStatus
 import com.example.core.offline.OfflineCommandResult
@@ -72,6 +82,8 @@ fun OfflineSystemScreen(
     val reminders by container.productivityRepository.reminders.collectAsStateWithLifecycle(emptyList())
     val memories by container.aiAndMemoryRepository.memories.collectAsStateWithLifecycle(emptyList())
     val queuedMessages by container.aiAndMemoryRepository.queuedMessages.collectAsStateWithLifecycle(emptyList())
+    val installedModels by container.aiAndMemoryRepository.localModels.collectAsStateWithLifecycle(emptyList())
+    val llmSnapshot by container.localLlmManager.snapshot.collectAsStateWithLifecycle()
 
     val isOnline by remember(context) {
         OfflineCapabilityInspector.observeConnectivity(context)
@@ -91,8 +103,34 @@ fun OfflineSystemScreen(
     var commandInput by remember { mutableStateOf("") }
     var commandResult by remember { mutableStateOf<OfflineCommandResult?>(null) }
     var modelActionMessage by remember { mutableStateOf<String?>(null) }
+    var customModelName by remember { mutableStateOf("") }
+    var customModelUrl by remember { mutableStateOf("") }
+    var customExpectedSha by remember { mutableStateOf("") }
+    var localTestPrompt by remember { mutableStateOf("") }
+    var localTestResponse by remember { mutableStateOf<String?>(null) }
 
-    val capabilities = remember(isOnline, prefs.offlineModeEnabled, hasSmsPermission, speechAvailable, prefs.selectedLocalAiModelId) {
+    val importModelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = container.localLlmManager.importModelFromUri(uri, customExpectedSha.trim())
+                modelActionMessage = res.fold(
+                    onSuccess = { "Imported & verified ${it.displayName} (SHA-256: ${it.sha256Actual.take(12)}...)." },
+                    onFailure = { it.localizedMessage ?: "Failed to import model." }
+                )
+            }
+        }
+    }
+
+    val capabilities = remember(
+        isOnline,
+        prefs.offlineModeEnabled,
+        hasSmsPermission,
+        speechAvailable,
+        llmSnapshot.runtimeState,
+        llmSnapshot.activeModelName
+    ) {
         listOf(
             OfflineCapabilityStatus(
                 name = "Tasks, Notes, Reminders & Memory",
@@ -102,7 +140,7 @@ fun OfflineSystemScreen(
             ),
             OfflineCapabilityStatus(
                 name = "Offline Command & Calculator Engine",
-                description = "Deterministic rule-based commands & math evaluator",
+                description = "Deterministic rule-based commands & math evaluator (NOT an LLM)",
                 status = CapabilityAvailability.AVAILABLE_OFFLINE,
                 isLocal = true
             ),
@@ -131,9 +169,19 @@ fun OfflineSystemScreen(
                 isLocal = false
             ),
             OfflineCapabilityStatus(
-                name = "Optional On-Device LLM Runtime",
-                description = if (prefs.selectedLocalAiModelId.isBlank()) "No model downloaded (optional)" else "Selected profile: ${prefs.selectedLocalAiModelId}",
-                status = if (prefs.selectedLocalAiModelId.isBlank()) CapabilityAvailability.NOT_INSTALLED else CapabilityAvailability.AVAILABLE_OFFLINE,
+                name = "Local LiteRT-LM Runtime (.litertlm)",
+                description = llmSnapshot.statusDetail,
+                status = when (llmSnapshot.runtimeState) {
+                    LocalLlmRuntimeState.LOADED_IDLE,
+                    LocalLlmRuntimeState.GENERATING,
+                    LocalLlmRuntimeState.INSTALLED_UNLOADED -> CapabilityAvailability.AVAILABLE_OFFLINE
+                    LocalLlmRuntimeState.DISABLED,
+                    LocalLlmRuntimeState.UNSUPPORTED,
+                    LocalLlmRuntimeState.ERROR -> CapabilityAvailability.TEMPORARILY_UNAVAILABLE
+                    LocalLlmRuntimeState.NOT_INSTALLED,
+                    LocalLlmRuntimeState.DOWNLOADING,
+                    LocalLlmRuntimeState.LOADING -> CapabilityAvailability.NOT_INSTALLED
+                },
                 isLocal = true
             )
         )
@@ -187,11 +235,366 @@ fun OfflineSystemScreen(
             }
         }
 
+        item(key = "local_llm_manager_card") {
+            PdaCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        PdaSectionHeader(
+                            title = "Local LLM Manager (LiteRT-LM)",
+                            subtitle = deviceReport.recommendedTier
+                        )
+                    }
+                    val (chipBg, chipFg) = when (llmSnapshot.runtimeState) {
+                        LocalLlmRuntimeState.LOADED_IDLE,
+                        LocalLlmRuntimeState.GENERATING ->
+                            LocalPdaColors.current.successContainer to LocalPdaColors.current.success
+                        LocalLlmRuntimeState.INSTALLED_UNLOADED,
+                        LocalLlmRuntimeState.LOADING,
+                        LocalLlmRuntimeState.DOWNLOADING ->
+                            MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                        LocalLlmRuntimeState.ERROR,
+                        LocalLlmRuntimeState.UNSUPPORTED ->
+                            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    PdaStatusChip(
+                        label = llmSnapshot.runtimeState.label,
+                        containerColor = chipBg,
+                        contentColor = chipFg,
+                        modifier = Modifier.testTag("local_llm_state_chip")
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(deviceReport.summary, style = MaterialTheme.typography.bodySmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = llmSnapshot.statusDetail,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Supported format: .litertlm only (.gguf is NOT supported by LiteRT-LM). Models load on demand when Local AI is ON and release RAM when turned OFF or unloaded. Zero background LLM inference.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(PdaSpacing.xs))
+                PdaSwitchRow(
+                    title = "Local AI Enabled",
+                    subtitle = if (prefs.localAiEnabled) {
+                        "ON — Selected .litertlm model loads lazily only when needed as final fallback or offline chat"
+                    } else {
+                        "OFF — Stops active generation and releases loaded model RAM"
+                    },
+                    checked = prefs.localAiEnabled,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            container.localLlmManager.setLocalAiEnabled(enabled)
+                            modelActionMessage = if (enabled) "Local AI enabled (on-demand load)." else "Local AI disabled and RAM released."
+                        }
+                    },
+                    switchTestTag = "local_ai_toggle_switch"
+                )
+
+                if (llmSnapshot.runtimeState == LocalLlmRuntimeState.DOWNLOADING) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { (llmSnapshot.downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = llmSnapshot.downloadState.statusMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("import_litertlm_button")
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                        Text(" Import .litertlm")
+                    }
+                    if (llmSnapshot.runtimeState == LocalLlmRuntimeState.LOADED_IDLE ||
+                        llmSnapshot.runtimeState == LocalLlmRuntimeState.GENERATING
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    container.localLlmManager.unloadModel("Manually unloaded from RAM.")
+                                    modelActionMessage = "Released local model memory."
+                                }
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("unload_local_model_button")
+                        ) {
+                            Text("Release RAM")
+                        }
+                    }
+                }
+
+                modelActionMessage?.let { msg ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    PdaStatusChip(
+                        label = msg,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+
+                if (installedModels.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(PdaSpacing.sm))
+                    Text("Installed Local Models", style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    installedModels.forEach { model ->
+                        val sizeMb = model.sizeBytes / (1024L * 1024L)
+                        PdaCard(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(model.displayName, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "${model.format.uppercase()} • ${sizeMb} MB • ${if (model.status == "VERIFIED") "SHA-256 Verified" else model.status}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (model.sha256Actual.isNotBlank()) {
+                                        Text(
+                                            "SHA-256: ${model.sha256Actual.take(16)}...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            container.localLlmManager.deleteInstalledModel(model)
+                                            modelActionMessage = "Deleted ${model.displayName}."
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete model")
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            container.localLlmManager.selectInstalledModel(model)
+                                            modelActionMessage = "Selected ${model.displayName}."
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        if (model.isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.AutoAwesome,
+                                        contentDescription = null
+                                    )
+                                    Text(if (model.isSelected) " Selected" else " Select")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val res = container.localLlmManager.verifyInstalledModel(model, customExpectedSha)
+                                            modelActionMessage = res.fold(
+                                                onSuccess = { "Verified SHA-256: ${it.take(16)}..." },
+                                                onFailure = { it.localizedMessage ?: "Verification failed." }
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null)
+                                    Text(" Verify")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(PdaSpacing.sm))
+                Text("Curated .litertlm Models (Manual Download Only)", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(6.dp))
+                container.localLlmManager.curatedModels.forEach { spec ->
+                    val compatible = deviceReport.isArm64 &&
+                        deviceReport.totalRamMb >= spec.minRamMb &&
+                        deviceReport.availableStorageMb >= spec.minStorageMb
+                    PdaCard(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(spec.displayName, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            PdaStatusChip(
+                                label = "${spec.approximateSizeMb} MB",
+                                containerColor = if (compatible) LocalPdaColors.current.successContainer else MaterialTheme.colorScheme.errorContainer,
+                                contentColor = if (compatible) LocalPdaColors.current.success else MaterialTheme.colorScheme.error
+                            )
+                        }
+                        Text(spec.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "Requires ${spec.minRamMb} MB RAM & ${spec.minStorageMb} MB free storage",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PdaSecondaryButton(
+                                label = "Download Model",
+                                icon = Icons.Rounded.CloudDownload,
+                                enabled = llmSnapshot.runtimeState != LocalLlmRuntimeState.DOWNLOADING,
+                                onClick = {
+                                    scope.launch {
+                                        val res = container.localLlmManager.downloadModelManually(
+                                            modelId = spec.id,
+                                            displayName = spec.displayName,
+                                            url = spec.downloadUrl,
+                                            expectedSha256 = spec.expectedSha256
+                                        )
+                                        modelActionMessage = res.fold(
+                                            onSuccess = { "Downloaded & verified ${it.displayName}." },
+                                            onFailure = { it.localizedMessage ?: "Download failed." }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag("download_${spec.id}_button")
+                            )
+                            TextButton(
+                                onClick = {
+                                    container.deviceManager.openExternalUrl(spec.downloadUrl)
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text("Open URL")
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Custom .litertlm URL & Optional SHA-256", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = customModelName,
+                    onValueChange = { customModelName = it },
+                    label = { Text("Display Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = customModelUrl,
+                    onValueChange = { customModelUrl = it },
+                    label = { Text("Direct HTTPS .litertlm URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = customExpectedSha,
+                    onValueChange = { customExpectedSha = it },
+                    label = { Text("Expected SHA-256 (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                PdaSecondaryButton(
+                    label = "Download Custom .litertlm",
+                    enabled = customModelUrl.isNotBlank() && llmSnapshot.runtimeState != LocalLlmRuntimeState.DOWNLOADING,
+                    onClick = {
+                        scope.launch {
+                            val name = customModelName.trim().ifBlank { "Custom LiteRT-LM" }
+                            val res = container.localLlmManager.downloadModelManually(
+                                modelId = "custom_${System.currentTimeMillis()}",
+                                displayName = name,
+                                url = customModelUrl.trim(),
+                                expectedSha256 = customExpectedSha.trim()
+                            )
+                            modelActionMessage = res.fold(
+                                onSuccess = { "Installed ${it.displayName}." },
+                                onFailure = { it.localizedMessage ?: "Custom download failed." }
+                            )
+                        }
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(PdaSpacing.sm))
+                Text("Test Local LLM Prompt (On-Demand)", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = localTestPrompt,
+                    onValueChange = { localTestPrompt = it },
+                    label = { Text("Prompt for selected .litertlm model") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_llm_test_prompt_input")
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                PdaPrimaryButton(
+                    label = "Run Local LLM",
+                    icon = Icons.Rounded.AutoAwesome,
+                    enabled = localTestPrompt.isNotBlank() && llmSnapshot.runtimeState != LocalLlmRuntimeState.GENERATING,
+                    onClick = {
+                        scope.launch {
+                            val res = container.localLlmManager.generateText(
+                                systemPrompt = "You are PDA's offline local assistant. Be concise.",
+                                userPrompt = localTestPrompt
+                            )
+                            localTestResponse = res.fold(
+                                onSuccess = { it },
+                                onFailure = { "Error: ${it.localizedMessage ?: "Local generation failed."}" }
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("run_local_llm_button")
+                )
+                localTestResponse?.let { reply ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    PdaCard(containerColor = MaterialTheme.colorScheme.surface) {
+                        Text(reply, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
         item(key = "offline_command_card") {
             PdaCard {
                 PdaSectionHeader(
-                    title = "Offline Command Runner",
-                    subtitle = "Runs deterministically without internet or a local LLM"
+                    title = "Deterministic Offline Command Runner",
+                    subtitle = "Rule-based local command parser (instant, zero RAM, NOT an LLM)"
                 )
                 Spacer(modifier = Modifier.height(PdaSpacing.xs))
                 OutlinedTextField(
@@ -347,91 +750,6 @@ fun OfflineSystemScreen(
                             Text(cap.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         PdaStatusChip(label = cap.status.label, containerColor = bg, contentColor = fg)
-                    }
-                }
-            }
-        }
-
-        item(key = "local_ai_catalog_card") {
-            PdaCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    PdaSectionHeader(
-                        title = "Optional On-Device AI Check",
-                        subtitle = deviceReport.recommendedTier,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(deviceReport.summary, style = MaterialTheme.typography.bodySmall)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Runtime note: This personal APK keeps size light by not bundling a native .gguf LLM engine. Selecting a profile records device compatibility and opens the model download page; deterministic offline commands above execute immediately without downloading a model.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                modelActionMessage?.let { msg ->
-                    Spacer(modifier = Modifier.height(6.dp))
-                    PdaStatusChip(
-                        label = msg,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-                Spacer(modifier = Modifier.height(PdaSpacing.sm))
-                deviceReport.modelCatalog.forEach { opt ->
-                    val isSelected = prefs.selectedLocalAiModelId == opt.id
-                    PdaCard(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(opt.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            PdaStatusChip(
-                                label = "${opt.sizeMb} MB",
-                                containerColor = if (opt.compatible) LocalPdaColors.current.successContainer else MaterialTheme.colorScheme.errorContainer,
-                                contentColor = if (opt.compatible) LocalPdaColors.current.success else MaterialTheme.colorScheme.error
-                            )
-                        }
-                        Text(opt.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(opt.compatibilityReason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    val opened = container.deviceManager.openExternalUrl(opt.downloadUrl)
-                                    modelActionMessage = if (opened) {
-                                        "Opened manual model download page for ${opt.name}. No auto-download performed."
-                                    } else {
-                                        "Could not open browser for ${opt.downloadUrl}"
-                                    }
-                                },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Text("Manual Download")
-                            }
-                            OutlinedButton(
-                                enabled = opt.compatible,
-                                onClick = {
-                                    scope.launch {
-                                        val nextId = if (isSelected) "" else opt.id
-                                        container.preferencesRepository.updateSelectedLocalAiModelId(nextId)
-                                        modelActionMessage = if (nextId.isBlank()) "Cleared local model selection." else "Selected ${opt.name} profile."
-                                    }
-                                },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                                Text(if (isSelected) " Selected" else " Select Profile")
-                            }
-                        }
                     }
                 }
             }

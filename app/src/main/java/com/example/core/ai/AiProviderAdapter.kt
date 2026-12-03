@@ -37,7 +37,8 @@ enum class AiTaskKind(val label: String) {
     CHAT("General Chat"),
     RESEARCH("Web & Knowledge Research"),
     SUMMARY("Summaries & Planning"),
-    REASONING("Complex Reasoning")
+    REASONING("Complex Reasoning"),
+    MULTIMODAL("Vision & Multimodal")
 }
 
 data class ProviderConnectivityResult(
@@ -127,7 +128,10 @@ object JsonPathExtractor {
 class OpenAiCompatibleAdapter(
     private val baseClient: OkHttpClient = OkHttpClient()
 ) : AiProviderAdapter {
-    override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.OPENAI_COMPATIBLE)
+    override val supportedKinds: Set<AiProviderKind> = setOf(
+        AiProviderKind.OPENAI_COMPATIBLE,
+        AiProviderKind.DEEPSEEK
+    )
     private val json = Json { ignoreUnknownKeys = true }
 
     override suspend fun streamChat(
@@ -140,7 +144,10 @@ class OpenAiCompatibleAdapter(
         modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
-        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(config.baseUrl)
+        val rawBaseUrl = config.baseUrl.ifBlank {
+            if (config.providerType == AiProviderKind.DEEPSEEK.name) "https://api.deepseek.com/v1" else "https://api.openai.com/v1"
+        }
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(rawBaseUrl)
             .getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
         val path = config.endpointPath.ifBlank { "/chat/completions" }.let {
             if (it.startsWith("/")) it else "/$it"
@@ -660,6 +667,289 @@ class CustomRestAdapter(
             }
         }
     }
+}
+
+class AnthropicClaudeAdapter(
+    private val baseClient: OkHttpClient = OkHttpClient()
+) : AiProviderAdapter {
+    override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.ANTHROPIC_CLAUDE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override suspend fun streamChat(
+        config: AiProviderConfigEntity,
+        apiKey: String?,
+        history: List<ChatMessageEntity>,
+        userMessage: String,
+        systemInstructionText: String,
+        attachments: List<ChatAttachment>,
+        modelOverride: String?,
+        onPartialText: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(
+            config.baseUrl.ifBlank { "https://api.anthropic.com" }
+        ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid Anthropic HTTPS URL") }
+        val cleanBase = validatedBase.removeSuffix("/v1").trimEnd('/')
+        val rawPath = config.endpointPath.trim()
+        val path = if (rawPath.isBlank() || rawPath == "/chat/completions") {
+            "/v1/messages"
+        } else if (rawPath.startsWith("/")) {
+            rawPath
+        } else {
+            "/$rawPath"
+        }
+        val finalUrl = buildTargetUrl(cleanBase + path, config.authMethod, apiKey)
+
+        val effectivePrompt = buildPromptWithDocumentAttachments(userMessage, attachments)
+        val imagePayloads = collectImageBase64Payloads(attachments)
+
+        val normalizedTurns = mutableListOf<Pair<String, String>>()
+        history.filter { it.role == "USER" || it.role == "ASSISTANT" }
+            .takeLast(16)
+            .forEach { msg ->
+                val role = if (msg.role == "USER") "user" else "assistant"
+                val content = msg.content.trim()
+                if (content.isNotEmpty()) {
+                    if (normalizedTurns.isEmpty() && role == "assistant") {
+                        return@forEach
+                    }
+                    if (normalizedTurns.isNotEmpty() && normalizedTurns.last().first == role) {
+                        val prev = normalizedTurns.removeAt(normalizedTurns.lastIndex)
+                        normalizedTurns.add(role to "${prev.second}\n\n$content")
+                    } else {
+                        normalizedTurns.add(role to content)
+                    }
+                }
+            }
+
+        val messages = buildJsonArray {
+            val pendingUserText = if (normalizedTurns.lastOrNull()?.first == "user") {
+                val lastUser = normalizedTurns.removeAt(normalizedTurns.lastIndex)
+                "${lastUser.second}\n\n$effectivePrompt"
+            } else {
+                effectivePrompt
+            }
+            normalizedTurns.forEach { (role, text) ->
+                add(buildJsonObject {
+                    put("role", role)
+                    put("content", text)
+                })
+            }
+            add(buildJsonObject {
+                put("role", "user")
+                if (imagePayloads.isEmpty()) {
+                    put("content", pendingUserText)
+                } else {
+                    put("content", buildJsonArray {
+                        imagePayloads.forEach { (mime, b64) ->
+                            add(buildJsonObject {
+                                put("type", "image")
+                                put("source", buildJsonObject {
+                                    put("type", "base64")
+                                    put("media_type", mime)
+                                    put("data", b64)
+                                })
+                            })
+                        }
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", pendingUserText)
+                        })
+                    })
+                }
+            })
+        }
+
+        val modelId = modelOverride?.takeIf { it.isNotBlank() }
+            ?: config.modelName.ifBlank { "claude-sonnet-4-20250514" }
+
+        val payload = buildJsonObject {
+            put("model", modelId)
+            put("max_tokens", config.maxTokens.coerceIn(128, 16384))
+            if (systemInstructionText.isNotBlank()) {
+                put("system", systemInstructionText)
+            }
+            put("temperature", config.temperature.coerceIn(0f, 1f).toDouble())
+            put("stream", true)
+            put("messages", messages)
+        }
+
+        val client = baseClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(config.timeoutSeconds.coerceIn(5, 180).toLong(), TimeUnit.SECONDS)
+            .build()
+
+        val reqBuilder = Request.Builder()
+            .url(finalUrl)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .header("anthropic-version", "2023-06-01")
+        applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-api-key")
+
+        val callContext = currentCoroutineContext()
+        executeCancellable(client.newCall(reqBuilder.build())) { resp ->
+            if (!resp.isSuccessful) {
+                val errBody = resp.body?.string().orEmpty().take(240)
+                throw IllegalStateException("Claude HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
+            }
+            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+            val body = resp.body ?: throw IllegalStateException("Empty response body from Anthropic Claude.")
+            if ("text/event-stream" in contentType) {
+                val acc = StringBuilder()
+                body.charStream().buffered().useLines { lines ->
+                    for (line in lines) {
+                        callContext.ensureActive()
+                        val trimmed = line.trim()
+                        if (!trimmed.startsWith("data:")) continue
+                        val data = trimmed.removePrefix("data:").trim()
+                        if (data.isEmpty() || data == "[DONE]") continue
+                        val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: continue
+                        val eventType = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (eventType == "error") {
+                            val errMsg = obj["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                                ?: obj["error"]?.toString()
+                                ?: "Anthropic stream error"
+                            throw IllegalStateException("Claude error: $errMsg")
+                        }
+                        if (eventType == "content_block_delta") {
+                            val deltaObj = obj["delta"]?.jsonObject
+                            val deltaType = deltaObj?.get("type")?.jsonPrimitive?.contentOrNull
+                            if (deltaType == "text_delta") {
+                                val text = deltaObj["text"]?.jsonPrimitive?.contentOrNull
+                                if (!text.isNullOrEmpty()) {
+                                    acc.append(text)
+                                    onPartialText(AssistantReplyParser.stripToolTagForDisplay(acc.toString()))
+                                }
+                            }
+                        } else if (eventType == "message_stop") {
+                            break
+                        }
+                    }
+                }
+                return@executeCancellable acc.toString()
+            } else {
+                val raw = body.string()
+                val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+                val errObj = obj?.get("error")?.jsonObject
+                if (errObj != null) {
+                    val errMsg = errObj["message"]?.jsonPrimitive?.contentOrNull ?: errObj.toString()
+                    throw IllegalStateException("Claude error: $errMsg")
+                }
+                val text = obj?.get("content")?.jsonArray
+                    ?.mapNotNull { el ->
+                        val block = el.jsonObject
+                        if (block["type"]?.jsonPrimitive?.contentOrNull == "text") {
+                            block["text"]?.jsonPrimitive?.contentOrNull
+                        } else null
+                    }
+                    ?.joinToString("")
+                    ?.ifBlank { null }
+                    ?: JsonPathExtractor.extract(raw, config.responseJsonPath.ifBlank { "content[0].text" }).orEmpty()
+                if (text.isNotEmpty()) {
+                    onPartialText(AssistantReplyParser.stripToolTagForDisplay(text))
+                }
+                return@executeCancellable text
+            }
+        }
+    }
+
+    override suspend fun testConnection(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): ProviderConnectivityResult = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        runCatching {
+            val reply = streamChat(
+                config = config.copy(maxTokens = 64),
+                apiKey = apiKey,
+                history = emptyList(),
+                userMessage = "Reply with OK.",
+                systemInstructionText = "Connectivity check.",
+                onPartialText = {}
+            )
+            val latency = System.currentTimeMillis() - start
+            ProviderConnectivityResult(
+                success = reply.isNotBlank(),
+                statusCode = 200,
+                latencyMs = latency,
+                message = if (reply.isNotBlank()) "Claude responded in ${latency}ms" else "Connected with empty text",
+                sampleReply = reply.take(80)
+            )
+        }.getOrElse { e ->
+            ProviderConnectivityResult(
+                success = false,
+                latencyMs = System.currentTimeMillis() - start,
+                message = e.message ?: "Claude connectivity check failed"
+            )
+        }
+    }
+
+    override suspend fun fetchAvailableModels(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<String> = withContext(Dispatchers.IO) {
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(
+            config.baseUrl.ifBlank { "https://api.anthropic.com" }
+        ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid Anthropic HTTPS URL") }
+        val cleanBase = validatedBase.removeSuffix("/v1").trimEnd('/')
+        val reqBuilder = Request.Builder()
+            .url("$cleanBase/v1/models")
+            .get()
+            .header("anthropic-version", "2023-06-01")
+        applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-api-key")
+        executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Claude models HTTP ${resp.code}")
+            }
+            val raw = resp.body?.string().orEmpty()
+            val arr = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray ?: return@executeCancellable emptyList()
+            arr.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }.sorted()
+        }
+    }
+}
+
+interface LocalInferenceGateway {
+    suspend fun isReadyForFallback(): Boolean
+    suspend fun selectedModelLabel(): String
+    suspend fun streamGenerate(
+        history: List<ChatMessageEntity>,
+        userMessage: String,
+        systemInstructionText: String,
+        maxTokens: Int,
+        temperature: Float,
+        onPartialText: (String) -> Unit
+    ): String
+    suspend fun testLocalInference(): ProviderConnectivityResult
+}
+
+class LocalLlmAiAdapter(
+    private val gateway: LocalInferenceGateway
+) : AiProviderAdapter {
+    override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.LOCAL_LLM)
+
+    override suspend fun streamChat(
+        config: AiProviderConfigEntity,
+        apiKey: String?,
+        history: List<ChatMessageEntity>,
+        userMessage: String,
+        systemInstructionText: String,
+        attachments: List<ChatAttachment>,
+        modelOverride: String?,
+        onPartialText: (String) -> Unit
+    ): String {
+        val effectivePrompt = buildPromptWithDocumentAttachments(userMessage, attachments)
+        return gateway.streamGenerate(
+            history = history,
+            userMessage = effectivePrompt,
+            systemInstructionText = systemInstructionText,
+            maxTokens = config.maxTokens,
+            temperature = config.temperature,
+            onPartialText = onPartialText
+        )
+    }
+
+    override suspend fun testConnection(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): ProviderConnectivityResult = gateway.testLocalInference()
 }
 
 internal fun buildTargetUrl(baseAndPath: String, authMethodName: String, apiKey: String?): String {

@@ -27,11 +27,13 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -75,6 +77,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.PdaAppContainer
+import com.example.core.security.SecurityScope
 import com.example.ui.assistant.AssistantScreen
 import com.example.ui.assistant.AssistantViewModel
 import com.example.ui.automation.AutomationScreen
@@ -82,7 +85,9 @@ import com.example.ui.automation.AutomationViewModel
 import com.example.ui.features.ControlledDevScreen
 import com.example.ui.features.DynamicPageDetailScreen
 import com.example.ui.features.DynamicPagesScreen
+import com.example.ui.features.ExamPlannerScreen
 import com.example.ui.features.FocusModeScreen
+import com.example.ui.features.ImageStudioScreen
 import com.example.ui.features.OfflineMessageQueueScreen
 import com.example.ui.features.OfflineSystemScreen
 import com.example.ui.features.PermissionsCenterScreen
@@ -116,6 +121,8 @@ import com.example.ui.settings.MemoryScreen
 import com.example.ui.settings.PrivacyAndApiViewModel
 import com.example.ui.settings.PrivacyCenterScreen
 import com.example.ui.settings.ResearchScreen
+import com.example.ui.settings.SecurityCenterScreen
+import com.example.ui.settings.SecurityGateContainer
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.ToolManagementScreen
 import com.example.ui.theme.PdaSpacing
@@ -274,6 +281,9 @@ fun PdaApp(
             currentDestination.hasRoute<PdaRoute.PhoneControl>() -> "Phone Control"
             currentDestination.hasRoute<PdaRoute.PermissionsCenter>() -> "Permissions Center"
             currentDestination.hasRoute<PdaRoute.ToolManagement>() -> "Agent Tools"
+            currentDestination.hasRoute<PdaRoute.SecurityCenter>() -> "Owner Security Center"
+            currentDestination.hasRoute<PdaRoute.ImageStudio>() -> "AI Image Studio"
+            currentDestination.hasRoute<PdaRoute.ExamPlanner>() -> "Exam & Study Planner"
             else -> "PDA"
         }
 
@@ -492,6 +502,26 @@ fun PdaApp(
                                                 }
                                             )
                                             DropdownMenuItem(
+                                                text = { Text("Owner Security Center") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                },
+                                                onClick = {
+                                                    showProfileMenu = false
+                                                    navigateAny(PdaRoute.SecurityCenter)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("AI Image Studio") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                },
+                                                onClick = {
+                                                    showProfileMenu = false
+                                                    navigateAny(PdaRoute.ImageStudio)
+                                                }
+                                            )
+                                            DropdownMenuItem(
                                                 text = { Text("Help & About") },
                                                 leadingIcon = {
                                                     Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -692,7 +722,14 @@ fun PdaApp(
                                     )
                                 }
                                 composable<PdaRoute.Memory> {
-                                    MemoryScreen(viewModel = settingsViewModel)
+                                    SecurityGateContainer(
+                                        container = container,
+                                        scope = SecurityScope.CODE_A,
+                                        reasonTitle = "Unlock Personal Identity & Memory",
+                                        onBack = { navController.popBackStack() }
+                                    ) {
+                                        MemoryScreen(viewModel = settingsViewModel)
+                                    }
                                 }
                                 composable<PdaRoute.Research> {
                                     ResearchScreen(
@@ -718,11 +755,19 @@ fun PdaApp(
                                     )
                                 }
                                 composable<PdaRoute.ApiManagement> {
-                                    ApiManagementScreen(viewModel = privacyAndApiViewModel)
+                                    SecurityGateContainer(
+                                        container = container,
+                                        scope = SecurityScope.CODE_B,
+                                        reasonTitle = "Unlock AI API Management",
+                                        onBack = { navController.popBackStack() }
+                                    ) {
+                                        ApiManagementScreen(viewModel = privacyAndApiViewModel)
+                                    }
                                 }
                                 composable<PdaRoute.PrivacyCenter> {
                                     PrivacyCenterScreen(
                                         viewModel = privacyAndApiViewModel,
+                                        securityCenterManager = container.securityCenterManager,
                                         onNavigate = navigateAny
                                     )
                                 }
@@ -736,7 +781,10 @@ fun PdaApp(
                                     OfflineMessageQueueScreen(container = container)
                                 }
                                 composable<PdaRoute.FocusMode> {
-                                    FocusModeScreen(container = container)
+                                    FocusModeScreen(
+                                        container = container,
+                                        onOpenSettings = { navigateAny(PdaRoute.Settings) }
+                                    )
                                 }
                                 composable<PdaRoute.DynamicPages> {
                                     DynamicPagesScreen(
@@ -767,6 +815,18 @@ fun PdaApp(
                                     ToolManagementScreen(
                                         aiMemoryRepo = container.aiAndMemoryRepository,
                                         onNavigate = navigateAny
+                                    )
+                                }
+                                composable<PdaRoute.SecurityCenter> {
+                                    SecurityCenterScreen(container = container)
+                                }
+                                composable<PdaRoute.ImageStudio> {
+                                    ImageStudioScreen(container = container)
+                                }
+                                composable<PdaRoute.ExamPlanner> {
+                                    ExamPlannerScreen(
+                                        container = container,
+                                        onOpenSettings = { navigateAny(PdaRoute.Settings) }
                                     )
                                 }
                             }

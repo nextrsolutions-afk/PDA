@@ -86,10 +86,12 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun FocusModeScreen(
     container: PdaAppContainer,
+    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val prefs by container.preferencesRepository.preferencesFlow.collectAsStateWithLifecycle(UserPreferences())
+    val attemptLogs by container.aiAndMemoryRepository.focusAttemptLogs.collectAsStateWithLifecycle(emptyList())
     val lifecycleOwner = LocalLifecycleOwner.current
     var dndTick by remember { mutableIntStateOf(0) }
 
@@ -104,11 +106,23 @@ fun FocusModeScreen(
     val hasDndAccess = remember(dndTick, prefs.focusModeActive) {
         container.focusModeManager.hasNotificationPolicyAccess()
     }
+    val hasUsageAccess = remember(dndTick, prefs.focusModeActive, prefs.focusBlockingFeatureEnabled) {
+        container.focusModeManager.hasUsageStatsAccess()
+    }
     var title by remember { mutableStateOf("Deep Focus") }
     var allowed by remember { mutableStateOf("Tasks, Notes, Offline Assistant") }
     var durationMinutes by remember { mutableStateOf("30") }
     var syncSystemDnd by remember { mutableStateOf(true) }
+    var blockedCsvDraft by remember(prefs.focusBlockedPackagesCsv) {
+        mutableStateOf(prefs.focusBlockedPackagesCsv)
+    }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(prefs.focusModeActive, prefs.focusBlockingFeatureEnabled, hasUsageAccess) {
+        if (prefs.focusModeActive && prefs.focusBlockingFeatureEnabled && hasUsageAccess) {
+            container.focusModeManager.ensureMonitoringIfActive()
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -138,9 +152,9 @@ fun FocusModeScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     PdaStatusChip(
                         label = if (hasDndAccess) "DND Access Granted" else "DND Access Not Granted",
@@ -153,6 +167,27 @@ fun FocusModeScreen(
                             onClick = { container.focusModeManager.openNotificationPolicySettings() }
                         )
                     }
+                    if (prefs.focusBlockingFeatureEnabled) {
+                        PdaStatusChip(
+                            label = if (hasUsageAccess) "Usage Access Granted" else "Usage Access Missing",
+                            containerColor = if (hasUsageAccess) LocalPdaColors.current.successContainer else LocalPdaColors.current.warningContainer,
+                            contentColor = if (hasUsageAccess) LocalPdaColors.current.success else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (prefs.focusModeActive) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PdaDestructiveButton(
+                        label = "Emergency Stop Focus Session",
+                        icon = Icons.Rounded.Stop,
+                        onClick = {
+                            scope.launch {
+                                val res = container.focusModeManager.stopFocusSession()
+                                statusMessage = res.message
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("emergency_stop_focus_button")
+                    )
                 }
                 statusMessage?.let { msg ->
                     Spacer(modifier = Modifier.height(8.dp))
@@ -180,7 +215,7 @@ fun FocusModeScreen(
                 OutlinedTextField(
                     value = allowed,
                     onValueChange = { allowed = it },
-                    label = { Text("Allowed Activities") },
+                    label = { Text("Allowed Activities (Whitelist Note)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -240,6 +275,164 @@ fun FocusModeScreen(
                         },
                         modifier = Modifier.fillMaxWidth().testTag("start_focus_button")
                     )
+                }
+            }
+        }
+
+        item(key = "focus_usage_monitoring") {
+            PdaCard {
+                PdaSectionHeader(
+                    title = "Optional App Distraction Monitoring",
+                    subtitle = if (prefs.focusBlockingFeatureEnabled) {
+                        "UsageStats foreground check during active Focus sessions (sends return-to-focus prompt notifications)"
+                    } else {
+                        "Disabled by default. Enable in Settings → Optional Features to monitor distraction apps."
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                if (!prefs.focusBlockingFeatureEnabled) {
+                    Text(
+                        text = "PDA keeps app monitoring OFF by default so no background UsageStats polling runs unless you turn it on.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdaSecondaryButton(
+                            label = "Enable Monitoring",
+                            onClick = {
+                                scope.launch {
+                                    container.preferencesRepository.updateFocusBlockingFeatureEnabled(true)
+                                    statusMessage = "Optional distraction monitoring enabled."
+                                }
+                            },
+                            modifier = Modifier.testTag("enable_focus_monitoring_button")
+                        )
+                        if (onOpenSettings != null) {
+                            OutlinedButton(onClick = onOpenSettings) {
+                                Text("Open Settings")
+                            }
+                        }
+                    }
+                } else {
+                    if (!hasUsageAccess) {
+                        PdaStatusChip(
+                            label = "Android Usage Access permission required for foreground check",
+                            containerColor = LocalPdaColors.current.warningContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        PdaPrimaryButton(
+                            label = "Grant Usage Access",
+                            onClick = { container.focusModeManager.openUsageAccessSettings() }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    Text(
+                        text = "Honest platform behavior: Android/Samsung One UI cannot hard-lock other apps without Accessibility or Device Admin. PDA uses UsageStats only during active sessions to log distraction launches and alert you to return.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Quick Add Preset Apps", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val presets = listOf(
+                            "Instagram" to "com.instagram.android",
+                            "YouTube" to "com.google.android.youtube",
+                            "TikTok" to "com.zhiliaoapp.musically",
+                            "Facebook" to "com.facebook.katana",
+                            "X" to "com.twitter.android"
+                        )
+                        val currentSet = com.example.core.focus.FocusModeManager.parseBlockedPackages(blockedCsvDraft)
+                        presets.forEach { (label, pkg) ->
+                            val selected = pkg in currentSet
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    val updated = currentSet.toMutableSet()
+                                    if (selected) updated.remove(pkg) else updated.add(pkg)
+                                    blockedCsvDraft = updated.joinToString(",")
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = blockedCsvDraft,
+                        onValueChange = { blockedCsvDraft = it },
+                        label = { Text("Distraction Package Names (comma-separated)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdaPrimaryButton(
+                            label = "Save Distraction List",
+                            onClick = {
+                                scope.launch {
+                                    container.preferencesRepository.updateFocusBlockedPackagesCsv(blockedCsvDraft)
+                                    statusMessage = "Updated distraction package list."
+                                }
+                            }
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    container.preferencesRepository.updateFocusBlockingFeatureEnabled(false)
+                                    statusMessage = "Optional distraction monitoring turned OFF."
+                                }
+                            }
+                        ) {
+                            Text("Turn Monitoring OFF")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (attemptLogs.isNotEmpty() || prefs.focusBlockingFeatureEnabled) {
+            item(key = "focus_attempt_logs") {
+                PdaCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PdaSectionHeader(
+                            title = "Focus Distraction Summary (${attemptLogs.size})",
+                            subtitle = "Recorded only during active sessions when Usage Access is granted",
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (attemptLogs.isNotEmpty()) {
+                            TextButton(
+                                onClick = { scope.launch { container.aiAndMemoryRepository.clearFocusAttemptLogs() } }
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                    if (attemptLogs.isEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "No distraction switches logged yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val formatter = DateTimeFormatter.ofPattern("MMM d, HH:mm")
+                        attemptLogs.take(12).forEach { log ->
+                            val timeStr = Instant.ofEpochMilli(log.timestampMillis)
+                                .atZone(ZoneId.systemDefault())
+                                .format(formatter)
+                            Text(
+                                text = "• $timeStr — ${log.appLabel} (${log.packageName}) [${log.sessionTitle}]",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                 }
             }
         }

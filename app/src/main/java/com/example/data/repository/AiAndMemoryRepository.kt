@@ -13,8 +13,12 @@ import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.DynamicPageRecordEntity
+import com.example.data.local.entity.ExamPlanEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
+import com.example.data.local.entity.FocusAttemptLogEntity
+import com.example.data.local.entity.GeneratedImageEntity
 import com.example.data.local.entity.KnowledgeDocumentEntity
+import com.example.data.local.entity.LocalModelEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.PermissionPolicyEntity
 import com.example.data.local.entity.PermissionTier
@@ -42,6 +46,10 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     val dynamicPages: Flow<List<DynamicPageEntity>> = dao.observeDynamicPages()
     val permissionPolicies: Flow<List<PermissionPolicyEntity>> = dao.observePermissionPolicies()
     val toolConfigs: Flow<List<ToolConfigEntity>> = dao.observeToolConfigs()
+    val localModels: Flow<List<LocalModelEntity>> = dao.observeLocalModels()
+    val generatedImages: Flow<List<GeneratedImageEntity>> = dao.observeGeneratedImages()
+    val focusAttemptLogs: Flow<List<FocusAttemptLogEntity>> = dao.observeFocusAttemptLogs()
+    val examPlans: Flow<List<ExamPlanEntity>> = dao.observeExamPlans()
 
     // Personal Memory (strictly separate from chat history)
     suspend fun getApprovedMemories(): List<MemoryEntity> = dao.getApprovedMemoriesSync()
@@ -273,6 +281,29 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         }
     }
 
+    suspend fun recordProviderSuccess(id: Long, latencyMs: Long) {
+        if (id > 0L) {
+            dao.recordProviderSuccessLatency(id, latencyMs.coerceAtLeast(0L))
+        }
+    }
+
+    suspend fun recordProviderFailure(id: Long, latencyMs: Long, errorMessage: String) {
+        if (id > 0L) {
+            dao.recordProviderFailure(
+                id = id,
+                latencyMs = latencyMs.coerceAtLeast(0L),
+                errorMessage = errorMessage.take(240),
+                errorAtMillis = System.currentTimeMillis()
+            )
+        }
+    }
+
+    suspend fun reorderAiProviders(orderedIds: List<Long>) {
+        orderedIds.forEachIndexed { index, id ->
+            dao.updateProviderPriorityOrder(id, (index + 1) * 10)
+        }
+    }
+
     suspend fun updateProviderTestResult(id: Long, status: String, message: String) {
         val existing = dao.getAiProviderById(id) ?: return
         dao.updateAiProvider(
@@ -445,4 +476,30 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
             )
         )
     }
+
+    // Local LLM Models
+    suspend fun getLocalModelsSync(): List<LocalModelEntity> = dao.getLocalModelsSync()
+    suspend fun getLocalModelById(id: String): LocalModelEntity? = dao.getLocalModelById(id)
+    suspend fun upsertLocalModel(model: LocalModelEntity) = dao.upsertLocalModel(model)
+    suspend fun selectLocalModelExclusive(id: String) = dao.selectLocalModelExclusive(id)
+    suspend fun deleteLocalModelById(id: String) = dao.deleteLocalModelById(id)
+
+    // Generated Images
+    suspend fun getGeneratedImagesSync(): List<GeneratedImageEntity> = dao.getGeneratedImagesSync()
+    suspend fun getGeneratedImageById(id: Long): GeneratedImageEntity? = dao.getGeneratedImageById(id)
+    suspend fun saveGeneratedImage(image: GeneratedImageEntity): Long = dao.insertGeneratedImage(image)
+    suspend fun updateGeneratedImage(image: GeneratedImageEntity) = dao.updateGeneratedImage(image)
+    suspend fun deleteGeneratedImage(id: Long) = dao.deleteGeneratedImageById(id)
+
+    // Focus Attempt Logs
+    suspend fun getFocusAttemptLogsSync(): List<FocusAttemptLogEntity> = dao.getFocusAttemptLogsSync()
+    suspend fun recordFocusAttempt(log: FocusAttemptLogEntity): Long = dao.insertFocusAttemptLog(log)
+    suspend fun clearFocusAttemptLogs() = dao.clearFocusAttemptLogs()
+
+    // Exam Plans
+    suspend fun getExamPlansSync(): List<ExamPlanEntity> = dao.getExamPlansSync()
+    suspend fun getExamPlanById(id: Long): ExamPlanEntity? = dao.getExamPlanById(id)
+    suspend fun saveExamPlan(plan: ExamPlanEntity): Long =
+        dao.upsertExamPlan(plan.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun deleteExamPlan(id: Long) = dao.deleteExamPlanById(id)
 }

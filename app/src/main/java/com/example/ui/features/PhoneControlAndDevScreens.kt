@@ -171,8 +171,8 @@ fun PhoneControlScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     PdaSectionHeader(
-                        title = "Hello PDA Wake Listener (Foreground Service)",
-                        subtitle = "Opt-in microphone service with persistent Stop notification",
+                        title = "Hey PDA / Hello PDA Wake Listener (Opt-In)",
+                        subtitle = "Foreground microphone service with persistent Stop button — NEVER auto-starts on boot or launch",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -186,9 +186,17 @@ fun PhoneControlScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Last heard: \"$wakePhrase\"", style = MaterialTheme.typography.bodySmall)
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                PdaSwitchRow(
+                    title = "Route \"Hey PDA\" / \"Hello PDA\" Commands",
+                    subtitle = "Send spoken wake commands directly into the Assistant",
+                    checked = prefs.voiceCommandRoutingEnabled,
+                    onCheckedChange = { enabled ->
+                        scope.launch { container.preferencesRepository.updateVoiceCommandRoutingEnabled(enabled) }
+                    }
+                )
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Language: ${prefs.language.label}. Note: Android SpeechRecognizer uses device speech services; download offline voice packs in OS Speech Settings for offline wake phrases.",
+                    text = "Language: ${prefs.language.label}. Android 15/16 & Samsung One UI note: background and lockscreen microphone capture can be paused or denied by OS privacy/battery policies — use the in-app mic button in Assistant as your reliable manual fallback.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -216,7 +224,7 @@ fun PhoneControlScreen(
                             onClick = {
                                 HelloPdaWakeService.stop(context)
                                 scope.launch { container.preferencesRepository.updateHelloPdaBackgroundEnabled(false) }
-                                actionFeedback = "Stopped Hello PDA Wake Listener."
+                                actionFeedback = "Stopped Hey/Hello PDA Wake Listener."
                             },
                             modifier = Modifier.testTag("stop_hello_pda_service_button")
                         )

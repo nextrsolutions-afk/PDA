@@ -19,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -116,6 +118,24 @@ fun ApiManagementScreen(
                         AssistChip(
                             onClick = {
                                 editorSeed = AiProviderConfigEntity(
+                                    name = "OpenAI / ChatGPT",
+                                    providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                                    baseUrl = "https://api.openai.com/v1",
+                                    endpointPath = "/chat/completions",
+                                    authMethod = AiAuthMethod.BEARER_TOKEN.name,
+                                    authHeaderName = "Authorization",
+                                    modelName = "gpt-4o-mini",
+                                    responseJsonPath = "choices[0].message.content"
+                                )
+                                showEditor = true
+                            },
+                            label = { Text("OpenAI / ChatGPT") },
+                            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("preset_openai")
+                        )
+                        AssistChip(
+                            onClick = {
+                                editorSeed = AiProviderConfigEntity(
                                     name = "Google Gemini REST",
                                     providerType = AiProviderKind.GEMINI_REST.name,
                                     baseUrl = "https://generativelanguage.googleapis.com/v1beta",
@@ -134,20 +154,38 @@ fun ApiManagementScreen(
                         AssistChip(
                             onClick = {
                                 editorSeed = AiProviderConfigEntity(
-                                    name = "OpenAI API",
-                                    providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
-                                    baseUrl = "https://api.openai.com/v1",
+                                    name = "Anthropic Claude",
+                                    providerType = AiProviderKind.ANTHROPIC_CLAUDE.name,
+                                    baseUrl = "https://api.anthropic.com",
+                                    endpointPath = "/v1/messages",
+                                    authMethod = AiAuthMethod.API_KEY_HEADER.name,
+                                    authHeaderName = "x-api-key",
+                                    modelName = "claude-sonnet-4-20250514",
+                                    responseJsonPath = "content[0].text"
+                                )
+                                showEditor = true
+                            },
+                            label = { Text("Anthropic Claude") },
+                            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("preset_claude")
+                        )
+                        AssistChip(
+                            onClick = {
+                                editorSeed = AiProviderConfigEntity(
+                                    name = "DeepSeek API",
+                                    providerType = AiProviderKind.DEEPSEEK.name,
+                                    baseUrl = "https://api.deepseek.com/v1",
                                     endpointPath = "/chat/completions",
                                     authMethod = AiAuthMethod.BEARER_TOKEN.name,
                                     authHeaderName = "Authorization",
-                                    modelName = "gpt-4o-mini",
+                                    modelName = "deepseek-chat",
                                     responseJsonPath = "choices[0].message.content"
                                 )
                                 showEditor = true
                             },
-                            label = { Text("OpenAI Compatible") },
+                            label = { Text("DeepSeek") },
                             leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("preset_openai")
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("preset_deepseek")
                         )
                         AssistChip(
                             onClick = {
@@ -183,8 +221,8 @@ fun ApiManagementScreen(
                 item(key = "routing_card") {
                     PdaCard {
                         PdaSectionHeader(
-                            title = "Workload Model Routing",
-                            subtitle = "Choose which enabled provider handles each PDA task"
+                            title = "Workload Routing & Fallback Chain",
+                            subtitle = "Assign primary per task and build an ordered multi-step fallback chain"
                         )
                         Spacer(modifier = Modifier.height(PdaSpacing.xs))
                         val routingOptions = remember(enabledProviders) {
@@ -195,6 +233,12 @@ fun ApiManagementScreen(
                             selectedId = routing.chatProviderId,
                             options = routingOptions,
                             onSelect = { viewModel.updateModelRouting(routing.copy(chatProviderId = it)) }
+                        )
+                        RoutingDropdown(
+                            label = "Complex Reasoning",
+                            selectedId = routing.reasoningProviderId,
+                            options = routingOptions,
+                            onSelect = { viewModel.updateModelRouting(routing.copy(reasoningProviderId = it)) }
                         )
                         RoutingDropdown(
                             label = "Research & Documents",
@@ -209,17 +253,39 @@ fun ApiManagementScreen(
                             onSelect = { viewModel.updateModelRouting(routing.copy(summaryProviderId = it)) }
                         )
                         RoutingDropdown(
-                            label = "Complex Reasoning",
-                            selectedId = routing.reasoningProviderId,
+                            label = "Vision & Multimodal",
+                            selectedId = routing.multimodalProviderId,
                             options = routingOptions,
-                            onSelect = { viewModel.updateModelRouting(routing.copy(reasoningProviderId = it)) }
+                            onSelect = { viewModel.updateModelRouting(routing.copy(multimodalProviderId = it)) }
                         )
                         RoutingDropdown(
-                            label = "Fallback Provider",
+                            label = "First Fallback Provider",
                             selectedId = routing.fallbackProviderId,
                             options = routingOptions,
                             onSelect = { viewModel.updateModelRouting(routing.copy(fallbackProviderId = it)) }
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Ordered Multi-Step Fallback Chain (tap in desired fallback order; Local AI acts as final offline fallback when ON in Offline AI Settings):",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            enabledProviders.forEach { p ->
+                                val orderIdx = routing.fallbackProviderIds.indexOf(p.id)
+                                val labelText = if (orderIdx >= 0) "${orderIdx + 1}. ${p.name}" else p.name
+                                FilterChip(
+                                    selected = orderIdx >= 0,
+                                    onClick = { viewModel.toggleFallbackChainMember(p.id) },
+                                    label = { Text(labelText) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -284,16 +350,18 @@ fun ApiManagementScreen(
                             }
                         )
                         Text(
-                            text = "Key: $maskedKey • $limitText",
+                            text = "Key: $maskedKey • $limitText" +
+                                (if (provider.lastLatencyMs > 0) " • ${provider.lastLatencyMs}ms" else "") +
+                                (if (provider.errorCount > 0) " • ${provider.errorCount} err" else ""),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (provider.lastTestMessage.isNotBlank()) {
+                    if (provider.lastTestMessage.isNotBlank() || provider.lastErrorMessage.isNotBlank()) {
                         Text(
-                            text = provider.lastTestMessage,
+                            text = provider.lastErrorMessage.ifBlank { provider.lastTestMessage },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (provider.lastErrorMessage.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
@@ -369,6 +437,18 @@ fun ApiManagementScreen(
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text(" Set Default")
                             }
+                        }
+                        IconButton(
+                            onClick = { viewModel.moveProviderPriority(provider.id, -1) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move ${provider.name} higher priority")
+                        }
+                        IconButton(
+                            onClick = { viewModel.moveProviderPriority(provider.id, 1) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move ${provider.name} lower priority")
                         }
                         IconButton(
                             onClick = {
@@ -527,6 +607,7 @@ private fun ProviderEditorDialog(
     var isDefault by remember(initial) { mutableStateOf(initial?.isDefault ?: false) }
 
     val urlValid = kind == AiProviderKind.FIREBASE_GEMINI ||
+        kind == AiProviderKind.LOCAL_LLM ||
         baseUrl.startsWith("https://", ignoreCase = true) ||
         baseUrl.startsWith("http://localhost", ignoreCase = true) ||
         baseUrl.startsWith("http://127.0.0.1", ignoreCase = true)
@@ -566,6 +647,30 @@ private fun ProviderEditorDialog(
                                             authHeaderName = "x-goog-api-key"
                                             responseJsonPath = "candidates[0].content.parts[0].text"
                                         }
+                                        AiProviderKind.ANTHROPIC_CLAUDE -> {
+                                            baseUrl = "https://api.anthropic.com"
+                                            endpointPath = "/v1/messages"
+                                            modelName = "claude-sonnet-4-20250514"
+                                            authMethod = AiAuthMethod.API_KEY_HEADER
+                                            authHeaderName = "x-api-key"
+                                            responseJsonPath = "content[0].text"
+                                        }
+                                        AiProviderKind.DEEPSEEK -> {
+                                            baseUrl = "https://api.deepseek.com/v1"
+                                            endpointPath = "/chat/completions"
+                                            modelName = "deepseek-chat"
+                                            authMethod = AiAuthMethod.BEARER_TOKEN
+                                            authHeaderName = "Authorization"
+                                            responseJsonPath = "choices[0].message.content"
+                                        }
+                                        AiProviderKind.LOCAL_LLM -> {
+                                            baseUrl = "local://litert-lm"
+                                            endpointPath = ""
+                                            modelName = "gemma-local"
+                                            authMethod = AiAuthMethod.NONE
+                                            authHeaderName = ""
+                                            responseJsonPath = ""
+                                        }
                                         AiProviderKind.CUSTOM_REST -> {
                                             baseUrl = "https://your-gateway.example.com"
                                             endpointPath = "/v1/generate"
@@ -602,7 +707,7 @@ private fun ProviderEditorDialog(
                     modifier = Modifier.fillMaxWidth().testTag("provider_model_input")
                 )
 
-                if (kind != AiProviderKind.FIREBASE_GEMINI) {
+                if (kind != AiProviderKind.FIREBASE_GEMINI && kind != AiProviderKind.LOCAL_LLM) {
                     OutlinedTextField(
                         value = baseUrl,
                         onValueChange = { baseUrl = it },

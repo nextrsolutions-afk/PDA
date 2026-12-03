@@ -85,7 +85,9 @@ data class ModelRoutingConfig(
     val researchProviderId: Long = 0L,
     val summaryProviderId: Long = 0L,
     val reasoningProviderId: Long = 0L,
-    val fallbackProviderId: Long = 0L
+    val multimodalProviderId: Long = 0L,
+    val fallbackProviderId: Long = 0L,
+    val fallbackProviderIds: List<Long> = emptyList()
 )
 
 enum class DashboardWidgetId(
@@ -153,7 +155,15 @@ data class UserPreferences(
     val focusModeAllowedActivities: String = "Tasks, Notes, Offline Assistant",
     val focusModePreviousInterruptionFilter: Int = -1,
     val helloPdaBackgroundEnabled: Boolean = false,
+    val voiceCommandRoutingEnabled: Boolean = true,
+    val localAiEnabled: Boolean = false,
     val selectedLocalAiModelId: String = "",
+    val focusBlockingFeatureEnabled: Boolean = false,
+    val focusBlockedPackagesCsv: String = "com.instagram.android,com.zhiliaoapp.musically,com.google.android.youtube",
+    val examPlannerEnabled: Boolean = false,
+    val imageProviderKind: String = "OPENAI",
+    val imageBaseUrl: String = "https://api.openai.com/v1",
+    val imageModelName: String = "gpt-image-1",
     val dashboardWidgets: List<DashboardWidgetConfig> = defaultDashboardWidgets()
 ) {
     fun isExternalAiPermitted(): Boolean =
@@ -224,7 +234,15 @@ class UserPreferencesRepository(context: Context) {
         val FOCUS_MODE_ALLOWED = stringPreferencesKey("focus_mode_allowed")
         val FOCUS_MODE_PREV_FILTER = androidx.datastore.preferences.core.intPreferencesKey("focus_mode_prev_filter")
         val HELLO_PDA_BG_ENABLED = booleanPreferencesKey("hello_pda_bg_enabled")
+        val VOICE_COMMAND_ROUTING = booleanPreferencesKey("voice_command_routing")
+        val LOCAL_AI_ENABLED = booleanPreferencesKey("local_ai_enabled")
         val SELECTED_LOCAL_MODEL_ID = stringPreferencesKey("selected_local_model_id")
+        val FOCUS_BLOCKING_FEATURE = booleanPreferencesKey("focus_blocking_feature")
+        val FOCUS_BLOCKED_PACKAGES = stringPreferencesKey("focus_blocked_packages")
+        val EXAM_PLANNER_ENABLED = booleanPreferencesKey("exam_planner_enabled")
+        val IMAGE_PROVIDER_KIND = stringPreferencesKey("image_provider_kind")
+        val IMAGE_BASE_URL = stringPreferencesKey("image_base_url")
+        val IMAGE_MODEL_NAME = stringPreferencesKey("image_model_name")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { prefs ->
@@ -287,7 +305,16 @@ class UserPreferencesRepository(context: Context) {
             focusModeAllowedActivities = prefs[Keys.FOCUS_MODE_ALLOWED] ?: "Tasks, Notes, Offline Assistant",
             focusModePreviousInterruptionFilter = prefs[Keys.FOCUS_MODE_PREV_FILTER] ?: -1,
             helloPdaBackgroundEnabled = prefs[Keys.HELLO_PDA_BG_ENABLED] ?: false,
+            voiceCommandRoutingEnabled = prefs[Keys.VOICE_COMMAND_ROUTING] ?: true,
+            localAiEnabled = prefs[Keys.LOCAL_AI_ENABLED] ?: false,
             selectedLocalAiModelId = prefs[Keys.SELECTED_LOCAL_MODEL_ID] ?: "",
+            focusBlockingFeatureEnabled = prefs[Keys.FOCUS_BLOCKING_FEATURE] ?: false,
+            focusBlockedPackagesCsv = prefs[Keys.FOCUS_BLOCKED_PACKAGES]
+                ?: "com.instagram.android,com.zhiliaoapp.musically,com.google.android.youtube",
+            examPlannerEnabled = prefs[Keys.EXAM_PLANNER_ENABLED] ?: false,
+            imageProviderKind = prefs[Keys.IMAGE_PROVIDER_KIND] ?: "OPENAI",
+            imageBaseUrl = prefs[Keys.IMAGE_BASE_URL] ?: "https://api.openai.com/v1",
+            imageModelName = prefs[Keys.IMAGE_MODEL_NAME] ?: "gpt-image-1",
             dashboardWidgets = parsedWidgets
         )
     }
@@ -335,12 +362,40 @@ class UserPreferencesRepository(context: Context) {
         dataStore.edit { it[Keys.HELLO_PDA_BG_ENABLED] = enabled }
     }
 
+    suspend fun updateVoiceCommandRoutingEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.VOICE_COMMAND_ROUTING] = enabled }
+    }
+
     suspend fun updateOfflineModeEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.OFFLINE_MODE_ENABLED] = enabled }
     }
 
+    suspend fun updateLocalAiEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.LOCAL_AI_ENABLED] = enabled }
+    }
+
     suspend fun updateSelectedLocalAiModelId(modelId: String) {
         dataStore.edit { it[Keys.SELECTED_LOCAL_MODEL_ID] = modelId }
+    }
+
+    suspend fun updateFocusBlockingFeatureEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.FOCUS_BLOCKING_FEATURE] = enabled }
+    }
+
+    suspend fun updateFocusBlockedPackagesCsv(csv: String) {
+        dataStore.edit { it[Keys.FOCUS_BLOCKED_PACKAGES] = csv.trim() }
+    }
+
+    suspend fun updateExamPlannerEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.EXAM_PLANNER_ENABLED] = enabled }
+    }
+
+    suspend fun updateImageStudioConfig(providerKind: String, baseUrl: String, modelName: String) {
+        dataStore.edit {
+            it[Keys.IMAGE_PROVIDER_KIND] = providerKind.trim()
+            it[Keys.IMAGE_BASE_URL] = baseUrl.trim().trimEnd('/')
+            it[Keys.IMAGE_MODEL_NAME] = modelName.trim()
+        }
     }
 
     suspend fun startFocusSession(

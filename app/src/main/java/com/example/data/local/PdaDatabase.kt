@@ -17,9 +17,12 @@ import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.DynamicPageRecordEntity
+import com.example.data.local.entity.ExamPlanEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.FinanceBudgetEntity
 import com.example.data.local.entity.FinanceTransactionEntity
+import com.example.data.local.entity.FocusAttemptLogEntity
+import com.example.data.local.entity.GeneratedImageEntity
 import com.example.data.local.entity.GoalEntity
 import com.example.data.local.entity.GoalMilestoneEntity
 import com.example.data.local.entity.HabitEntity
@@ -29,6 +32,7 @@ import com.example.data.local.entity.LearningChapterEntity
 import com.example.data.local.entity.LearningPracticeItemEntity
 import com.example.data.local.entity.LearningSessionEntity
 import com.example.data.local.entity.LearningSubjectEntity
+import com.example.data.local.entity.LocalModelEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.PermissionPolicyEntity
@@ -79,9 +83,13 @@ import com.example.data.local.entity.ToolConfigEntity
         DynamicPageEntity::class,
         DynamicPageRecordEntity::class,
         PermissionPolicyEntity::class,
-        ToolConfigEntity::class
+        ToolConfigEntity::class,
+        LocalModelEntity::class,
+        GeneratedImageEntity::class,
+        FocusAttemptLogEntity::class,
+        ExamPlanEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class PdaDatabase : RoomDatabase() {
@@ -357,6 +365,86 @@ abstract class PdaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `ai_provider_configs` ADD COLUMN `priorityOrder` INTEGER NOT NULL DEFAULT 100")
+                db.execSQL("ALTER TABLE `ai_provider_configs` ADD COLUMN `errorCount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `ai_provider_configs` ADD COLUMN `lastLatencyMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `ai_provider_configs` ADD COLUMN `lastErrorMessage` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_provider_configs` ADD COLUMN `lastErrorAtMillis` INTEGER DEFAULT NULL")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_llm_models` (
+                        `id` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `format` TEXT NOT NULL,
+                        `downloadUrl` TEXT NOT NULL,
+                        `sha256Expected` TEXT NOT NULL,
+                        `sha256Actual` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `minRamGb` INTEGER NOT NULL,
+                        `localFilePath` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `isSelected` INTEGER NOT NULL,
+                        `installedAtMillis` INTEGER,
+                        `lastError` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `generated_images` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `prompt` TEXT NOT NULL,
+                        `negativePrompt` TEXT NOT NULL,
+                        `providerKind` TEXT NOT NULL,
+                        `modelName` TEXT NOT NULL,
+                        `width` INTEGER NOT NULL,
+                        `height` INTEGER NOT NULL,
+                        `localFilePath` TEXT NOT NULL,
+                        `visionAnalysis` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `focus_attempt_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sessionTitle` TEXT NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `appLabel` TEXT NOT NULL,
+                        `actionTaken` TEXT NOT NULL,
+                        `timestampMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `exam_plans` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `subjectId` INTEGER,
+                        `examEpochDay` INTEGER NOT NULL,
+                        `totalChapters` INTEGER NOT NULL,
+                        `preparedChapters` INTEGER NOT NULL,
+                        `dailyStudyMinutes` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `aiTimetableJson` TEXT NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PdaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -364,7 +452,7 @@ abstract class PdaDatabase : RoomDatabase() {
                     PdaDatabase::class.java,
                     "pda_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

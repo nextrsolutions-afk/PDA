@@ -103,6 +103,7 @@ class VoiceController(context: Context) {
     fun startListening(
         language: AssistantLanguage,
         wakePhraseOnly: Boolean = false,
+        preferOffline: Boolean = false,
         onError: ((String) -> Unit)? = null,
         onFinalTranscript: (String) -> Unit
     ) {
@@ -189,10 +190,9 @@ class VoiceController(context: Context) {
                             _lastFinalTranscript.value = text
                             if (wakePhraseMode) {
                                 val normalized = text.lowercase()
-                                if (normalized.contains("hello pda") || normalized.contains("hey pda")) {
+                                if (normalized.contains("hello pda") || normalized.contains("hey pda") || normalized.contains("hi pda")) {
                                     val stripped = text
-                                        .replace(Regex("(?i)hello\\s+pda[,\\s]*"), "")
-                                        .replace(Regex("(?i)hey\\s+pda[,\\s]*"), "")
+                                        .replace(Regex("(?i)(hello|hey|hi)\\s+pda[,:\\s]*"), "")
                                         .trim()
                                     if (stripped.isNotEmpty()) {
                                         activeCallback?.invoke(stripped)
@@ -200,12 +200,13 @@ class VoiceController(context: Context) {
                                         startListening(
                                             language = currentLanguage,
                                             wakePhraseOnly = false,
+                                            preferOffline = preferOffline,
                                             onError = activeErrorCallback,
                                             onFinalTranscript = onFinalTranscript
                                         )
                                     }
                                 } else {
-                                    val msg = "Say \"Hello PDA\" followed by your request."
+                                    val msg = "Say \"Hey PDA\" or \"Hello PDA\" followed by your request."
                                     _voiceError.value = msg
                                     activeErrorCallback?.invoke(msg)
                                 }
@@ -237,6 +238,9 @@ class VoiceController(context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                if (preferOffline) {
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                }
             }
             speechRecognizer?.startListening(intent)
         }.onFailure { e ->

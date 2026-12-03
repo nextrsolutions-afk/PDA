@@ -706,8 +706,24 @@ class KnowledgeAndSettingsViewModel(
         viewModelScope.launch { preferencesRepo.updateHelloPdaBackgroundEnabled(enabled) }
     }
 
+    fun updateVoiceCommandRoutingEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.updateVoiceCommandRoutingEnabled(enabled) }
+    }
+
     fun updateOfflineMode(enabled: Boolean) {
         viewModelScope.launch { preferencesRepo.updateOfflineModeEnabled(enabled) }
+    }
+
+    fun updateLocalAiEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.updateLocalAiEnabled(enabled) }
+    }
+
+    fun updateFocusBlockingFeatureEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.updateFocusBlockingFeatureEnabled(enabled) }
+    }
+
+    fun updateExamPlannerEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.updateExamPlannerEnabled(enabled) }
     }
 
     fun updateNotificationsEnabled(enabled: Boolean) {

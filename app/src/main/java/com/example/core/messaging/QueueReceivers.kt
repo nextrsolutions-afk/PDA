@@ -95,23 +95,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     keystoreCrypto = KeystoreCryptoManager(context)
                 )
                 queueManager.recoverPendingAfterRestart(staleProcessingAgeMs = 0L)
-
-                val prefs = prefsRepo.preferencesFlow.first()
-                if (prefs.helloPdaBackgroundEnabled &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                ) {
-                    if (Build.VERSION.SDK_INT >= 35) {
-                        HelloPdaBus.updateRunning(
-                            false,
-                            "Android 15+ restricts microphone services on boot; tap Start Listener when ready"
-                        )
-                    } else {
-                        runCatching { HelloPdaWakeService.start(context) }
-                            .onFailure {
-                                HelloPdaBus.updateRunning(false, "Tap Start Listener to resume after reboot")
-                            }
-                    }
-                }
+                HelloPdaBus.updateRunning(
+                    false,
+                    "Opt-in only: microphone never auto-starts on boot. Tap Start Listener in Phone Control when ready."
+                )
             } finally {
                 pendingResult.finish()
             }

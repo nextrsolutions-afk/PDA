@@ -98,9 +98,12 @@ data class ActionAuditEntity(
 )
 
 enum class AiProviderKind(val label: String) {
-    FIREBASE_GEMINI("Firebase AI Logic (Gemini)"),
+    OPENAI_COMPATIBLE("OpenAI / ChatGPT API"),
     GEMINI_REST("Google Gemini REST (API Key)"),
-    OPENAI_COMPATIBLE("OpenAI / Compatible API"),
+    FIREBASE_GEMINI("Firebase AI Logic (Gemini)"),
+    ANTHROPIC_CLAUDE("Anthropic Claude API"),
+    DEEPSEEK("DeepSeek API"),
+    LOCAL_LLM("Local On-Device LLM"),
     CUSTOM_REST("Custom REST Endpoint")
 }
 
@@ -116,6 +119,8 @@ enum class AiRequestFormat(val label: String) {
     FIREBASE_AI_LOGIC("Firebase AI Logic SDK"),
     GEMINI_GENERATE_CONTENT("Gemini generateContent"),
     OPENAI_CHAT("OpenAI Chat Completions"),
+    ANTHROPIC_MESSAGES("Anthropic Messages API"),
+    LOCAL_LITERT_LM("LiteRT-LM On-Device"),
     CUSTOM_JSON_TEMPLATE("Custom JSON Template")
 }
 
@@ -146,7 +151,12 @@ data class AiProviderConfigEntity(
     val enabled: Boolean = true,
     val isDefault: Boolean = false,
     val apiKeySlot: String = "",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val priorityOrder: Int = 100,
+    val errorCount: Int = 0,
+    val lastLatencyMs: Long = 0L,
+    val lastErrorMessage: String = "",
+    val lastErrorAtMillis: Long? = null
 )
 
 enum class AutomationTriggerType(val label: String) {
@@ -390,3 +400,65 @@ data class ToolConfigEntity(
     val lastStatus: String = "NEVER",
     val lastError: String = ""
 )
+
+@Serializable
+@Entity(tableName = "local_llm_models")
+data class LocalModelEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val fileName: String,
+    val format: String = "LITERTLM",
+    val downloadUrl: String = "",
+    val sha256Expected: String = "",
+    val sha256Actual: String = "",
+    val sizeBytes: Long = 0L,
+    val minRamGb: Int = 4,
+    val localFilePath: String = "",
+    val status: String = "NOT_INSTALLED",
+    val isSelected: Boolean = false,
+    val installedAtMillis: Long? = null,
+    val lastError: String = ""
+)
+
+@Serializable
+@Entity(tableName = "generated_images")
+data class GeneratedImageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val prompt: String,
+    val negativePrompt: String = "",
+    val providerKind: String,
+    val modelName: String,
+    val width: Int = 1024,
+    val height: Int = 1024,
+    val localFilePath: String,
+    val visionAnalysis: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(tableName = "focus_attempt_logs")
+data class FocusAttemptLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionTitle: String,
+    val packageName: String,
+    val appLabel: String,
+    val actionTaken: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(tableName = "exam_plans")
+data class ExamPlanEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val subjectId: Long? = null,
+    val examEpochDay: Long,
+    val totalChapters: Int = 0,
+    val preparedChapters: Int = 0,
+    val dailyStudyMinutes: Int = 90,
+    val notes: String = "",
+    val aiTimetableJson: String = "[]",
+    val isActive: Boolean = true,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+

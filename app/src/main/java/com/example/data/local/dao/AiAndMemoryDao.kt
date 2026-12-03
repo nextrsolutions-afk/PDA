@@ -13,8 +13,12 @@ import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.DynamicPageRecordEntity
+import com.example.data.local.entity.ExamPlanEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
+import com.example.data.local.entity.FocusAttemptLogEntity
+import com.example.data.local.entity.GeneratedImageEntity
 import com.example.data.local.entity.KnowledgeDocumentEntity
+import com.example.data.local.entity.LocalModelEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.PermissionPolicyEntity
 import com.example.data.local.entity.PrivacyAccessLogEntity
@@ -135,10 +139,10 @@ interface AiAndMemoryDao {
     suspend fun clearAuditLogs()
 
     // AI Provider Configs
-    @Query("SELECT * FROM ai_provider_configs ORDER BY isDefault DESC, id ASC")
+    @Query("SELECT * FROM ai_provider_configs ORDER BY isDefault DESC, priorityOrder ASC, id ASC")
     fun observeAiProviders(): Flow<List<AiProviderConfigEntity>>
 
-    @Query("SELECT * FROM ai_provider_configs ORDER BY isDefault DESC, id ASC")
+    @Query("SELECT * FROM ai_provider_configs ORDER BY isDefault DESC, priorityOrder ASC, id ASC")
     suspend fun getAiProvidersSync(): List<AiProviderConfigEntity>
 
     @Query("SELECT * FROM ai_provider_configs WHERE id = :id LIMIT 1")
@@ -153,6 +157,9 @@ interface AiAndMemoryDao {
     @Query("UPDATE ai_provider_configs SET isDefault = 0")
     suspend fun clearDefaultAiProvider()
 
+    @Query("UPDATE ai_provider_configs SET priorityOrder = :priorityOrder WHERE id = :id")
+    suspend fun updateProviderPriorityOrder(id: Long, priorityOrder: Int)
+
     @Query(
         "UPDATE ai_provider_configs " +
             "SET requestsToday = CASE WHEN lastResetEpochDay = :today THEN requestsToday + 1 ELSE 1 END, " +
@@ -160,6 +167,16 @@ interface AiAndMemoryDao {
             "WHERE id = :id"
     )
     suspend fun incrementProviderUsageAtomic(id: Long, today: Long)
+
+    @Query("UPDATE ai_provider_configs SET lastLatencyMs = :latencyMs WHERE id = :id")
+    suspend fun recordProviderSuccessLatency(id: Long, latencyMs: Long)
+
+    @Query(
+        "UPDATE ai_provider_configs " +
+            "SET errorCount = errorCount + 1, lastLatencyMs = :latencyMs, lastErrorMessage = :errorMessage, lastErrorAtMillis = :errorAtMillis " +
+            "WHERE id = :id"
+    )
+    suspend fun recordProviderFailure(id: Long, latencyMs: Long, errorMessage: String, errorAtMillis: Long)
 
     @Query("DELETE FROM ai_provider_configs WHERE id = :id")
     suspend fun deleteAiProviderById(id: Long)
@@ -321,4 +338,72 @@ interface AiAndMemoryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertToolConfig(config: ToolConfigEntity)
+
+    // Local LLM Models
+    @Query("SELECT * FROM local_llm_models ORDER BY isSelected DESC, minRamGb ASC, displayName ASC")
+    fun observeLocalModels(): Flow<List<LocalModelEntity>>
+
+    @Query("SELECT * FROM local_llm_models ORDER BY isSelected DESC, minRamGb ASC, displayName ASC")
+    suspend fun getLocalModelsSync(): List<LocalModelEntity>
+
+    @Query("SELECT * FROM local_llm_models WHERE id = :id LIMIT 1")
+    suspend fun getLocalModelById(id: String): LocalModelEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalModel(model: LocalModelEntity)
+
+    @Query("UPDATE local_llm_models SET isSelected = CASE WHEN id = :id THEN 1 ELSE 0 END")
+    suspend fun selectLocalModelExclusive(id: String)
+
+    @Query("DELETE FROM local_llm_models WHERE id = :id")
+    suspend fun deleteLocalModelById(id: String)
+
+    // Generated Images (Image Studio)
+    @Query("SELECT * FROM generated_images ORDER BY createdAtMillis DESC")
+    fun observeGeneratedImages(): Flow<List<GeneratedImageEntity>>
+
+    @Query("SELECT * FROM generated_images ORDER BY createdAtMillis DESC")
+    suspend fun getGeneratedImagesSync(): List<GeneratedImageEntity>
+
+    @Query("SELECT * FROM generated_images WHERE id = :id LIMIT 1")
+    suspend fun getGeneratedImageById(id: Long): GeneratedImageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGeneratedImage(image: GeneratedImageEntity): Long
+
+    @Update
+    suspend fun updateGeneratedImage(image: GeneratedImageEntity)
+
+    @Query("DELETE FROM generated_images WHERE id = :id")
+    suspend fun deleteGeneratedImageById(id: Long)
+
+    // Focus Attempt Logs
+    @Query("SELECT * FROM focus_attempt_logs ORDER BY timestampMillis DESC LIMIT 200")
+    fun observeFocusAttemptLogs(): Flow<List<FocusAttemptLogEntity>>
+
+    @Query("SELECT * FROM focus_attempt_logs ORDER BY timestampMillis DESC LIMIT 200")
+    suspend fun getFocusAttemptLogsSync(): List<FocusAttemptLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFocusAttemptLog(log: FocusAttemptLogEntity): Long
+
+    @Query("DELETE FROM focus_attempt_logs")
+    suspend fun clearFocusAttemptLogs()
+
+    // Exam Plans
+    @Query("SELECT * FROM exam_plans ORDER BY isActive DESC, examEpochDay ASC, updatedAtMillis DESC")
+    fun observeExamPlans(): Flow<List<ExamPlanEntity>>
+
+    @Query("SELECT * FROM exam_plans ORDER BY isActive DESC, examEpochDay ASC, updatedAtMillis DESC")
+    suspend fun getExamPlansSync(): List<ExamPlanEntity>
+
+    @Query("SELECT * FROM exam_plans WHERE id = :id LIMIT 1")
+    suspend fun getExamPlanById(id: Long): ExamPlanEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExamPlan(plan: ExamPlanEntity): Long
+
+    @Query("DELETE FROM exam_plans WHERE id = :id")
+    suspend fun deleteExamPlanById(id: Long)
 }
+

@@ -136,37 +136,26 @@ object OfflineCapabilityInspector {
 
         val candidates = listOf(
             LocalAiModelOption(
-                id = "qwen2_5_0_5b_q4",
-                name = "Qwen 2.5 0.5B Instruct (Q4_K_M)",
-                sizeMb = 420,
-                minRamMb = 3072,
-                minStorageMb = 900,
-                description = "Ultra-light offline chat & summaries for mobile CPUs (~8–15 tok/s).",
-                downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF",
-                compatible = isArm64 && totalRamMb >= 3072 && availableStorageMb >= 900,
-                compatibilityReason = buildReason(isArm64, totalRamMb, 3072, availableStorageMb, 900)
-            ),
-            LocalAiModelOption(
-                id = "gemma_3_1b_q4",
-                name = "Gemma 3 1B Instruct (Q4_K_M)",
-                sizeMb = 820,
+                id = "gemma3_1b_it_litertlm",
+                name = "Gemma 3 1B IT (int4 .litertlm)",
+                sizeMb = 550,
                 minRamMb = 4096,
-                minStorageMb = 1600,
-                description = "Balanced reasoning and drafting; requires 4+ GB RAM and ~1.6 GB free space.",
+                minStorageMb = 1400,
+                description = "Compact instruction model formatted for Android LiteRT-LM.",
                 downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT",
-                compatible = isArm64 && totalRamMb >= 4096 && availableStorageMb >= 1600,
-                compatibilityReason = buildReason(isArm64, totalRamMb, 4096, availableStorageMb, 1600)
+                compatible = isArm64 && totalRamMb >= 4096 && availableStorageMb >= 1400,
+                compatibilityReason = buildReason(isArm64, totalRamMb, 4096, availableStorageMb, 1400)
             ),
             LocalAiModelOption(
-                id = "llama_3_2_3b_q4",
-                name = "Llama 3.2 3B Instruct (Q4_K_M)",
-                sizeMb = 2050,
-                minRamMb = 6144,
-                minStorageMb = 3500,
-                description = "Higher quality assistant responses; heavy memory and battery usage on mid-range phones.",
-                downloadUrl = "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF",
-                compatible = isArm64 && totalRamMb >= 6144 && availableStorageMb >= 3500,
-                compatibilityReason = buildReason(isArm64, totalRamMb, 6144, availableStorageMb, 3500)
+                id = "qwen2_5_1_5b_litertlm",
+                name = "Qwen 2.5 1.5B Instruct (int8 .litertlm)",
+                sizeMb = 1550,
+                minRamMb = 4096,
+                minStorageMb = 2500,
+                description = "General reasoning LiteRT-LM bundle; requires ~2.5 GB free space.",
+                downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct",
+                compatible = isArm64 && totalRamMb >= 4096 && availableStorageMb >= 2500,
+                compatibilityReason = buildReason(isArm64, totalRamMb, 4096, availableStorageMb, 2500)
             )
         )
 

@@ -2,16 +2,16 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.fragment.app.FragmentActivity
 import com.example.core.ai.configureAppCheck
 import com.example.core.integrations.OAuthCallbackBus
 import com.example.core.voice.HelloPdaWakeService
 import com.example.ui.PdaApp
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val wakeCommandState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {

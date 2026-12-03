@@ -4,8 +4,10 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
 import com.example.core.security.KeystoreCryptoManager
+import com.example.data.local.entity.AiAuthMethod
 import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AiProviderKind
+import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.preferences.AssistantLanguage
 import com.example.data.preferences.UserPreferences
@@ -27,6 +29,7 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -548,12 +551,17 @@ class AiRouter(
     private val preferencesRepo: UserPreferencesRepository,
     private val keystoreCrypto: KeystoreCryptoManager,
     private val firebaseAdapter: FirebaseGeminiAiProvider = FirebaseGeminiAiProvider(),
-    private val adapters: List<AiProviderAdapter> = listOf(
-        firebaseAdapter,
-        GeminiRestAdapter(),
-        OpenAiCompatibleAdapter(),
-        CustomRestAdapter()
-    )
+    private val localInferenceGateway: LocalInferenceGateway? = null,
+    private val adapters: List<AiProviderAdapter> = buildList {
+        add(firebaseAdapter)
+        add(GeminiRestAdapter())
+        add(OpenAiCompatibleAdapter())
+        add(AnthropicClaudeAdapter())
+        add(CustomRestAdapter())
+        if (localInferenceGateway != null) {
+            add(LocalLlmAiAdapter(localInferenceGateway))
+        }
+    }
 ) : AiProvider {
 
     override val providerName: String = "PDA Multi-AI Router"
@@ -569,26 +577,68 @@ class AiRouter(
         preferredProviderId: Long? = null
     ): List<AiProviderConfigEntity> {
         val prefs = preferencesRepo.preferencesFlow.first()
-        val allProviders = aiMemoryRepo.getAiProvidersSync().filter { it.enabled }
-        if (allProviders.isEmpty()) return emptyList()
+        val allProviders = aiMemoryRepo.getAiProvidersSync()
+            .filter { it.enabled }
+            .sortedWith(compareByDescending<AiProviderConfigEntity> { it.isDefault }.thenBy { it.priorityOrder }.thenBy { it.id })
+
+        val ordered = LinkedHashMap<Long, AiProviderConfigEntity>()
+        fun addIfPresent(id: Long?) {
+            if (id == null || id <= 0L) return
+            allProviders.firstOrNull { it.id == id }?.let { ordered[it.id] = it }
+        }
 
         val taskSelectedId = when (taskKind) {
             AiTaskKind.CHAT -> prefs.modelRouting.chatProviderId
             AiTaskKind.RESEARCH -> prefs.modelRouting.researchProviderId
             AiTaskKind.SUMMARY -> prefs.modelRouting.summaryProviderId
             AiTaskKind.REASONING -> prefs.modelRouting.reasoningProviderId
+            AiTaskKind.MULTIMODAL -> prefs.modelRouting.multimodalProviderId
         }
-        val primary = preferredProviderId?.takeIf { it > 0L }?.let { prefId ->
-            allProviders.firstOrNull { it.id == prefId }
-        }
-            ?: allProviders.firstOrNull { it.id == taskSelectedId }
-            ?: allProviders.firstOrNull { it.isDefault }
-            ?: allProviders.first()
 
-        val fallback = allProviders.firstOrNull {
-            it.id == prefs.modelRouting.fallbackProviderId && it.id != primary.id
-        } ?: allProviders.firstOrNull { it.isDefault && it.id != primary.id }
-        return listOfNotNull(primary, fallback)
+        // 1. Conversation/explicit preference or task-specific route or user default
+        addIfPresent(preferredProviderId)
+        addIfPresent(taskSelectedId)
+        allProviders.firstOrNull { it.isDefault }?.let { ordered[it.id] = it }
+
+        // 2. User-configured ordered fallback chain + legacy single fallback ID
+        prefs.modelRouting.fallbackProviderIds.forEach { addIfPresent(it) }
+        addIfPresent(prefs.modelRouting.fallbackProviderId)
+
+        // 3. Remaining enabled cloud providers sorted by user priorityOrder (Local LLM always stays last)
+        val cloudRemaining = allProviders.filter {
+            it.providerType != AiProviderKind.LOCAL_LLM.name && it.id !in ordered
+        }
+        cloudRemaining.forEach { ordered[it.id] = it }
+
+        // 4. Local LLM as final fallback only when enabled AND a compatible model is installed
+        val localReady = prefs.localAiEnabled && (localInferenceGateway?.isReadyForFallback() == true)
+        val configuredLocal = allProviders.filter { it.providerType == AiProviderKind.LOCAL_LLM.name }
+        val baseList = if (!prefs.isExternalAiPermitted()) {
+            // In offline / Local Private mode, exclude all cloud providers and allow only Local LLM if ready
+            emptyList()
+        } else {
+            ordered.values.toList()
+        }
+
+        if (!localReady) {
+            return baseList
+        }
+
+        val localNode = configuredLocal.firstOrNull() ?: AiProviderConfigEntity(
+            id = LOCAL_FALLBACK_SYNTHETIC_ID,
+            name = "Local On-Device LLM",
+            providerType = AiProviderKind.LOCAL_LLM.name,
+            baseUrl = "local://litert-lm",
+            endpointPath = "",
+            authMethod = AiAuthMethod.NONE.name,
+            authHeaderName = "",
+            modelName = localInferenceGateway?.selectedModelLabel().orEmpty().ifBlank { "LiteRT-LM" },
+            requestFormat = AiRequestFormat.LOCAL_LITERT_LM.name,
+            enabled = true,
+            isDefault = false,
+            priorityOrder = Int.MAX_VALUE
+        )
+        return (baseList + localNode).distinctBy { it.id }
     }
 
     suspend fun getActiveProviderLabel(
@@ -596,28 +646,35 @@ class AiRouter(
         preferredProviderId: Long? = null
     ): String {
         val prefs = preferencesRepo.preferencesFlow.first()
-        if (prefs.offlineModeEnabled) return "Offline System (External AI Paused)"
-        if (!prefs.isExternalAiPermitted()) return "Local Private Mode (AI Off)"
         val chain = resolveProviderChain(taskKind, preferredProviderId)
+        if (!prefs.isExternalAiPermitted()) {
+            val local = chain.firstOrNull { it.providerType == AiProviderKind.LOCAL_LLM.name }
+            if (local != null) return "${local.name} (${local.modelName})"
+            return if (prefs.offlineModeEnabled) "Offline System (External AI Paused)"
+            else "Local Private Mode (AI Off)"
+        }
         val p = chain.firstOrNull() ?: return "No Enabled AI Provider"
         return "${p.name} (${p.modelName})"
     }
 
     suspend fun testProviderConnection(config: AiProviderConfigEntity): ProviderConnectivityResult {
         val prefs = preferencesRepo.preferencesFlow.first()
-        try {
-            enforcePrivacyGate(prefs, AiTaskKind.CHAT)
-        } catch (e: PrivacyBlockedException) {
-            return ProviderConnectivityResult(
-                success = false,
-                message = e.message ?: "Blocked by Privacy Center"
-            )
+        val isLocal = config.providerType == AiProviderKind.LOCAL_LLM.name
+        if (!isLocal) {
+            try {
+                enforcePrivacyGate(prefs, AiTaskKind.CHAT, allowLocalFallback = false)
+            } catch (e: PrivacyBlockedException) {
+                return ProviderConnectivityResult(
+                    success = false,
+                    message = e.message ?: "Blocked by Privacy Center"
+                )
+            }
         }
         val apiKey = if (config.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(config.apiKeySlot) else null
         val adapter = adapterFor(config.providerType)
         val result = adapter.testConnection(config, apiKey)
         aiMemoryRepo.logPrivacyAccess(
-            category = "EXTERNAL_AI",
+            category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
             actor = "${config.name} (${config.modelName})",
             detail = "Connectivity test: ${if (result.success) "OK" else "FAILED"}",
             allowed = true
@@ -628,13 +685,20 @@ class AiRouter(
                 status = if (result.success) "OK" else "ERROR",
                 message = result.message
             )
+            if (result.success) {
+                aiMemoryRepo.recordProviderSuccess(config.id, result.latencyMs)
+            } else {
+                aiMemoryRepo.recordProviderFailure(config.id, result.latencyMs, result.message)
+            }
         }
         return result
     }
 
     suspend fun fetchAvailableModels(config: AiProviderConfigEntity): Result<List<String>> = runCatching {
         val prefs = preferencesRepo.preferencesFlow.first()
-        enforcePrivacyGate(prefs, AiTaskKind.CHAT)
+        if (config.providerType != AiProviderKind.LOCAL_LLM.name) {
+            enforcePrivacyGate(prefs, AiTaskKind.CHAT, allowLocalFallback = false)
+        }
         val apiKey = if (config.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(config.apiKeySlot) else null
         val adapter = adapterFor(config.providerType)
         val models = adapter.fetchAvailableModels(config, apiKey)
@@ -672,7 +736,8 @@ class AiRouter(
         onPartialText: (String) -> Unit
     ): Pair<String, String> {
         val prefs = preferencesRepo.preferencesFlow.first()
-        enforcePrivacyGate(prefs, taskKind)
+        val localReady = prefs.localAiEnabled && (localInferenceGateway?.isReadyForFallback() == true)
+        enforcePrivacyGate(prefs, taskKind, allowLocalFallback = localReady)
 
         val chain = resolveProviderChain(taskKind, preferredProviderId)
         if (chain.isEmpty()) {
@@ -689,14 +754,16 @@ class AiRouter(
 
         var lastError: Exception? = null
         for ((index, provider) in chain.withIndex()) {
+            val isLocal = provider.providerType == AiProviderKind.LOCAL_LLM.name
             val usedToday = if (provider.lastResetEpochDay == today) provider.requestsToday else 0
             if (provider.dailyRequestLimit > 0 && usedToday >= provider.dailyRequestLimit) {
                 val quotaErr = ProviderQuotaExceededException(
                     "Daily limit (${provider.dailyRequestLimit}) reached for ${provider.name}."
                 )
                 lastError = quotaErr
+                aiMemoryRepo.recordProviderFailure(provider.id, 0L, quotaErr.message.orEmpty())
                 aiMemoryRepo.logPrivacyAccess(
-                    category = "EXTERNAL_AI",
+                    category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
                     actor = provider.name,
                     detail = "${taskKind.label} skipped (quota reached)",
                     allowed = false
@@ -710,40 +777,66 @@ class AiRouter(
                 it.isNotBlank() && (preferredProviderId == null || provider.id == preferredProviderId)
             }
             val modelLabel = effectiveModelOverride ?: provider.modelName
-            try {
-                val reply = adapter.streamChat(
-                    config = provider,
-                    apiKey = apiKey,
-                    history = history,
-                    userMessage = effectiveUserMsg,
-                    systemInstructionText = effectiveSystem,
-                    attachments = attachments,
-                    modelOverride = effectiveModelOverride,
-                    onPartialText = onPartialText
-                )
-                if (reply.isBlank()) {
-                    throw IllegalStateException("${provider.name} returned an empty response.")
+
+            val maxAttempts = if (isLocal) 1 else MAX_BOUNDED_ATTEMPTS
+            var attempt = 0
+            while (attempt < maxAttempts) {
+                attempt++
+                val startMs = System.currentTimeMillis()
+                var emittedAnyToken = false
+                try {
+                    val reply = adapter.streamChat(
+                        config = provider,
+                        apiKey = apiKey,
+                        history = history,
+                        userMessage = effectiveUserMsg,
+                        systemInstructionText = effectiveSystem,
+                        attachments = attachments,
+                        modelOverride = effectiveModelOverride,
+                        onPartialText = { partial ->
+                            if (partial.isNotEmpty()) emittedAnyToken = true
+                            onPartialText(partial)
+                        }
+                    )
+                    val latency = System.currentTimeMillis() - startMs
+                    if (reply.isBlank()) {
+                        throw IllegalStateException("${provider.name} returned an empty response.")
+                    }
+                    aiMemoryRepo.incrementProviderUsage(provider)
+                    aiMemoryRepo.recordProviderSuccess(provider.id, latency)
+                    aiMemoryRepo.logPrivacyAccess(
+                        category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
+                        actor = "${provider.name} ($modelLabel)",
+                        detail = "${taskKind.label} • ${effectiveUserMsg.length} chars + ${attachments.size} attachment(s)" +
+                            (if (index > 0) " [Fallback]" else "") +
+                            if (prefs.privacyCategories.redactPiiInPrompts) " (PII redacted)" else "",
+                        allowed = true
+                    )
+                    val label = buildString {
+                        append(provider.name)
+                        if (modelLabel.isNotBlank()) append(" ($modelLabel)")
+                        if (index > 0) append(" [Fallback]")
+                    }
+                    return reply to label
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val latency = System.currentTimeMillis() - startMs
+                    lastError = e
+                    aiMemoryRepo.recordProviderFailure(provider.id, latency, e.message ?: "failed")
+                    Log.w(TAG, "Provider '${provider.name}' failed (chain=$index, attempt=$attempt)", e)
+                    aiMemoryRepo.logPrivacyAccess(
+                        category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
+                        actor = provider.name,
+                        detail = "${taskKind.label} error: ${e.message?.take(100) ?: "failed"}",
+                        allowed = true
+                    )
+                    if (!emittedAnyToken && attempt < maxAttempts && isRetryableTransportError(e)) {
+                        delay(RETRY_BACKOFF_MS)
+                        continue
+                    }
+                    break
                 }
-                aiMemoryRepo.incrementProviderUsage(provider)
-                aiMemoryRepo.logPrivacyAccess(
-                    category = "EXTERNAL_AI",
-                    actor = "${provider.name} ($modelLabel)",
-                    detail = "${taskKind.label} • ${effectiveUserMsg.length} chars + ${attachments.size} attachment(s)" +
-                        if (prefs.privacyCategories.redactPiiInPrompts) " (PII redacted)" else "",
-                    allowed = true
-                )
-                return reply to "${provider.name} ($modelLabel)"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-                Log.w(TAG, "Provider '${provider.name}' failed (attempt $index)", e)
-                aiMemoryRepo.logPrivacyAccess(
-                    category = "EXTERNAL_AI",
-                    actor = provider.name,
-                    detail = "${taskKind.label} error: ${e.message?.take(100) ?: "failed"}",
-                    allowed = true
-                )
             }
         }
         throw lastError ?: IllegalStateException("All configured AI providers failed.")
@@ -754,7 +847,8 @@ class AiRouter(
         systemContext: String
     ): StructuredPlanSuggestion {
         val prefs = preferencesRepo.preferencesFlow.first()
-        enforcePrivacyGate(prefs, AiTaskKind.SUMMARY)
+        val localReady = prefs.localAiEnabled && (localInferenceGateway?.isReadyForFallback() == true)
+        enforcePrivacyGate(prefs, AiTaskKind.SUMMARY, allowLocalFallback = localReady)
         val chain = resolveProviderChain(AiTaskKind.SUMMARY)
         if (chain.isEmpty()) {
             throw IllegalStateException("No enabled AI providers configured. Enable one in API Management.")
@@ -771,13 +865,16 @@ class AiRouter(
 
         var lastError: Exception? = null
         for ((index, provider) in chain.withIndex()) {
+            val isLocal = provider.providerType == AiProviderKind.LOCAL_LLM.name
             val usedToday = if (provider.lastResetEpochDay == today) provider.requestsToday else 0
             if (provider.dailyRequestLimit > 0 && usedToday >= provider.dailyRequestLimit) {
-                lastError = ProviderQuotaExceededException(
+                val quotaErr = ProviderQuotaExceededException(
                     "Daily limit (${provider.dailyRequestLimit}) reached for ${provider.name}."
                 )
+                lastError = quotaErr
+                aiMemoryRepo.recordProviderFailure(provider.id, 0L, quotaErr.message.orEmpty())
                 aiMemoryRepo.logPrivacyAccess(
-                    category = "EXTERNAL_AI",
+                    category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
                     actor = provider.name,
                     detail = "${AiTaskKind.SUMMARY.label} plan skipped (quota reached)",
                     allowed = false
@@ -787,6 +884,7 @@ class AiRouter(
 
             val apiKey = if (provider.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(provider.apiKeySlot) else null
             val adapter = adapterFor(provider.providerType)
+            val startMs = System.currentTimeMillis()
             try {
                 val plan = if (provider.providerType == AiProviderKind.FIREBASE_GEMINI.name) {
                     firebaseAdapter.generateWeeklyPlan(
@@ -808,9 +906,11 @@ class AiRouter(
                     }
                     FirebaseGeminiAiProvider.parsePlanSuggestion(reply)
                 }
+                val latency = System.currentTimeMillis() - startMs
                 aiMemoryRepo.incrementProviderUsage(provider)
+                aiMemoryRepo.recordProviderSuccess(provider.id, latency)
                 aiMemoryRepo.logPrivacyAccess(
-                    category = "EXTERNAL_AI",
+                    category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
                     actor = "${provider.name} (${provider.modelName})",
                     detail = "Weekly Plan JSON generation" +
                         if (prefs.privacyCategories.redactPiiInPrompts) " (PII redacted)" else "",
@@ -820,10 +920,12 @@ class AiRouter(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val latency = System.currentTimeMillis() - startMs
                 lastError = e
+                aiMemoryRepo.recordProviderFailure(provider.id, latency, e.message ?: "failed")
                 Log.w(TAG, "Weekly plan provider '${provider.name}' failed (attempt $index)", e)
                 aiMemoryRepo.logPrivacyAccess(
-                    category = "EXTERNAL_AI",
+                    category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
                     actor = provider.name,
                     detail = "Weekly Plan error: ${e.message?.take(100) ?: "failed"}",
                     allowed = true
@@ -833,8 +935,22 @@ class AiRouter(
         throw lastError ?: IllegalStateException("All configured AI providers failed.")
     }
 
-    private suspend fun enforcePrivacyGate(prefs: UserPreferences, taskKind: AiTaskKind) {
-        if (!prefs.isExternalAiPermitted()) {
+    private fun isRetryableTransportError(error: Exception): Boolean {
+        val msg = error.message.orEmpty().lowercase()
+        return error is java.net.SocketTimeoutException ||
+            "http 429" in msg ||
+            "http 502" in msg ||
+            "http 503" in msg ||
+            "http 504" in msg ||
+            "timeout" in msg
+    }
+
+    private suspend fun enforcePrivacyGate(
+        prefs: UserPreferences,
+        taskKind: AiTaskKind,
+        allowLocalFallback: Boolean = false
+    ) {
+        if (!prefs.isExternalAiPermitted() && !allowLocalFallback) {
             val reason = when {
                 prefs.offlineModeEnabled -> "Offline Mode is active. External AI is paused."
                 prefs.masterExternalLockdown -> "Master Privacy Lockdown is active. External AI is disabled."
@@ -853,5 +969,8 @@ class AiRouter(
 
     companion object {
         private const val TAG = "AiRouter"
+        private const val MAX_BOUNDED_ATTEMPTS = 2
+        private const val RETRY_BACKOFF_MS = 400L
+        const val LOCAL_FALLBACK_SYNTHETIC_ID = -9999L
     }
 }

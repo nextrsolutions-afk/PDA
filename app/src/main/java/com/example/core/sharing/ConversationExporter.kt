@@ -130,61 +130,142 @@ object ConversationExporter {
         title: String,
         messages: List<ChatMessageEntity>
     ) {
+        val nativeWorked = runCatching {
+            writeNativePdf(outputFile, title, messages)
+            outputFile.exists() && outputFile.length() > 100L
+        }.getOrDefault(false)
+        if (!nativeWorked) {
+            writeFallbackPdf14(outputFile, title, messages)
+        }
+    }
+
+    private fun writeNativePdf(
+        outputFile: File,
+        title: String,
+        messages: List<ChatMessageEntity>
+    ) {
         val doc = PdfDocument()
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(18, 28, 45)
-            textSize = 16f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(90, 102, 120)
-            textSize = 9.5f
-        }
-        val rolePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(0, 96, 132)
-            textSize = 11f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(32, 36, 42)
-            textSize = 10.5f
-        }
-        val dividerPaint = Paint().apply {
-            color = Color.rgb(210, 218, 226)
-            strokeWidth = 1f
-        }
-
-        var pageNumber = 1
-        var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create())
-        var canvas = page.canvas
-        var y = MARGIN + 8f
-
-        fun newPage() {
-            doc.finishPage(page)
-            pageNumber++
-            page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create())
-            canvas = page.canvas
-            y = MARGIN + 8f
-        }
-
-        fun ensureSpace(neededHeight: Float) {
-            if (y + neededHeight > PAGE_HEIGHT - MARGIN) {
-                newPage()
+        try {
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(18, 28, 45)
+                textSize = 16f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-        }
+            val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(90, 102, 120)
+                textSize = 9.5f
+            }
+            val rolePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(0, 96, 132)
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(32, 36, 42)
+                textSize = 10.5f
+            }
+            val dividerPaint = Paint().apply {
+                color = Color.rgb(210, 218, 226)
+                strokeWidth = 1f
+            }
 
+            var pageNumber = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create())
+            var canvas = page.canvas
+            var y = MARGIN + 8f
+
+            fun newPage() {
+                doc.finishPage(page)
+                pageNumber++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create())
+                canvas = page.canvas
+                y = MARGIN + 8f
+            }
+
+            fun ensureSpace(neededHeight: Float) {
+                if (y + neededHeight > PAGE_HEIGHT - MARGIN) {
+                    newPage()
+                }
+            }
+
+            val cleanTitle = title.ifBlank { "PDA Conversation" }
+            wrapLines(cleanTitle, titlePaint, CONTENT_WIDTH).forEach { line ->
+                ensureSpace(22f)
+                canvas.drawText(line, MARGIN, y, titlePaint)
+                y += 20f
+            }
+            val subtitle = "Exported ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date())} • ${messages.size} message(s)"
+            canvas.drawText(subtitle, MARGIN, y, metaPaint)
+            y += 12f
+            canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, dividerPaint)
+            y += 18f
+
+            messages.forEach { msg ->
+                val roleLabel = when (msg.role) {
+                    "USER" -> "You"
+                    "ASSISTANT" -> "PDA Assistant"
+                    else -> "System"
+                }
+                val time = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                    .format(Date(msg.timestampMillis))
+                ensureSpace(28f)
+                canvas.drawText("$roleLabel • $time", MARGIN, y, rolePaint)
+                y += 15f
+
+                val attachments = ChatAttachmentCodec.decode(msg.attachmentsJson)
+                if (attachments.isNotEmpty()) {
+                    val attLine = "Attachments: ${attachments.joinToString { it.title }}"
+                    wrapLines(attLine, metaPaint, CONTENT_WIDTH).forEach { line ->
+                        ensureSpace(14f)
+                        canvas.drawText(line, MARGIN, y, metaPaint)
+                        y += 13f
+                    }
+                }
+
+                msg.content.trim().split('\n').forEach { rawPara ->
+                    val wrapped = wrapLines(rawPara, bodyPaint, CONTENT_WIDTH)
+                    if (wrapped.isEmpty()) {
+                        y += 10f
+                    } else {
+                        wrapped.forEach { line ->
+                            ensureSpace(15f)
+                            canvas.drawText(line, MARGIN, y, bodyPaint)
+                            y += 14.5f
+                        }
+                    }
+                }
+
+                if (msg.providerMeta.isNotBlank()) {
+                    ensureSpace(14f)
+                    canvas.drawText(msg.providerMeta, MARGIN, y, metaPaint)
+                    y += 13f
+                }
+
+                y += 8f
+                ensureSpace(10f)
+                canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, dividerPaint)
+                y += 14f
+            }
+
+            doc.finishPage(page)
+            outputFile.outputStream().use { out ->
+                doc.writeTo(out)
+            }
+        } finally {
+            doc.close()
+        }
+    }
+
+    private fun writeFallbackPdf14(
+        outputFile: File,
+        title: String,
+        messages: List<ChatMessageEntity>
+    ) {
+        val allLines = mutableListOf<String>()
         val cleanTitle = title.ifBlank { "PDA Conversation" }
-        wrapLines(cleanTitle, titlePaint, CONTENT_WIDTH).forEach { line ->
-            ensureSpace(22f)
-            canvas.drawText(line, MARGIN, y, titlePaint)
-            y += 20f
-        }
-        val subtitle = "Exported ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date())} • ${messages.size} message(s)"
-        canvas.drawText(subtitle, MARGIN, y, metaPaint)
-        y += 12f
-        canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, dividerPaint)
-        y += 18f
-
+        allLines += cleanTitle
+        allLines += "Exported: ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date())} (${messages.size} messages)"
+        allLines += "------------------------------------------------------------"
         messages.forEach { msg ->
             val roleLabel = when (msg.role) {
                 "USER" -> "You"
@@ -193,50 +274,69 @@ object ConversationExporter {
             }
             val time = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 .format(Date(msg.timestampMillis))
-            ensureSpace(28f)
-            canvas.drawText("$roleLabel • $time", MARGIN, y, rolePaint)
-            y += 15f
-
-            val attachments = ChatAttachmentCodec.decode(msg.attachmentsJson)
-            if (attachments.isNotEmpty()) {
-                val attLine = "Attachments: ${attachments.joinToString { it.title }}"
-                wrapLines(attLine, metaPaint, CONTENT_WIDTH).forEach { line ->
-                    ensureSpace(14f)
-                    canvas.drawText(line, MARGIN, y, metaPaint)
-                    y += 13f
+            allLines += "[$roleLabel - $time]"
+            msg.content.trim().split('\n').forEach { para ->
+                para.chunked(84).ifEmpty { listOf("") }.forEach { chunk ->
+                    allLines += chunk
                 }
             }
-
-            msg.content.trim().split('\n').forEach { rawPara ->
-                val wrapped = wrapLines(rawPara, bodyPaint, CONTENT_WIDTH)
-                if (wrapped.isEmpty()) {
-                    y += 10f
-                } else {
-                    wrapped.forEach { line ->
-                        ensureSpace(15f)
-                        canvas.drawText(line, MARGIN, y, bodyPaint)
-                        y += 14.5f
-                    }
-                }
-            }
-
             if (msg.providerMeta.isNotBlank()) {
-                ensureSpace(14f)
-                canvas.drawText(msg.providerMeta, MARGIN, y, metaPaint)
-                y += 13f
+                allLines += "Provider: ${msg.providerMeta}"
             }
-
-            y += 8f
-            ensureSpace(10f)
-            canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, dividerPaint)
-            y += 14f
+            allLines += ""
         }
 
-        doc.finishPage(page)
-        outputFile.outputStream().use { out ->
-            doc.writeTo(out)
+        val linesPerPage = 46
+        val pagedLines = allLines.chunked(linesPerPage).ifEmpty { listOf(listOf(cleanTitle)) }
+
+        fun escapePdfText(input: String): String = input
+            .replace("\\", "\\\\")
+            .replace("(", "\\(")
+            .replace(")", "\\)")
+            .map { ch -> if (ch.code in 32..126) ch else '?' }
+            .joinToString("")
+
+        val objects = mutableListOf<String>()
+        val pageCount = pagedLines.size
+        // Object 1: Catalog, Object 2: Pages, Object 3: Font
+        val pageObjectIds = (0 until pageCount).map { 4 + it * 2 }
+        objects += "<< /Type /Catalog /Pages 2 0 R >>"
+        objects += "<< /Type /Pages /Kids [${pageObjectIds.joinToString(" ") { "$it 0 R" }}] /Count $pageCount >>"
+        objects += "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+
+        pagedLines.forEachIndexed { idx, pageLines ->
+            val pageObjId = 4 + idx * 2
+            val contentObjId = pageObjId + 1
+            objects += "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $PAGE_WIDTH $PAGE_HEIGHT] /Resources << /Font << /F1 3 0 R >> >> /Contents $contentObjId 0 R >>"
+            val streamBody = buildString {
+                appendLine("BT")
+                appendLine("/F1 10.5 Tf")
+                var yPos = PAGE_HEIGHT - 54
+                pageLines.forEach { line ->
+                    appendLine("1 0 0 1 42 $yPos Tm (${escapePdfText(line)}) Tj")
+                    yPos -= 15
+                }
+                append("ET")
+            }
+            objects += "<< /Length ${streamBody.toByteArray(Charsets.US_ASCII).size} >>\nstream\n$streamBody\nendstream"
         }
-        doc.close()
+
+        val pdfText = buildString {
+            append("%PDF-1.4\n")
+            val offsets = mutableListOf<Int>()
+            objects.forEachIndexed { index, body ->
+                offsets += length
+                append("${index + 1} 0 obj\n$body\nendobj\n")
+            }
+            val xrefStart = length
+            append("xref\n0 ${objects.size + 1}\n")
+            append("0000000000 65535 f \n")
+            offsets.forEach { offset ->
+                append(String.format("%010d 00000 n \n", offset))
+            }
+            append("trailer\n<< /Size ${objects.size + 1} /Root 1 0 R >>\nstartxref\n$xrefStart\n%%EOF\n")
+        }
+        outputFile.writeBytes(pdfText.toByteArray(Charsets.US_ASCII))
     }
 
     private fun wrapLines(text: String, paint: Paint, maxWidth: Float): List<String> {

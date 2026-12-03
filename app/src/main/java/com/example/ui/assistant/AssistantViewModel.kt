@@ -371,8 +371,13 @@ class AssistantViewModel(
     }
 
     fun handleWakeCommand(command: String) {
-        val clean = command.trim()
-        if (clean.isEmpty() || clean == "Hello PDA") return
+        val raw = command.trim()
+        val clean = raw
+            .replace(Regex("^(?i)(hello|hey|hi)\\s+pda[,:\\s]*"), "")
+            .trim()
+        if (clean.isEmpty() || clean.equals("Hello PDA", ignoreCase = true) || clean.equals("Hey PDA", ignoreCase = true)) {
+            return
+        }
         val now = System.currentTimeMillis()
         if (clean == lastWakeCommandText && (now - lastWakeCommandAtMillis) < 2500L) {
             return
@@ -536,11 +541,30 @@ class AssistantViewModel(
                     name = name.trim(),
                     providerType = kind.name,
                     baseUrl = baseUrl.trim().trimEnd('/'),
-                    endpointPath = if (kind == AiProviderKind.OPENAI_COMPATIBLE) "/chat/completions" else "",
-                    authMethod = if (kind == AiProviderKind.GEMINI_REST) AiAuthMethod.API_KEY_HEADER.name else AiAuthMethod.BEARER_TOKEN.name,
-                    authHeaderName = if (kind == AiProviderKind.GEMINI_REST) "x-goog-api-key" else "Authorization",
+                    endpointPath = when (kind) {
+                        AiProviderKind.OPENAI_COMPATIBLE, AiProviderKind.DEEPSEEK -> "/chat/completions"
+                        AiProviderKind.ANTHROPIC_CLAUDE -> "/v1/messages"
+                        else -> ""
+                    },
+                    authMethod = when (kind) {
+                        AiProviderKind.GEMINI_REST, AiProviderKind.ANTHROPIC_CLAUDE -> AiAuthMethod.API_KEY_HEADER.name
+                        AiProviderKind.FIREBASE_GEMINI -> AiAuthMethod.FIREBASE_APP_CHECK.name
+                        AiProviderKind.LOCAL_LLM -> AiAuthMethod.NONE.name
+                        else -> AiAuthMethod.BEARER_TOKEN.name
+                    },
+                    authHeaderName = when (kind) {
+                        AiProviderKind.GEMINI_REST -> "x-goog-api-key"
+                        AiProviderKind.ANTHROPIC_CLAUDE -> "x-api-key"
+                        else -> "Authorization"
+                    },
                     modelName = modelName.trim(),
-                    requestFormat = if (kind == AiProviderKind.GEMINI_REST) AiRequestFormat.GEMINI_GENERATE_CONTENT.name else AiRequestFormat.OPENAI_CHAT.name,
+                    requestFormat = when (kind) {
+                        AiProviderKind.GEMINI_REST -> AiRequestFormat.GEMINI_GENERATE_CONTENT.name
+                        AiProviderKind.ANTHROPIC_CLAUDE -> AiRequestFormat.ANTHROPIC_MESSAGES.name
+                        AiProviderKind.FIREBASE_GEMINI -> AiRequestFormat.FIREBASE_AI_LOGIC.name
+                        AiProviderKind.LOCAL_LLM -> AiRequestFormat.LOCAL_LITERT_LM.name
+                        else -> AiRequestFormat.OPENAI_CHAT.name
+                    },
                     apiKeySlot = slot,
                     enabled = true,
                     isDefault = false
@@ -1109,6 +1133,21 @@ class AssistantViewModel(
                     )
                 }
 
+                val handledBySettingPreview = tryHandleConversationalSettingOrSecurityBoundary(
+                    prompt = effectivePrompt,
+                    temporary = temporary,
+                    convId = convId,
+                    prefs = prefs
+                )
+                if (handledBySettingPreview) {
+                    _generationState.value = GenerationUiState.Idle
+                    if (speakResponse || prefs.ttsEnabled || _voiceConversationActive.value) {
+                        val lastMsg = uiState.value.messages.lastOrNull()?.content.orEmpty()
+                        if (lastMsg.isNotBlank()) speakWithVoiceConversationContinuation(lastMsg, prefs)
+                    }
+                    return@launch
+                }
+
                 val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
                 val willUseExternalAi = !(prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted())
 
@@ -1212,7 +1251,7 @@ class AssistantViewModel(
         preferredModelName: String?,
         attachments: List<ChatAttachment>
     ): AgentLoopOutcome? {
-        val taskKind = resolveTaskKind(prompt, prefs, preferredProviderId)
+        val taskKind = resolveTaskKind(prompt, prefs, preferredProviderId, attachments)
         val systemContext = buildSystemPrompt(prefs, temporary, prompt)
         val stepLogs = mutableListOf<AgentStepLog>()
         val seenSignatures = mutableSetOf<String>()
@@ -1425,11 +1464,20 @@ class AssistantViewModel(
             providerName = params["providerName"].orEmpty().ifBlank { "Custom AI Provider" },
             kind = kind,
             modelName = params["modelName"].orEmpty().ifBlank {
-                if (kind == AiProviderKind.GEMINI_REST) "gemini-2.5-flash" else "gpt-4o-mini"
+                when (kind) {
+                    AiProviderKind.GEMINI_REST -> "gemini-2.5-flash"
+                    AiProviderKind.ANTHROPIC_CLAUDE -> "claude-sonnet-4-20250514"
+                    AiProviderKind.DEEPSEEK -> "deepseek-chat"
+                    else -> "gpt-4o-mini"
+                }
             },
             baseUrl = params["baseUrl"].orEmpty().ifBlank {
-                if (kind == AiProviderKind.GEMINI_REST) "https://generativelanguage.googleapis.com/v1beta"
-                else "https://api.openai.com/v1"
+                when (kind) {
+                    AiProviderKind.GEMINI_REST -> "https://generativelanguage.googleapis.com/v1beta"
+                    AiProviderKind.ANTHROPIC_CLAUDE -> "https://api.anthropic.com"
+                    AiProviderKind.DEEPSEEK -> "https://api.deepseek.com/v1"
+                    else -> "https://api.openai.com/v1"
+                }
             }
         )
     }
@@ -1521,6 +1569,7 @@ class AssistantViewModel(
         voiceController.startListening(
             language = prefs.language,
             wakePhraseOnly = false,
+            preferOffline = prefs.offlineModeEnabled,
             onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
         ) { transcript ->
             val outcome = evaluateVoiceTranscript(VoiceCaptureMode.RECORDING_FOR_EDIT, transcript)
@@ -1536,6 +1585,7 @@ class AssistantViewModel(
         voiceController.startListening(
             language = prefs.language,
             wakePhraseOnly = wakePhraseOnly,
+            preferOffline = prefs.offlineModeEnabled,
             onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
         ) { transcript ->
             val outcome = evaluateVoiceTranscript(VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND, transcript)
@@ -1589,6 +1639,7 @@ class AssistantViewModel(
         voiceController.startListening(
             language = prefs.language,
             wakePhraseOnly = false,
+            preferOffline = prefs.offlineModeEnabled,
             onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
         ) { transcript ->
             val clean = transcript.trim()
@@ -1665,12 +1716,106 @@ class AssistantViewModel(
         voiceController.speak(text, prefs.language, prefs.ttsSpeechRate, prefs.ttsPitch)
     }
 
+    private suspend fun tryHandleConversationalSettingOrSecurityBoundary(
+        prompt: String,
+        temporary: Boolean,
+        convId: Long,
+        prefs: UserPreferences
+    ): Boolean {
+        val lower = prompt.trim().lowercase()
+        val asksRestrictedSecurity = listOf(
+            "code a", "code b", "code_a", "code_b", "recovery code", "security code",
+            "reveal api key", "show api key", "my api key", "reset code a", "reset code b",
+            "change code a", "change code b"
+        ).any { it in lower }
+        if (asksRestrictedSecurity) {
+            val reply = "Security Boundary: Code A, Code B, offline recovery codes, and raw API keys cannot be viewed, changed, or reset through AI chat. Open Settings -> Security Center or API Management manually."
+            appendAssistantMessage(temporary, convId, reply, null, "", "Security Boundary")
+            return true
+        }
+
+        val parsedSetting: Pair<String, String>? = parseDirectSettingCommand(lower, prefs.voiceCommandRoutingEnabled)
+        if (parsedSetting != null) {
+            val (settingKey, settingVal) = parsedSetting
+            val preview = toolRegistry.previewSettingChange(settingKey, settingVal)
+            if (!preview.success) {
+                appendAssistantMessage(temporary, convId, preview.message, null, "", "Settings Guard")
+                return true
+            }
+            val proposal = ToolProposal(
+                tool = "update_setting",
+                summary = preview.message,
+                params = mapOf("setting" to settingKey, "value" to settingVal),
+                requiresConfirmation = true
+            )
+            val proposalJson = json.encodeToString(proposal)
+            val assistantMsgId = appendAssistantMessage(
+                temporary = temporary,
+                convId = convId,
+                content = "Please confirm this setting change:\n\n${preview.message}",
+                proposalJson = proposalJson,
+                agentTraceJson = "",
+                providerMeta = "Settings Manager"
+            )
+            handlePostReplyProposals(assistantMsgId, listOf(proposal), prefs)
+            return true
+        }
+        return false
+    }
+
+    private fun parseDirectSettingCommand(lower: String, allowVoiceProviderShortcuts: Boolean): Pair<String, String>? {
+        val isEnable = Regex("^(turn on|enable|switch on|activate|start)\\b").containsMatchIn(lower) || lower.endsWith(" on")
+        val isDisable = Regex("^(turn off|disable|switch off|deactivate|stop)\\b").containsMatchIn(lower) || lower.endsWith(" off")
+        val hasChangeVerb = Regex("\\b(change|set|switch|update|turn on|turn off|enable|disable|use)\\b").containsMatchIn(lower)
+        if (!hasChangeVerb) return null
+
+        return when {
+            "local ai" in lower || "local llm" in lower ->
+                "local_ai" to (if (isDisable) "off" else if (isEnable) "on" else return null)
+            "offline mode" in lower ->
+                "offline_mode" to (if (isDisable) "off" else if (isEnable) "on" else return null)
+            "voice command routing" in lower ->
+                "voice_command_routing" to (if (isDisable) "off" else if (isEnable) "on" else return null)
+            "wake phrase" in lower ->
+                "wake_phrase" to (if (isDisable) "off" else if (isEnable) "on" else return null)
+            "notification" in lower ->
+                "notifications" to (if (isDisable) "off" else if (isEnable) "on" else return null)
+            "tts" in lower || "voice speech" in lower ->
+                "tts" to (if (isDisable) "off" else if (isEnable) "on" else return null)
+            "focus blocking" in lower ->
+                "focus_blocking_feature" to (if (isDisable) "off" else if (isEnable) "on" else return null)
+            "exam planner" in lower ->
+                "exam_planner" to (if (isDisable) "off" else if (isEnable) "on" else return null)
+            "theme" in lower && "dark" in lower -> "theme" to "dark"
+            "theme" in lower && "light" in lower -> "theme" to "light"
+            "theme" in lower && "system" in lower -> "theme" to "system"
+            "language" in lower && "roman" in lower -> "language" to "roman urdu"
+            "language" in lower && "urdu" in lower -> "language" to "urdu"
+            "language" in lower && "english" in lower -> "language" to "english"
+            (allowVoiceProviderShortcuts || "provider" in lower || "default ai" in lower) &&
+                ("chatgpt" in lower || "openai" in lower || "gpt" in lower) -> "default_provider" to "openai"
+            (allowVoiceProviderShortcuts || "provider" in lower || "default ai" in lower) &&
+                "gemini" in lower -> "default_provider" to "gemini"
+            (allowVoiceProviderShortcuts || "provider" in lower || "default ai" in lower) &&
+                "claude" in lower -> "default_provider" to "claude"
+            (allowVoiceProviderShortcuts || "provider" in lower || "default ai" in lower) &&
+                "deepseek" in lower -> "default_provider" to "deepseek"
+            else -> null
+        }
+    }
+
     private fun resolveTaskKind(
         prompt: String,
         prefs: UserPreferences,
-        preferredProviderId: Long?
+        preferredProviderId: Long?,
+        attachments: List<ChatAttachment> = emptyList()
     ): AiTaskKind {
         if (preferredProviderId != null && preferredProviderId > 0L) return AiTaskKind.CHAT
+        if (attachments.any { it.type == com.example.core.ai.AttachmentType.IMAGE } &&
+            prefs.modelRouting.multimodalProviderId > 0L
+        ) {
+            return AiTaskKind.MULTIMODAL
+        }
         if (prefs.modelRouting.reasoningProviderId <= 0L) return AiTaskKind.CHAT
         val lower = prompt.trim().lowercase()
         val isExplicitOrComplex = lower.startsWith("/reason") ||
@@ -1723,8 +1868,9 @@ class AssistantViewModel(
         userQuery: String = ""
     ): String {
         val memoriesText = if (!temporary && prefs.memoryEnabled && prefs.privacyCategories.shareMemoriesWithAi) {
-            val memories = aiMemoryRepo.getApprovedMemories().filter {
-                !it.isSensitive || prefs.privacyCategories.shareSensitiveMemories
+            val memories = aiMemoryRepo.getApprovedMemories().filter { mem ->
+                (!mem.isSensitive || prefs.privacyCategories.shareSensitiveMemories) &&
+                    !com.example.core.security.SecurityCenterManager.containsSensitiveSecurityMaterial(mem.content)
             }
             if (memories.isEmpty()) {
                 "None saved yet."

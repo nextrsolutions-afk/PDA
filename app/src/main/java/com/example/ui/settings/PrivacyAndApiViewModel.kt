@@ -130,7 +130,7 @@ class PrivacyAndApiViewModel(
             _statusMessage.value = "Provider name and model ID are required."
             return
         }
-        if (kind != AiProviderKind.FIREBASE_GEMINI) {
+        if (kind != AiProviderKind.FIREBASE_GEMINI && kind != AiProviderKind.LOCAL_LLM) {
             val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(baseUrl)
             if (validUrl.isFailure) {
                 _statusMessage.value = validUrl.exceptionOrNull()?.message ?: "Valid HTTPS endpoint required."
@@ -142,17 +142,27 @@ class PrivacyAndApiViewModel(
             val format = when (kind) {
                 AiProviderKind.FIREBASE_GEMINI -> AiRequestFormat.FIREBASE_AI_LOGIC.name
                 AiProviderKind.GEMINI_REST -> AiRequestFormat.GEMINI_GENERATE_CONTENT.name
-                AiProviderKind.OPENAI_COMPATIBLE -> AiRequestFormat.OPENAI_CHAT.name
+                AiProviderKind.OPENAI_COMPATIBLE, AiProviderKind.DEEPSEEK -> AiRequestFormat.OPENAI_CHAT.name
+                AiProviderKind.ANTHROPIC_CLAUDE -> AiRequestFormat.ANTHROPIC_MESSAGES.name
+                AiProviderKind.LOCAL_LLM -> AiRequestFormat.LOCAL_LITERT_LM.name
                 AiProviderKind.CUSTOM_REST -> AiRequestFormat.CUSTOM_JSON_TEMPLATE.name
             }
             val existing = uiState.value.providers.firstOrNull { it.id == id }
             val provisionalSlot = existing?.apiKeySlot?.takeIf { it.isNotBlank() }
-                ?: if (kind == AiProviderKind.FIREBASE_GEMINI) "" else KeystoreCryptoManager.providerSlot(
+                ?: if (kind == AiProviderKind.FIREBASE_GEMINI || kind == AiProviderKind.LOCAL_LLM) "" else KeystoreCryptoManager.providerSlot(
                     if (id > 0L) id else System.currentTimeMillis()
                 )
             if (secretInput.isNotBlank() && provisionalSlot.isNotBlank()) {
                 keystoreCrypto.saveSecret(provisionalSlot, secretInput)
                 _secretTick.value++
+            }
+            val defaultPriority = existing?.priorityOrder ?: when (kind) {
+                AiProviderKind.OPENAI_COMPATIBLE -> 10
+                AiProviderKind.GEMINI_REST, AiProviderKind.FIREBASE_GEMINI -> 20
+                AiProviderKind.ANTHROPIC_CLAUDE -> 30
+                AiProviderKind.DEEPSEEK -> 40
+                AiProviderKind.CUSTOM_REST -> 50
+                AiProviderKind.LOCAL_LLM -> 900
             }
             val savedId = aiMemoryRepo.saveAiProvider(
                 AiProviderConfigEntity(
@@ -178,13 +188,45 @@ class PrivacyAndApiViewModel(
                     enabled = enabled,
                     isDefault = isDefault,
                     lastTestStatus = existing?.lastTestStatus ?: "UNTESTED",
-                    lastTestMessage = existing?.lastTestMessage ?: ""
+                    lastTestMessage = existing?.lastTestMessage ?: "",
+                    priorityOrder = defaultPriority,
+                    errorCount = existing?.errorCount ?: 0,
+                    lastLatencyMs = existing?.lastLatencyMs ?: 0L,
+                    lastErrorMessage = existing?.lastErrorMessage ?: "",
+                    lastErrorAtMillis = existing?.lastErrorAtMillis
                 )
             )
             if (isDefault) {
                 aiMemoryRepo.setDefaultAiProvider(savedId)
             }
             _statusMessage.value = "Saved provider \"${name.trim()}\"."
+        }
+    }
+
+    fun moveProviderPriority(providerId: Long, delta: Int) {
+        val current = uiState.value.providers.toMutableList()
+        val index = current.indexOfFirst { it.id == providerId }
+        val targetIndex = index + delta
+        if (index < 0 || targetIndex !in current.indices) return
+        val moved = current.removeAt(index)
+        current.add(targetIndex, moved)
+        viewModelScope.launch {
+            aiMemoryRepo.reorderAiProviders(current.map { it.id })
+            _statusMessage.value = "Updated provider order."
+        }
+    }
+
+    fun toggleFallbackChainMember(providerId: Long) {
+        viewModelScope.launch {
+            val routing = uiState.value.preferences.modelRouting
+            val currentList = routing.fallbackProviderIds.toMutableList()
+            if (providerId in currentList) {
+                currentList.remove(providerId)
+            } else {
+                currentList.add(providerId)
+            }
+            preferencesRepo.updateModelRouting(routing.copy(fallbackProviderIds = currentList))
+            _statusMessage.value = "Updated ordered fallback chain."
         }
     }
 

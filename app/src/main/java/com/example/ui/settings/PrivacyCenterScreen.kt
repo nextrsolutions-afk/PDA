@@ -37,10 +37,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import com.example.data.preferences.PrivacyMode
 import com.example.ui.components.PdaCard
 import com.example.ui.components.PdaConfirmDialog
 import com.example.ui.components.PdaDestructiveButton
+import com.example.ui.components.PdaPrimaryButton
 import com.example.ui.components.PdaSecondaryButton
 import com.example.ui.components.PdaSectionHeader
 import com.example.ui.components.PdaStatusChip
@@ -56,6 +59,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun PrivacyCenterScreen(
     viewModel: PrivacyAndApiViewModel,
+    securityCenterManager: SecurityCenterManager? = null,
     onNavigate: ((PdaRoute) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -271,21 +275,41 @@ fun PrivacyCenterScreen(
                 })
                 Spacer(modifier = Modifier.height(PdaSpacing.xs))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val codeALocked = securityCenterManager?.isScopeUnlockedInSession(SecurityScope.CODE_A) == false
                     PdaSecondaryButton(
                         label = "Export Memories",
-                        onClick = { exportMemLauncher.launch("pda_memories.json") }
+                        onClick = {
+                            if (codeALocked) {
+                                viewModel.setStatusMessage("Code A is locked. Unlock in Owner Security Center first.")
+                            } else {
+                                exportMemLauncher.launch("pda_memories.json")
+                            }
+                        }
                     )
                     PdaDestructiveButton(
                         label = "Clear Memories",
-                        onClick = { confirmClearMemories = true }
+                        onClick = {
+                            if (codeALocked) {
+                                viewModel.setStatusMessage("Code A is locked. Unlock in Owner Security Center first.")
+                            } else {
+                                confirmClearMemories = true
+                            }
+                        }
                     )
                 }
                 if (onNavigate != null) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    PdaSecondaryButton(
-                        label = "4-Tier Permissions Center (${state.permissionPolicies.size})",
-                        onClick = { onNavigate(PdaRoute.PermissionsCenter) }
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdaPrimaryButton(
+                            label = "Owner Security Center (Code A / B)",
+                            onClick = { onNavigate(PdaRoute.SecurityCenter) },
+                            modifier = Modifier.testTag("open_security_center_from_privacy")
+                        )
+                        PdaSecondaryButton(
+                            label = "Permissions (${state.permissionPolicies.size})",
+                            onClick = { onNavigate(PdaRoute.PermissionsCenter) }
+                        )
+                    }
                 }
             }
         }

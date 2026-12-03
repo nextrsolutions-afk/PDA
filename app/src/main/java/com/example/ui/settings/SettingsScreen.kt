@@ -39,10 +39,12 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -173,7 +175,8 @@ fun SettingsScreen(
         "permissions" to matches("permissions", "microphone", "calendar", "contacts", "location"),
         "storage" to matches("storage", "database", "sqlite", "clear", "cache"),
         "advanced" to matches("advanced", "reset", "audit", "logs"),
-        "about" to matches("about", "pda", "version", "help", "support")
+        "about" to matches("about", "pda", "version", "help", "support"),
+        "optional" to matches("optional", "focus", "distraction", "blocking", "exam", "study", "planner")
     )
     val anyMatches = sectionVisibility.any { it.second }
 
@@ -454,25 +457,36 @@ fun SettingsScreen(
                         onValueChangeFinished = { viewModel.updateTtsSettings(prefs.ttsEnabled, speechRate) }
                     )
                     PdaSwitchRow(
-                        title = "In-App \"Hello PDA\" Wake Phrase",
-                        subtitle = "Detects \"Hello PDA\" when microphone is active inside Assistant",
+                        title = "In-App \"Hey PDA\" / \"Hello PDA\" Wake Phrase",
+                        subtitle = "Detects \"Hey PDA\" or \"Hello PDA\" while mic is active inside Assistant",
                         checked = prefs.inAppWakePhraseEnabled,
                         onCheckedChange = viewModel::updateInAppWakePhrase
                     )
                     PdaSwitchRow(
+                        title = "Route Voice Commands",
+                        subtitle = "Forward \"Hey PDA ...\" / \"Hello PDA ...\" spoken queries directly to PDA",
+                        checked = prefs.voiceCommandRoutingEnabled,
+                        onCheckedChange = viewModel::updateVoiceCommandRoutingEnabled
+                    )
+                    PdaSwitchRow(
                         title = "Dedicated Offline Mode",
-                        subtitle = "Pause cloud AI/integrations and run deterministic local engine",
+                        subtitle = "Pause cloud AI/integrations and run deterministic local engine / Local LLM",
                         checked = prefs.offlineModeEnabled,
                         onCheckedChange = viewModel::updateOfflineMode
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Android 15/16 & Samsung One UI note: background and lockscreen microphone wake may be restricted by OS power policies. Use the in-app mic button or opt-in Foreground Listener when needed.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         PdaSecondaryButton(
-                            label = "Background Wake & Phone Control",
+                            label = "Opt-In Wake & Phone Control",
                             onClick = { onNavigate(PdaRoute.PhoneControl) }
                         )
                         PdaSecondaryButton(
-                            label = "Offline System",
+                            label = "Offline & Local AI",
                             onClick = { onNavigate(PdaRoute.OfflineSystem) }
                         )
                     }
@@ -533,11 +547,18 @@ fun SettingsScreen(
                         onCheckedChange = { viewModel.updatePrivacySettings(prefs.memoryAutoSuggest, it) }
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    PdaPrimaryButton(
-                        label = "Open Privacy Center",
-                        icon = Icons.Rounded.Security,
-                        onClick = { onNavigate(PdaRoute.PrivacyCenter) }
-                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PdaPrimaryButton(
+                            label = "Owner Security Center (Code A / B)",
+                            icon = Icons.Rounded.VerifiedUser,
+                            onClick = { onNavigate(PdaRoute.SecurityCenter) }
+                        )
+                        PdaSecondaryButton(
+                            label = "Open Privacy Center",
+                            icon = Icons.Rounded.Security,
+                            onClick = { onNavigate(PdaRoute.PrivacyCenter) }
+                        )
+                    }
                 }
             }
         }
@@ -717,7 +738,47 @@ fun SettingsScreen(
             }
         }
 
-        // 15. About PDA
+        // 15. Optional Study & Focus Features (Default OFF)
+        if (sectionVisibility[15].second) {
+            item(key = "sec_optional_features") {
+                SettingsSectionCard(
+                    title = "Optional Features (Default OFF)",
+                    subtitle = "Enable Focus Distraction Monitoring or Exam & Study Planner only if you need them",
+                    icon = Icons.Rounded.School,
+                    testTag = "settings_section_optional"
+                ) {
+                    PdaSwitchRow(
+                        title = "Focus Distraction Monitoring",
+                        subtitle = "Uses UsageStats during active Focus sessions to log distraction switches & alert you",
+                        checked = prefs.focusBlockingFeatureEnabled,
+                        onCheckedChange = viewModel::updateFocusBlockingFeatureEnabled
+                    )
+                    PdaSwitchRow(
+                        title = "Exam & Study Planner",
+                        subtitle = "Exam deadlines, chapter readiness & AI timetable builder",
+                        checked = prefs.examPlannerEnabled,
+                        onCheckedChange = viewModel::updateExamPlannerEnabled
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PdaSecondaryButton(
+                            label = "Open Focus Mode",
+                            onClick = { onNavigate(PdaRoute.FocusMode) }
+                        )
+                        PdaSecondaryButton(
+                            label = "Open Exam Planner",
+                            onClick = { onNavigate(PdaRoute.ExamPlanner) }
+                        )
+                        PdaSecondaryButton(
+                            label = "AI Image Studio",
+                            onClick = { onNavigate(PdaRoute.ImageStudio) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 16. About PDA
         if (sectionVisibility[14].second) {
             item(key = "sec_about") {
                 SettingsSectionCard(

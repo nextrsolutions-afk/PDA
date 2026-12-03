@@ -84,6 +84,8 @@ class HelloPdaWakeService : Service() {
     private var shouldKeepListening = false
     @Volatile
     private var preferredLocaleTag: String = "en-US"
+    @Volatile
+    private var preferOfflineSpeech: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -122,11 +124,13 @@ class HelloPdaWakeService : Service() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgsType)
         shouldKeepListening = true
         serviceScope.launch {
-            preferredLocaleTag = runCatching {
-                UserPreferencesRepository(applicationContext).preferencesFlow.first().language.localeTag
-            }.getOrDefault("en-US")
+            val prefs = runCatching {
+                UserPreferencesRepository(applicationContext).preferencesFlow.first()
+            }.getOrNull()
+            preferredLocaleTag = prefs?.language?.localeTag ?: "en-US"
+            preferOfflineSpeech = prefs?.offlineModeEnabled == true
             mainHandler.post {
-                HelloPdaBus.updateRunning(true, "Listening for \"Hello PDA\" ($preferredLocaleTag)")
+                HelloPdaBus.updateRunning(true, "Listening for \"Hey PDA\" / \"Hello PDA\" ($preferredLocaleTag)")
                 startRecognitionCycle()
             }
         }
@@ -201,6 +205,9 @@ class HelloPdaWakeService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                if (preferOfflineSpeech) {
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                }
             }
             recognizer.startListening(recIntent)
         }.onFailure {
@@ -212,16 +219,7 @@ class HelloPdaWakeService : Service() {
     private fun handleSpokenPhrase(spoken: String) {
         if (spoken.isBlank()) return
         HelloPdaBus.updateHeard(spoken)
-        val lower = spoken.lowercase()
-        val triggers = listOf("hello pda", "hey pda", "hi pda")
-        val matched = triggers.firstOrNull { it in lower } ?: return
-        val after = lower.substringAfter(matched).trim()
-        val command = if (after.isNotBlank()) {
-            val idx = lower.indexOf(matched) + matched.length
-            spoken.substring(idx).trim()
-        } else {
-            "Hello PDA"
-        }
+        val command = extractWakeCommand(spoken) ?: return
         HelloPdaBus.emitWakeCommand(command)
         val launch = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -288,8 +286,8 @@ class HelloPdaWakeService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Hello PDA Listener Active")
-            .setContentText("Microphone listening for \"Hello PDA\". Tap Stop to disable.")
+            .setContentTitle("PDA Opt-In Voice Listener Active")
+            .setContentText("Microphone listening for \"Hey PDA\" or \"Hello PDA\". Tap Stop to disable.")
             .setContentIntent(openIntent)
             .addAction(0, "Stop", stopIntent)
             .setOngoing(true)
@@ -301,6 +299,18 @@ class HelloPdaWakeService : Service() {
         const val NOTIFICATION_ID = 7701
         const val ACTION_STOP = "com.example.action.STOP_HELLO_PDA"
         const val EXTRA_WAKE_COMMAND = "extra_wake_command"
+
+        fun extractWakeCommand(spoken: String): String? {
+            val trimmed = spoken.trim()
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase()
+            val triggers = listOf("hello pda", "hey pda", "hi pda")
+            val matched = triggers.firstOrNull { it in lower } ?: return null
+            val idx = lower.indexOf(matched) + matched.length
+            val remainder = trimmed.substring(idx).trim().trimStart(',', ':', ';', '-', '.', '!')
+                .trim()
+            return remainder.ifBlank { "Hello PDA" }
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, HelloPdaWakeService::class.java)

@@ -1,15 +1,13 @@
 package com.example
 
-import android.Manifest
 import android.app.Application
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
-import androidx.core.content.ContextCompat
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiProvider
 import com.example.core.ai.AiRouter
+import com.example.core.ai.ImageStudioService
 import com.example.core.ai.RealSearchProvider
 import com.example.core.ai.SearchProvider
 import com.example.core.automation.AutomationEngine
@@ -19,9 +17,10 @@ import com.example.core.integrations.ExternalConnectorService
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.notifications.ReminderNotificationHelper
 import com.example.core.notifications.ReminderScheduler
+import com.example.core.offline.LocalLlmManager
 import com.example.core.offline.OfflineCommandProcessor
 import com.example.core.security.KeystoreCryptoManager
-import com.example.core.voice.HelloPdaWakeService
+import com.example.core.security.SecurityCenterManager
 import com.example.core.voice.VoiceController
 import com.example.data.local.PdaDatabase
 import com.example.data.preferences.UserPreferencesRepository
@@ -32,7 +31,6 @@ import com.example.data.repository.ProductivityRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class PdaAppContainer(context: Context) {
@@ -41,6 +39,9 @@ class PdaAppContainer(context: Context) {
     val database: PdaDatabase by lazy { PdaDatabase.getInstance(appContext) }
     val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(appContext) }
     val keystoreCryptoManager: KeystoreCryptoManager by lazy { KeystoreCryptoManager(appContext) }
+    val securityCenterManager: SecurityCenterManager by lazy {
+        SecurityCenterManager(appContext, keystoreCryptoManager)
+    }
     val reminderScheduler: ReminderScheduler by lazy { ReminderScheduler(appContext) }
     val deviceManager: DeviceIntegrationManager by lazy { DeviceIntegrationManager(appContext) }
     val voiceController: VoiceController by lazy { VoiceController(appContext) }
@@ -59,7 +60,24 @@ class PdaAppContainer(context: Context) {
     }
 
     val focusModeManager: FocusModeManager by lazy {
-        FocusModeManager(appContext, preferencesRepository)
+        FocusModeManager(appContext, preferencesRepository, aiAndMemoryRepository)
+    }
+
+    val localLlmManager: LocalLlmManager by lazy {
+        LocalLlmManager(
+            context = appContext,
+            aiMemoryRepo = aiAndMemoryRepository,
+            preferencesRepo = preferencesRepository
+        )
+    }
+
+    val imageStudioService: ImageStudioService by lazy {
+        ImageStudioService(
+            context = appContext,
+            aiMemoryRepo = aiAndMemoryRepository,
+            preferencesRepo = preferencesRepository,
+            keystoreCrypto = keystoreCryptoManager
+        )
     }
 
     val offlineMessageQueueManager: OfflineMessageQueueManager by lazy {
@@ -88,7 +106,8 @@ class PdaAppContainer(context: Context) {
         AiRouter(
             aiMemoryRepo = aiAndMemoryRepository,
             preferencesRepo = preferencesRepository,
-            keystoreCrypto = keystoreCryptoManager
+            keystoreCrypto = keystoreCryptoManager,
+            localInferenceGateway = localLlmManager
         )
     }
     val aiProvider: AiProvider by lazy { aiRouter }
@@ -124,7 +143,9 @@ class PdaAppContainer(context: Context) {
             preferencesRepo = preferencesRepository,
             queueManager = offlineMessageQueueManager,
             focusModeManager = focusModeManager,
-            externalConnectorService = externalConnectorService
+            externalConnectorService = externalConnectorService,
+            securityCenterManager = securityCenterManager,
+            localLlmManager = localLlmManager
         )
     }
 }
@@ -144,12 +165,7 @@ class PdaApplication : Application() {
             container.aiAndMemoryRepository.ensureDefaultPermissionPolicies()
             container.focusModeManager.recoverExpiredSessionOnStartup()
             container.offlineMessageQueueManager.recoverPendingAfterRestart(staleProcessingAgeMs = 60_000L)
-            val prefs = container.preferencesRepository.preferencesFlow.first()
-            if (prefs.helloPdaBackgroundEnabled &&
-                ContextCompat.checkSelfPermission(this@PdaApplication, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            ) {
-                runCatching { HelloPdaWakeService.start(this@PdaApplication) }
-            }
+            // Opt-in voice listening MUST only be started manually by the user from UI.
         }
         runCatching {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

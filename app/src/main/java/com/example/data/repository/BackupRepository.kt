@@ -7,6 +7,7 @@ import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.DynamicPageEntity
+import com.example.data.local.entity.ExamPlanEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.FinanceBudgetEntity
 import com.example.data.local.entity.FinanceTransactionEntity
@@ -33,7 +34,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class PdaBackupSnapshot(
-    val schemaVersion: Int = 4,
+    val schemaVersion: Int = 5,
     val exportedAtMillis: Long = System.currentTimeMillis(),
     val tasks: List<TaskEntity> = emptyList(),
     val goals: List<GoalEntity> = emptyList(),
@@ -49,7 +50,7 @@ data class PdaBackupSnapshot(
     val learningSessions: List<LearningSessionEntity> = emptyList(),
     val projects: List<ProjectEntity> = emptyList(),
     val memories: List<MemoryEntity> = emptyList(),
-    // API provider metadata ONLY (API keys/secrets are never exported in plaintext)
+    // API provider metadata ONLY (API keys/secrets and security PIN hashes are never exported)
     val aiProviders: List<AiProviderConfigEntity> = emptyList(),
     val automationRules: List<AutomationRuleEntity> = emptyList(),
     val knowledgeDocuments: List<KnowledgeDocumentEntity> = emptyList(),
@@ -59,7 +60,8 @@ data class PdaBackupSnapshot(
     val permissionPolicies: List<PermissionPolicyEntity> = emptyList(),
     val conversations: List<ConversationEntity> = emptyList(),
     val chatMessages: List<ChatMessageEntity> = emptyList(),
-    val toolConfigs: List<ToolConfigEntity> = emptyList()
+    val toolConfigs: List<ToolConfigEntity> = emptyList(),
+    val examPlans: List<ExamPlanEntity> = emptyList()
 )
 
 class BackupRepository(private val database: PdaDatabase) {
@@ -99,7 +101,8 @@ class BackupRepository(private val database: PdaDatabase) {
             permissionPolicies = aiDao.getPermissionPoliciesSync(),
             conversations = allConversations,
             chatMessages = allMessages,
-            toolConfigs = aiDao.getToolConfigsSync()
+            toolConfigs = aiDao.getToolConfigsSync(),
+            examPlans = aiDao.getExamPlansSync()
         )
         return json.encodeToString(snapshot)
     }
@@ -141,6 +144,7 @@ class BackupRepository(private val database: PdaDatabase) {
             snapshot.conversations.forEach { aiDao.insertConversation(it); restoredCount++ }
             snapshot.chatMessages.forEach { aiDao.insertMessage(it); restoredCount++ }
             snapshot.toolConfigs.forEach { aiDao.upsertToolConfig(it); restoredCount++ }
+            snapshot.examPlans.forEach { aiDao.upsertExamPlan(it); restoredCount++ }
         }
         restoredCount
     }

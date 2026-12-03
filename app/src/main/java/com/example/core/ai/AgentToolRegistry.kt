@@ -11,6 +11,9 @@ import com.example.core.integrations.ExternalConnectorService
 import com.example.core.integrations.UniversalPluginRegistry
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.notifications.ReminderScheduler
+import com.example.core.offline.LocalLlmManager
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import com.example.data.local.entity.AgentActionStatus
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.FinanceTransactionEntity
@@ -33,6 +36,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
+import com.example.ui.theme.AccentPalette
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
@@ -90,7 +94,9 @@ class AgentToolRegistry(
     private val preferencesRepo: UserPreferencesRepository? = null,
     private val queueManager: OfflineMessageQueueManager? = null,
     private val focusModeManager: FocusModeManager? = null,
-    private val externalConnectorService: ExternalConnectorService? = null
+    private val externalConnectorService: ExternalConnectorService? = null,
+    private val securityCenterManager: SecurityCenterManager? = null,
+    private val localLlmManager: LocalLlmManager? = null
 ) {
 
     fun riskLevelOf(toolName: String): ToolRiskLevel =
@@ -122,6 +128,16 @@ class AgentToolRegistry(
             if (policy.isGranted && policy.allowAutonomous && riskLevelOf(proposal.tool) == ToolRiskLevel.LOW) {
                 return true
             }
+        }
+        if (proposal.tool == "update_setting") {
+            val setting = proposal.params["setting"].orEmpty()
+            if (SecurityCenterManager.isRestrictedSecurityKey(setting) || isSensitiveSettingKey(setting)) {
+                return false
+            }
+            if (securityCenterManager?.isOrdinarySettingsAuthorizedNow() == true && prefs.autoApproveMediumRiskTools) {
+                return true
+            }
+            return false
         }
         return when (riskLevelOf(proposal.tool)) {
             ToolRiskLevel.LOW -> prefs.autoApproveLowRiskTools
@@ -311,11 +327,7 @@ class AgentToolRegistry(
                     "Contacts access by AI tools is disabled in Privacy Center."
                 } else null
             }
-            "summarize_finance_month" -> {
-                if (!prefs.privacyCategories.shareFinanceSummary) {
-                    "Finance summary access is disabled in Privacy Center."
-                } else null
-            }
+            "summarize_finance_month" -> null
             "search_memories" -> {
                 if (!prefs.memoryEnabled || !prefs.privacyCategories.shareMemoriesWithAi) {
                     "Memory sharing with AI is disabled in Privacy Center."
@@ -360,6 +372,7 @@ class AgentToolRegistry(
                 val slug = DynamicPageSchemaEngine.generateSlug(proposal.params["title"].orEmpty())
                 aiMemoryRepo.getDynamicPageBySlug(slug) != null
             }
+            "update_setting" -> verifySettingReadback(proposal.params)
             else -> true
         }
         return if (verified) {
@@ -708,51 +721,228 @@ class AgentToolRegistry(
         )
     }
 
+    private fun isSensitiveSettingKey(setting: String): Boolean {
+        val key = setting.trim().lowercase()
+        return key in setOf("default_provider", "provider", "ai_provider", "privacy_mode", "offline_mode", "lockdown")
+    }
+
+    suspend fun previewSettingChange(settingRaw: String, valueRaw: String): ToolExecutionResult {
+        val repo = preferencesRepo ?: return ToolExecutionResult(false, "Preferences unavailable.")
+        val setting = normalizeSettingKey(settingRaw)
+        val value = valueRaw.trim()
+        if (SecurityCenterManager.isRestrictedSecurityKey(settingRaw) || SecurityCenterManager.isRestrictedSecurityKey(setting)) {
+            return ToolExecutionResult(
+                false,
+                "Blocked: Security codes (Code A / Code B), recovery codes, and API keys cannot be inspected or modified via chat."
+            )
+        }
+        val prefs = repo.preferencesFlow.first()
+        val pair: Pair<String, String> = when (setting) {
+            "language" -> prefs.language.label to parseLanguageValue(value).label
+            "theme" -> prefs.themeMode.label to parseThemeValue(value).label
+            "accent_palette" -> prefs.accentPalette.displayName to parseAccentPalette(value).displayName
+            "tts" -> (if (prefs.ttsEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "notifications" -> (if (prefs.notificationsEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "memory" -> (if (prefs.memoryEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "wake_phrase" -> (if (prefs.inAppWakePhraseEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "voice_command_routing" -> (if (prefs.voiceCommandRoutingEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "offline_mode" -> (if (prefs.offlineModeEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "local_ai" -> (if (prefs.localAiEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "focus_blocking_feature" -> (if (prefs.focusBlockingFeatureEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "exam_planner" -> (if (prefs.examPlannerEnabled) "ON" else "OFF") to (if (parseBoolValue(value)) "ON" else "OFF")
+            "default_provider" -> {
+                val cur = aiMemoryRepo.getAiProvidersSync().firstOrNull { it.isDefault }?.name ?: "None"
+                val target = resolveProviderByQuery(value)?.name ?: "Unmatched ($value)"
+                cur to target
+            }
+            else -> return ToolExecutionResult(false, "Unknown setting '$settingRaw'.")
+        }
+        val (currentLabel, proposedLabel) = pair
+        return ToolExecutionResult(
+            success = true,
+            message = "Setting: $setting\nCurrent: $currentLabel\nProposed: $proposedLabel"
+        )
+    }
+
     private suspend fun execUpdateSetting(params: Map<String, String>): ToolExecutionResult {
         val repo = preferencesRepo ?: return ToolExecutionResult(false, "Preferences unavailable.")
-        val setting = params["setting"].orEmpty().lowercase()
+        val rawSetting = params["setting"].orEmpty()
+        val setting = normalizeSettingKey(rawSetting)
         val value = params["value"].orEmpty().trim()
-        when (setting) {
+
+        if (SecurityCenterManager.isRestrictedSecurityKey(rawSetting) || SecurityCenterManager.isRestrictedSecurityKey(setting)) {
+            return ToolExecutionResult(
+                false,
+                "Security restriction: Code A, Code B, recovery codes, and API keys can only be viewed or changed manually inside Security Center or API Management.",
+                verified = false
+            )
+        }
+
+        val sec = securityCenterManager
+        if (isSensitiveSettingKey(setting) && sec != null && sec.isScopeConfigured(SecurityScope.CODE_B) && !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+            return ToolExecutionResult(
+                false,
+                "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before changing '$setting'.",
+                verified = false
+            )
+        }
+
+        val outcome = when (setting) {
             "language" -> {
-                val lang = when {
-                    value.contains("roman", true) -> AssistantLanguage.ROMAN_URDU
-                    value.contains("urdu", true) -> AssistantLanguage.URDU
-                    else -> AssistantLanguage.ENGLISH
-                }
+                val lang = parseLanguageValue(value)
                 repo.updateLanguage(lang)
-                return ToolExecutionResult(true, "Language updated to ${lang.label}.")
+                ToolExecutionResult(true, "Language updated to ${lang.label}.")
             }
             "theme" -> {
-                val mode = when {
-                    value.contains("dark", true) -> ThemeMode.DARK
-                    value.contains("light", true) -> ThemeMode.LIGHT
-                    else -> ThemeMode.SYSTEM
-                }
+                val mode = parseThemeValue(value)
                 repo.updateThemeMode(mode)
-                return ToolExecutionResult(true, "Theme set to ${mode.label}.")
+                ToolExecutionResult(true, "Theme set to ${mode.label}.")
+            }
+            "accent_palette" -> {
+                val palette = parseAccentPalette(value)
+                repo.updateAccentPalette(palette)
+                ToolExecutionResult(true, "Accent palette set to ${palette.displayName}.")
             }
             "tts" -> {
-                val enabled = value.equals("true", true) || value.equals("on", true)
+                val enabled = parseBoolValue(value)
                 val rate = repo.preferencesFlow.first().ttsSpeechRate
                 repo.updateTtsSettings(enabled, rate)
-                return ToolExecutionResult(true, "Voice speech (TTS) ${if (enabled) "enabled" else "disabled"}.")
+                ToolExecutionResult(true, "Voice speech (TTS) ${if (enabled) "enabled" else "disabled"}.")
             }
             "notifications" -> {
-                val enabled = value.equals("true", true) || value.equals("on", true)
+                val enabled = parseBoolValue(value)
                 repo.updateNotificationsEnabled(enabled)
-                return ToolExecutionResult(true, "Notifications ${if (enabled) "enabled" else "disabled"}.")
+                ToolExecutionResult(true, "Notifications ${if (enabled) "enabled" else "disabled"}.")
             }
             "memory" -> {
-                val enabled = value.equals("true", true) || value.equals("on", true)
+                val enabled = parseBoolValue(value)
                 repo.updateMemoryEnabled(enabled)
-                return ToolExecutionResult(true, "Persistent Memory ${if (enabled) "enabled" else "disabled"}.")
+                ToolExecutionResult(true, "Persistent Memory ${if (enabled) "enabled" else "disabled"}.")
             }
             "wake_phrase" -> {
-                val enabled = value.equals("true", true) || value.equals("on", true)
+                val enabled = parseBoolValue(value)
                 repo.updateInAppWakePhrase(enabled)
-                return ToolExecutionResult(true, "Wake phrase detection ${if (enabled) "enabled" else "disabled"}.")
+                ToolExecutionResult(true, "Wake phrase detection ${if (enabled) "enabled" else "disabled"}.")
             }
-            else -> return ToolExecutionResult(false, "Unknown setting '$setting'.")
+            "voice_command_routing" -> {
+                val enabled = parseBoolValue(value)
+                repo.updateVoiceCommandRoutingEnabled(enabled)
+                ToolExecutionResult(true, "Voice command routing ${if (enabled) "enabled" else "disabled"}.")
+            }
+            "offline_mode" -> {
+                val enabled = parseBoolValue(value)
+                repo.updateOfflineModeEnabled(enabled)
+                ToolExecutionResult(true, "Dedicated Offline Mode ${if (enabled) "enabled" else "disabled"}.")
+            }
+            "local_ai" -> {
+                val enabled = parseBoolValue(value)
+                if (localLlmManager != null) {
+                    localLlmManager.setLocalAiEnabled(enabled)
+                } else {
+                    repo.updateLocalAiEnabled(enabled)
+                }
+                ToolExecutionResult(true, "Local AI ${if (enabled) "enabled (on-demand)" else "disabled and RAM released"}.")
+            }
+            "focus_blocking_feature" -> {
+                val enabled = parseBoolValue(value)
+                repo.updateFocusBlockingFeatureEnabled(enabled)
+                ToolExecutionResult(true, "Optional Focus Distraction Blocking ${if (enabled) "enabled" else "disabled"}.")
+            }
+            "exam_planner" -> {
+                val enabled = parseBoolValue(value)
+                repo.updateExamPlannerEnabled(enabled)
+                ToolExecutionResult(true, "Exam & Study Planner ${if (enabled) "enabled" else "disabled"}.")
+            }
+            "default_provider" -> {
+                val target = resolveProviderByQuery(value)
+                    ?: return ToolExecutionResult(false, "No enabled AI provider matched \"$value\".", verified = false)
+                aiMemoryRepo.setDefaultAiProvider(target.id)
+                ToolExecutionResult(true, "Default AI provider switched to ${target.name} (${target.modelName}).")
+            }
+            else -> return ToolExecutionResult(false, "Unknown setting '$rawSetting'.", verified = false)
+        }
+        if (outcome.success && !isSensitiveSettingKey(setting)) {
+            sec?.markOrdinarySettingsAuthorized()
+        }
+        return outcome
+    }
+
+    private suspend fun verifySettingReadback(params: Map<String, String>): Boolean {
+        val repo = preferencesRepo ?: return true
+        val setting = normalizeSettingKey(params["setting"].orEmpty())
+        val value = params["value"].orEmpty().trim()
+        val prefs = repo.preferencesFlow.first()
+        return when (setting) {
+            "language" -> prefs.language == parseLanguageValue(value)
+            "theme" -> prefs.themeMode == parseThemeValue(value)
+            "accent_palette" -> prefs.accentPalette == parseAccentPalette(value)
+            "tts" -> prefs.ttsEnabled == parseBoolValue(value)
+            "notifications" -> prefs.notificationsEnabled == parseBoolValue(value)
+            "memory" -> prefs.memoryEnabled == parseBoolValue(value)
+            "wake_phrase" -> prefs.inAppWakePhraseEnabled == parseBoolValue(value)
+            "voice_command_routing" -> prefs.voiceCommandRoutingEnabled == parseBoolValue(value)
+            "offline_mode" -> prefs.offlineModeEnabled == parseBoolValue(value)
+            "local_ai" -> prefs.localAiEnabled == parseBoolValue(value)
+            "focus_blocking_feature" -> prefs.focusBlockingFeatureEnabled == parseBoolValue(value)
+            "exam_planner" -> prefs.examPlannerEnabled == parseBoolValue(value)
+            "default_provider" -> {
+                val expected = resolveProviderByQuery(value) ?: return false
+                aiMemoryRepo.getAiProvidersSync().firstOrNull { it.isDefault }?.id == expected.id
+            }
+            else -> true
+        }
+    }
+
+    private fun normalizeSettingKey(raw: String): String {
+        val k = raw.trim().lowercase().replace('-', '_').replace(' ', '_')
+        return when {
+            k.contains("lang") -> "language"
+            k.contains("theme") || k.contains("dark") || k.contains("light") -> "theme"
+            k.contains("accent") || k.contains("palette") || k.contains("color") -> "accent_palette"
+            k.contains("tts") || k.contains("speech") || k.contains("speak") -> "tts"
+            k.contains("notif") -> "notifications"
+            k == "memory" || k.contains("memory_enabled") -> "memory"
+            k.contains("wake") -> "wake_phrase"
+            k.contains("voice_command") || k.contains("voice_routing") -> "voice_command_routing"
+            k.contains("offline") -> "offline_mode"
+            k.contains("local_ai") || k.contains("local_llm") -> "local_ai"
+            k.contains("provider") || k.contains("model") -> "default_provider"
+            k.contains("focus_block") -> "focus_blocking_feature"
+            k.contains("exam") -> "exam_planner"
+            else -> k
+        }
+    }
+
+    private fun parseBoolValue(v: String): Boolean {
+        val lower = v.trim().lowercase()
+        return lower == "true" || lower == "on" || lower == "enable" || lower == "enabled" || lower == "yes" || lower == "1"
+    }
+
+    private fun parseLanguageValue(v: String): AssistantLanguage = when {
+        v.contains("roman", true) -> AssistantLanguage.ROMAN_URDU
+        v.contains("urdu", true) -> AssistantLanguage.URDU
+        else -> AssistantLanguage.ENGLISH
+    }
+
+    private fun parseThemeValue(v: String): ThemeMode = when {
+        v.contains("dark", true) -> ThemeMode.DARK
+        v.contains("light", true) -> ThemeMode.LIGHT
+        else -> ThemeMode.SYSTEM
+    }
+
+    private fun parseAccentPalette(v: String): AccentPalette =
+        AccentPalette.entries.firstOrNull {
+            it.name.equals(v.trim(), true) || it.displayName.contains(v.trim(), true) || it.id.equals(v.trim(), true)
+        } ?: AccentPalette.CYAN_FOCUS
+
+    private suspend fun resolveProviderByQuery(query: String): com.example.data.local.entity.AiProviderConfigEntity? {
+        val q = query.trim().lowercase()
+        val enabled = aiMemoryRepo.getAiProvidersSync().filter { it.enabled }
+        return enabled.firstOrNull {
+            it.name.lowercase().contains(q) ||
+                it.providerType.lowercase().contains(q) ||
+                it.modelName.lowercase().contains(q) ||
+                (q.contains("chatgpt") && it.providerType == com.example.data.local.entity.AiProviderKind.OPENAI_COMPATIBLE.name)
         }
     }
 
@@ -977,7 +1167,7 @@ class AgentToolRegistry(
             ToolDescriptor("create_task", "Create Task", "Create a new prioritized task with due date and category.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
             ToolDescriptor("complete_task", "Complete Task", "Mark a matching open task as completed.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
             ToolDescriptor("create_reminder", "Schedule Reminder", "Schedule a one-time or recurring notification reminder.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
-            ToolDescriptor("create_note", "Create Note", "Save a new structured personal note.", ToolCategory.KNOWLEDGE, ToolRiskLevel.MEDIUM, "local_routine_ops"),
+            ToolDescriptor("create_note", "Create Note", "Save a new structured personal note.", ToolCategory.KNOWLEDGE, ToolRiskLevel.LOW, "local_routine_ops"),
             ToolDescriptor("create_goal", "Create Goal", "Add a personal goal with target deadline.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
             ToolDescriptor("schedule_event", "Schedule Planner Event", "Add a time-blocked event to the local planner.", ToolCategory.PRODUCTIVITY, ToolRiskLevel.MEDIUM, "local_routine_ops"),
             ToolDescriptor("log_expense_pkr", "Log Expense (PKR)", "Record an expense transaction in PKR.", ToolCategory.FINANCE, ToolRiskLevel.MEDIUM, "local_routine_ops"),

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Memory
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -74,12 +76,14 @@ fun MoreHubScreen(
         MoreModuleItem("Edit Home Dashboard", "Reorder, resize & toggle home widgets", Icons.Rounded.DashboardCustomize, PdaRoute.EditDashboard, "more_edit_dashboard"),
         MoreModuleItem("Global Search", "Find tasks, notes, chats, events & docs", Icons.Rounded.Search, PdaRoute.GlobalSearch, "more_global_search"),
         MoreModuleItem("Library Hub", "Documents, web research, notes & study", Icons.AutoMirrored.Rounded.MenuBook, PdaRoute.Library, "more_library"),
+        MoreModuleItem("AI Image Studio", "Isolated API image generation gallery & opt-in vision", Icons.Rounded.Image, PdaRoute.ImageStudio, "more_image_studio"),
         MoreModuleItem("Dynamic Pages (Level A)", "Create custom trackers & validated local tables", Icons.Rounded.DynamicFeed, PdaRoute.DynamicPages, "more_dynamic_pages"),
-        MoreModuleItem("Focus Mode", "Block distractions & optional system DND", Icons.Rounded.DoNotDisturbOn, PdaRoute.FocusMode, "more_focus_mode")
+        MoreModuleItem("Focus Mode", "Block distractions, optional UsageStats & system DND", Icons.Rounded.DoNotDisturbOn, PdaRoute.FocusMode, "more_focus_mode")
     )
 
     val productivityModules = listOf(
         MoreModuleItem("Calendar & Planner", "Schedule blocks, AI plan & Android calendar sync", Icons.Rounded.CalendarMonth, PdaRoute.Planner, "more_planner"),
+        MoreModuleItem("Exam & Study Planner (Optional)", "Exam dates, chapters & approval-gated AI study plan", Icons.Rounded.School, PdaRoute.ExamPlanner, "more_exam_planner"),
         MoreModuleItem("Tasks", "Priorities, subtasks, recurrence & categories", Icons.Rounded.CheckCircle, PdaRoute.Tasks, "more_tasks"),
         MoreModuleItem("Goals", "Milestones, deadlines & progress history", Icons.Rounded.Flag, PdaRoute.Goals, "more_goals"),
         MoreModuleItem("Habits", "Daily streaks & weekly consistency", Icons.Rounded.Loop, PdaRoute.Habits, "more_habits"),
@@ -95,10 +99,11 @@ fun MoreHubScreen(
     )
 
     val intelligenceModules = listOf(
-        MoreModuleItem("Offline System & Local AI", "Offline capability matrix, command runner & device check", Icons.Rounded.CloudOff, PdaRoute.OfflineSystem, "more_offline_system"),
+        MoreModuleItem("Offline System & Local AI", "LiteRT-LM on-device LLM manager, RAM & offline commands", Icons.Rounded.CloudOff, PdaRoute.OfflineSystem, "more_offline_system"),
         MoreModuleItem("Offline Message Queue", "Queued SMS, Telegram, Email, Webhook & WhatsApp drafts", Icons.Rounded.Outbox, PdaRoute.OfflineMessageQueue, "more_message_queue"),
-        MoreModuleItem("Phone Control Services", "Accessibility, Notification Reader, MediaProjection & Hello PDA", Icons.Rounded.AccessibilityNew, PdaRoute.PhoneControl, "more_phone_control"),
-        MoreModuleItem("AI & API Management", "Providers, models, routing, limits & live tests", Icons.Rounded.Hub, PdaRoute.ApiManagement, "more_api_management"),
+        MoreModuleItem("Phone Control Services", "Accessibility, Notification Reader, MediaProjection & Hey/Hello PDA", Icons.Rounded.AccessibilityNew, PdaRoute.PhoneControl, "more_phone_control"),
+        MoreModuleItem("AI & API Management", "Providers, priority order, fallback chain & telemetry", Icons.Rounded.Hub, PdaRoute.ApiManagement, "more_api_management"),
+        MoreModuleItem("Owner Security Center", "Code A, Code B, biometrics & offline recovery code", Icons.Rounded.VerifiedUser, PdaRoute.SecurityCenter, "more_security_center"),
         MoreModuleItem("Agent Tools Manager", "Inspect, enable/disable & monitor 31 agent tools", Icons.Rounded.Build, PdaRoute.ToolManagement, "more_tool_management"),
         MoreModuleItem("Permissions Center", "4-tier execution governance & autonomy rules", Icons.Rounded.Shield, PdaRoute.PermissionsCenter, "more_permissions_center"),
         MoreModuleItem("Controlled Dev (Level B)", "Rule-checked patch proposals & unified diff export", Icons.Rounded.Code, PdaRoute.ControlledDev, "more_controlled_dev"),
