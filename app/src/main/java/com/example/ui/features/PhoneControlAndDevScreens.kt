@@ -935,6 +935,24 @@ fun PermissionsCenterScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
+                state.statusMessage?.let { msg ->
+                    val isLocked = msg.contains("Security Center", ignoreCase = true)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    PdaStatusChip(
+                        label = msg,
+                        containerColor = if (isLocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (isLocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    if (isLocked) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        PdaSecondaryButton(
+                            label = "Open Security Center",
+                            icon = Icons.Rounded.Security,
+                            onClick = { onNavigate(PdaRoute.SecurityCenter) },
+                            modifier = Modifier.testTag("permissions_open_security_center_button")
+                        )
+                    }
+                }
             }
         }
 

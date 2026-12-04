@@ -133,6 +133,9 @@ class PdaUpgradeV2Test {
 
     @After
     fun teardown() {
+        if (::localLlmManager.isInitialized) {
+            localLlmManager.shutdown()
+        }
         db.close()
         dataStoreScope.cancel()
         prefsFile.delete()

@@ -10,6 +10,8 @@ import com.example.core.ai.ChatAttachmentCodec
 import com.example.core.ai.GeminiRestAdapter
 import com.example.core.ai.OpenAiCompatibleAdapter
 import com.example.core.knowledge.KnowledgeDocumentExtractor
+import com.example.core.offline.LocalLlmManager
+import com.example.core.security.SecurityCenterManager
 import com.example.core.sharing.ConversationExporter
 import com.example.core.voice.VoiceController
 import com.example.data.local.entity.AiAuthMethod
@@ -273,5 +275,32 @@ class PdaUpgradePureJvmTest {
         )
         assertEquals(1, state.steps.size)
         assertEquals(AgentStepStatus.COMPLETED, state.steps.first().status)
+    }
+
+    @Test
+    fun localLlmValidationAndSecurityRedactionHelpers_enforceStrictRules() {
+        val okModel = LocalLlmManager.validateModelFormat("gemma3-1b-it-int4.litertlm?download=true")
+        assertTrue(okModel.isSuccess)
+
+        val rejectedGguf = LocalLlmManager.validateModelFormat("llama-3.2-1b.gguf")
+        assertTrue(rejectedGguf.isFailure)
+        assertTrue(rejectedGguf.exceptionOrNull()?.message?.contains("GGUF", ignoreCase = true) == true)
+
+        val rejectedBin = LocalLlmManager.validateModelFormat("weights.bin")
+        assertTrue(rejectedBin.isFailure)
+
+        assertEquals("LOCAL_HASH_ONLY", LocalLlmManager.classifyChecksumStatus("", "abc123"))
+        assertEquals("VERIFIED", LocalLlmManager.classifyChecksumStatus("ABC123", "abc123"))
+        assertEquals("FAILED_CHECKSUM", LocalLlmManager.classifyChecksumStatus("deadbeef", "abc123"))
+
+        assertTrue(SecurityCenterManager.isRestrictedSecurityKey("code_a"))
+        assertTrue(SecurityCenterManager.isRestrictedSecurityKey("Code B"))
+        assertTrue(SecurityCenterManager.isRestrictedSecurityKey("recovery_code"))
+        assertFalse(SecurityCenterManager.isRestrictedSecurityKey("theme"))
+
+        assertTrue(SecurityCenterManager.containsSensitiveSecurityMaterial("leak v1:120000:salt:hash"))
+        assertTrue(SecurityCenterManager.containsSensitiveSecurityMaterial("leak v1s1:120000:salt:hash"))
+        assertTrue(SecurityCenterManager.containsSensitiveSecurityMaterial("slot image_studio_api_key"))
+        assertFalse(SecurityCenterManager.containsSensitiveSecurityMaterial("Normal user setting changed"))
     }
 }

@@ -46,9 +46,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.ToolCategory
 import com.example.core.ai.ToolRiskLevel
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import com.example.data.local.entity.ToolConfigEntity
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.ui.components.PdaCard
+import com.example.ui.components.PdaSecondaryButton
 import com.example.ui.components.PdaSectionHeader
 import com.example.ui.components.PdaStatusChip
 import com.example.ui.navigation.PdaRoute
@@ -62,6 +65,7 @@ import java.util.Date
 @Composable
 fun ToolManagementScreen(
     aiMemoryRepo: AiAndMemoryRepository,
+    securityCenterManager: SecurityCenterManager? = null,
     onNavigate: (PdaRoute) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -71,6 +75,7 @@ fun ToolManagementScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
+    var securityLockMessage by remember { mutableStateOf<String?>(null) }
 
     val catalog = AgentToolRegistry.toolCatalog
     val filteredTools = remember(catalog, searchQuery, selectedCategory) {
@@ -157,6 +162,21 @@ fun ToolManagementScreen(
                             Text(" Audit Log")
                         }
                     }
+                    securityLockMessage?.let { lockMsg ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        PdaStatusChip(
+                            label = lockMsg,
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        PdaSecondaryButton(
+                            label = "Open Security Center",
+                            icon = Icons.Rounded.Shield,
+                            onClick = { onNavigate(PdaRoute.SecurityCenter) },
+                            modifier = Modifier.testTag("tools_open_security_center_button")
+                        )
+                    }
                 }
             }
 
@@ -189,8 +209,13 @@ fun ToolManagementScreen(
                         Switch(
                             checked = cfg.enabled,
                             onCheckedChange = { enabled ->
-                                scope.launch {
-                                    aiMemoryRepo.setToolEnabled(desc.name, enabled)
+                                if (securityCenterManager?.isScopeUnlockedInSession(SecurityScope.CODE_B) != true) {
+                                    securityLockMessage = "Locked: Unlock Owner Code B in Security Center before modifying tool access."
+                                } else {
+                                    securityLockMessage = null
+                                    scope.launch {
+                                        aiMemoryRepo.setToolEnabled(desc.name, enabled)
+                                    }
                                 }
                             },
                             modifier = Modifier.testTag("tool_toggle_${desc.name}")

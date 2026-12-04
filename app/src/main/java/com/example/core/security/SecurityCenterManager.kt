@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
@@ -674,30 +675,40 @@ class SecurityCenterManager(
 
     private fun hashSecretWithRandomSalt(secret: String): String {
         val salt = ByteArray(16).also { random.nextBytes(it) }
-        val derived = derivePbkdf2(secret, salt, PBKDF2_ITERATIONS)
+        val (prefix, algo) = selectPbkdf2Algorithm()
+        val derived = derivePbkdf2(secret, salt, PBKDF2_ITERATIONS, algo)
         val saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP)
         val hashB64 = Base64.encodeToString(derived, Base64.NO_WRAP)
-        return "v1:$PBKDF2_ITERATIONS:$saltB64:$hashB64"
+        return "$prefix:$PBKDF2_ITERATIONS:$saltB64:$hashB64"
     }
 
     private fun verifyHash(slot: String, candidate: String): Boolean {
         val stored = keystoreCrypto.readSecret(slot) ?: return false
         val parts = stored.split(':')
-        if (parts.size != 4 || parts[0] != "v1") return false
+        if (parts.size != 4) return false
+        val algo = when (parts[0]) {
+            HASH_PREFIX_SHA256 -> PBKDF2_SHA256_ALGO
+            HASH_PREFIX_SHA1 -> PBKDF2_SHA1_ALGO
+            else -> return false
+        }
         val iterations = parts[1].toIntOrNull() ?: return false
         val salt = runCatching { Base64.decode(parts[2], Base64.NO_WRAP) }.getOrNull() ?: return false
         val expected = runCatching { Base64.decode(parts[3], Base64.NO_WRAP) }.getOrNull() ?: return false
-        val actual = derivePbkdf2(candidate, salt, iterations)
+        val actual = runCatching { derivePbkdf2(candidate, salt, iterations, algo) }.getOrNull() ?: return false
         return MessageDigest.isEqual(expected, actual)
     }
 
-    private fun derivePbkdf2(secret: String, salt: ByteArray, iterations: Int): ByteArray {
-        val spec = PBEKeySpec(secret.toCharArray(), salt, iterations, KEY_BITS)
-        val algo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || !Build.FINGERPRINT.equals("robolectric", true)) {
-            "PBKDF2WithHmacSHA256"
-        } else {
-            "PBKDF2WithHmacSHA256"
+    private fun selectPbkdf2Algorithm(): Pair<String, String> {
+        return try {
+            SecretKeyFactory.getInstance(PBKDF2_SHA256_ALGO)
+            HASH_PREFIX_SHA256 to PBKDF2_SHA256_ALGO
+        } catch (_: NoSuchAlgorithmException) {
+            HASH_PREFIX_SHA1 to PBKDF2_SHA1_ALGO
         }
+    }
+
+    private fun derivePbkdf2(secret: String, salt: ByteArray, iterations: Int, algo: String): ByteArray {
+        val spec = PBEKeySpec(secret.toCharArray(), salt, iterations, KEY_BITS)
         val factory = SecretKeyFactory.getInstance(algo)
         return factory.generateSecret(spec).encoded
     }
@@ -719,6 +730,11 @@ class SecurityCenterManager(
         private const val MIN_CODE_LENGTH = 4
         private const val MAX_CODE_LENGTH = 64
         private const val MAX_ATTEMPTS_BEFORE_LOCKOUT = 5
+
+        private const val HASH_PREFIX_SHA256 = "v1"
+        private const val HASH_PREFIX_SHA1 = "v1s1"
+        private const val PBKDF2_SHA256_ALGO = "PBKDF2WithHmacSHA256"
+        private const val PBKDF2_SHA1_ALGO = "PBKDF2WithHmacSHA1"
 
         private const val SLOT_CODE_A_HASH = "pda_sec_code_a_pbkdf2"
         private const val SLOT_CODE_B_HASH = "pda_sec_code_b_pbkdf2"
@@ -750,7 +766,8 @@ class SecurityCenterManager(
                 "pda_sec_recovery_",
                 "ai_provider_secret_",
                 "image_studio_api_key",
-                "v1:120000:"
+                "v1:120000:",
+                "v1s1:120000:"
             ).any { lower.contains(it) }
         }
     }

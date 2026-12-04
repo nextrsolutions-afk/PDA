@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Queue
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AssistChip
@@ -55,6 +56,7 @@ import com.example.core.offline.LocalLlmRuntimeState
 import com.example.core.offline.OfflineCapabilityInspector
 import com.example.core.offline.OfflineCapabilityStatus
 import com.example.core.offline.OfflineCommandResult
+import com.example.core.security.SecurityScope
 import com.example.data.preferences.UserPreferences
 import com.example.ui.components.PdaCard
 import com.example.ui.components.PdaPrimaryButton
@@ -102,6 +104,7 @@ fun OfflineSystemScreen(
 
     var commandInput by remember { mutableStateOf("") }
     var commandResult by remember { mutableStateOf<OfflineCommandResult?>(null) }
+    var offlineSecurityMessage by remember { mutableStateOf<String?>(null) }
     var modelActionMessage by remember { mutableStateOf<String?>(null) }
     var customModelName by remember { mutableStateOf("") }
     var customModelUrl by remember { mutableStateOf("") }
@@ -116,7 +119,13 @@ fun OfflineSystemScreen(
             scope.launch {
                 val res = container.localLlmManager.importModelFromUri(uri, customExpectedSha.trim())
                 modelActionMessage = res.fold(
-                    onSuccess = { "Imported & verified ${it.displayName} (SHA-256: ${it.sha256Actual.take(12)}...)." },
+                    onSuccess = {
+                        if (it.status == "VERIFIED") {
+                            "Imported & verified ${it.displayName} (SHA-256: ${it.sha256Actual.take(12)}...)."
+                        } else {
+                            "Imported ${it.displayName}. Local SHA-256 recorded (${it.sha256Actual.take(12)}...); source unverified until expected SHA-256 is supplied."
+                        }
+                    },
                     onFailure = { it.localizedMessage ?: "Failed to import model." }
                 )
             }
@@ -209,13 +218,33 @@ fun OfflineSystemScreen(
                 Spacer(modifier = Modifier.height(PdaSpacing.xs))
                 PdaSwitchRow(
                     title = "Enable Dedicated Offline Mode",
-                    subtitle = "Forces Assistant chat and tools to run strictly on-device",
+                    subtitle = "Forces Assistant chat and tools to run strictly on-device (Code B protected)",
                     checked = prefs.offlineModeEnabled,
                     onCheckedChange = { enabled ->
-                        scope.launch { container.preferencesRepository.updateOfflineModeEnabled(enabled) }
+                        if (!container.securityCenterManager.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+                            offlineSecurityMessage = "Locked: Unlock Owner Code B in Security Center before changing Offline Mode."
+                        } else {
+                            offlineSecurityMessage = null
+                            scope.launch { container.preferencesRepository.updateOfflineModeEnabled(enabled) }
+                        }
                     },
                     switchTestTag = "offline_mode_master_switch"
                 )
+                offlineSecurityMessage?.let { lockMsg ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    PdaStatusChip(
+                        label = lockMsg,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    PdaSecondaryButton(
+                        label = "Open Security Center",
+                        icon = Icons.Rounded.Security,
+                        onClick = { onNavigate(PdaRoute.SecurityCenter) },
+                        modifier = Modifier.testTag("offline_open_security_center_button")
+                    )
+                }
                 Spacer(modifier = Modifier.height(PdaSpacing.xs))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -447,9 +476,17 @@ fun OfflineSystemScreen(
                                 OutlinedButton(
                                     onClick = {
                                         scope.launch {
+                                            val hasExpected = customExpectedSha.trim().isNotBlank() ||
+                                                model.sha256Expected.trim().isNotBlank()
                                             val res = container.localLlmManager.verifyInstalledModel(model, customExpectedSha)
                                             modelActionMessage = res.fold(
-                                                onSuccess = { "Verified SHA-256: ${it.take(16)}..." },
+                                                onSuccess = {
+                                                    if (hasExpected) {
+                                                        "Verified trusted SHA-256: ${it.take(16)}..."
+                                                    } else {
+                                                        "Local SHA-256 recorded (${it.take(16)}...) — no expected publisher SHA-256 supplied, source unverified."
+                                                    }
+                                                },
                                                 onFailure = { it.localizedMessage ?: "Verification failed." }
                                             )
                                         }

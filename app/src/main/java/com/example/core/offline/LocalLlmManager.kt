@@ -107,6 +107,7 @@ class LocalLlmManager(
         Thread(runnable, "pda-litertlm-worker").apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val runtimeMutex = Mutex()
+    private val stateMutex = Mutex()
     private val httpClient = customHttpClient ?: OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -179,6 +180,12 @@ class LocalLlmManager(
     }
 
     suspend fun refreshStateFromDisk() {
+        stateMutex.withLock {
+            refreshStateFromDiskLocked()
+        }
+    }
+
+    private suspend fun refreshStateFromDiskLocked() {
         val prefs = preferencesRepo.preferencesFlow.first()
         val deviceReport = OfflineCapabilityInspector.inspectDeviceAiCompatibility(appContext)
         val selected = getSelectedModelOrFirst()
@@ -203,7 +210,7 @@ class LocalLlmManager(
                     "Local AI is OFF. No model loaded in memory."
                 }
             LocalLlmRuntimeState.NOT_INSTALLED ->
-                "Local AI is ON, but no verified .litertlm model is selected/installed yet."
+                "Local AI is ON, but no .litertlm model is selected or installed yet."
             LocalLlmRuntimeState.INSTALLED_UNLOADED ->
                 "Ready (unloaded). ${selected?.displayName} will load lazily into RAM only when invoked."
             LocalLlmRuntimeState.LOADED_IDLE ->
@@ -460,20 +467,28 @@ class LocalLlmManager(
                 loadedModelPath = null
             }
         }
-        val prefs = preferencesRepo.preferencesFlow.first()
-        val selected = getSelectedModelOrFirst()
-        val nextState = when {
-            !prefs.localAiEnabled -> LocalLlmRuntimeState.DISABLED
-            selected != null && selected.localFilePath.isNotBlank() && File(selected.localFilePath).exists() ->
-                LocalLlmRuntimeState.INSTALLED_UNLOADED
-            else -> LocalLlmRuntimeState.NOT_INSTALLED
-        }
-        _snapshot.update {
-            it.copy(
-                runtimeState = nextState,
-                localAiEnabled = prefs.localAiEnabled,
-                statusDetail = reason
-            )
+        stateMutex.withLock {
+            val prefs = preferencesRepo.preferencesFlow.first()
+            val deviceReport = OfflineCapabilityInspector.inspectDeviceAiCompatibility(appContext)
+            val selected = getSelectedModelOrFirst()
+            val fileValid = selected != null && selected.localFilePath.isNotBlank() &&
+                File(selected.localFilePath).exists() &&
+                selected.localFilePath.lowercase().endsWith(".litertlm")
+            val nextState = when {
+                !deviceReport.isArm64 -> LocalLlmRuntimeState.UNSUPPORTED
+                !prefs.localAiEnabled -> LocalLlmRuntimeState.DISABLED
+                selected != null && fileValid -> LocalLlmRuntimeState.INSTALLED_UNLOADED
+                else -> LocalLlmRuntimeState.NOT_INSTALLED
+            }
+            _snapshot.update {
+                it.copy(
+                    runtimeState = nextState,
+                    localAiEnabled = prefs.localAiEnabled,
+                    activeModelName = selected?.displayName.orEmpty(),
+                    activeModelPath = if (fileValid) selected.localFilePath else "",
+                    statusDetail = reason
+                )
+            }
         }
     }
 
@@ -635,7 +650,8 @@ class LocalLlmManager(
 
                 val computedSha = computeFileSha256(partFile)
                 val cleanExpected = expectedSha256.trim()
-                if (cleanExpected.isNotBlank() && !computedSha.equals(cleanExpected, ignoreCase = true)) {
+                val verifiedStatus = classifyChecksumStatus(cleanExpected, computedSha)
+                if (verifiedStatus == "FAILED_CHECKSUM") {
                     partFile.delete()
                     throw SecurityException("SHA-256 mismatch: expected $cleanExpected, got $computedSha")
                 }
@@ -644,41 +660,46 @@ class LocalLlmManager(
                     partFile.copyTo(targetFile, overwrite = true)
                     partFile.delete()
                 }
-                val verifiedStatus = if (cleanExpected.isNotBlank()) "VERIFIED" else "LOCAL_HASH_ONLY"
-                val shouldSelect = aiMemoryRepo.getLocalModelsSync().none { it.isSelected }
-                val entity = LocalModelEntity(
-                    id = modelId,
-                    displayName = displayName,
-                    fileName = safeFileName,
-                    format = "LITERTLM",
-                    downloadUrl = trimmedUrl,
-                    sha256Expected = cleanExpected,
-                    sha256Actual = computedSha,
-                    sizeBytes = targetFile.length(),
-                    minRamGb = minRamGb,
-                    localFilePath = targetFile.absolutePath,
-                    status = verifiedStatus,
-                    isSelected = shouldSelect,
-                    installedAtMillis = System.currentTimeMillis()
-                )
-                aiMemoryRepo.upsertLocalModel(entity)
-                if (shouldSelect) {
-                    aiMemoryRepo.selectLocalModelExclusive(entity.id)
-                    preferencesRepo.updateSelectedLocalAiModelId(entity.id)
-                }
-                _snapshot.update {
-                    it.copy(
-                        downloadState = LocalModelDownloadState(
-                            statusMessage = if (verifiedStatus == "VERIFIED") {
-                                "SHA-256 verified ($computedSha)."
-                            } else {
-                                "Installed — local SHA-256 recorded ($computedSha)."
-                            }
-                        )
+                stateMutex.withLock {
+                    val shouldSelect = aiMemoryRepo.getLocalModelsSync().none {
+                        it.isSelected && it.localFilePath.isNotBlank() &&
+                            File(it.localFilePath).exists() &&
+                            it.localFilePath.lowercase().endsWith(".litertlm")
+                    }
+                    val entity = LocalModelEntity(
+                        id = modelId,
+                        displayName = displayName,
+                        fileName = safeFileName,
+                        format = "LITERTLM",
+                        downloadUrl = trimmedUrl,
+                        sha256Expected = cleanExpected,
+                        sha256Actual = computedSha,
+                        sizeBytes = targetFile.length(),
+                        minRamGb = minRamGb,
+                        localFilePath = targetFile.absolutePath,
+                        status = verifiedStatus,
+                        isSelected = shouldSelect,
+                        installedAtMillis = System.currentTimeMillis()
                     )
+                    aiMemoryRepo.upsertLocalModel(entity)
+                    if (shouldSelect) {
+                        aiMemoryRepo.selectLocalModelExclusive(entity.id)
+                        preferencesRepo.updateSelectedLocalAiModelId(entity.id)
+                    }
+                    _snapshot.update {
+                        it.copy(
+                            downloadState = LocalModelDownloadState(
+                                statusMessage = if (verifiedStatus == "VERIFIED") {
+                                    "SHA-256 verified ($computedSha)."
+                                } else {
+                                    "Installed — local SHA-256 recorded ($computedSha)."
+                                }
+                            )
+                        )
+                    }
+                    refreshStateFromDiskLocked()
+                    Result.success(entity)
                 }
-                refreshStateFromDisk()
-                Result.success(entity)
             }
         } catch (ce: CancellationException) {
             activeDownloadCall = null
@@ -718,20 +739,8 @@ class LocalLlmManager(
         expectedSha256: String = ""
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
         val originalName = resolveDisplayName(uri) ?: "imported_model.litertlm"
-        val lowerName = originalName.lowercase()
-        if (lowerName.endsWith(".gguf")) {
-            return@withContext Result.failure(
-                UnsupportedOperationException(
-                    "\"$originalName\" is a GGUF file. This app uses Android LiteRT-LM and only executes verified .litertlm models."
-                )
-            )
-        }
-        if (!lowerName.endsWith(".litertlm")) {
-            return@withContext Result.failure(
-                UnsupportedOperationException(
-                    "Unsupported file format \"$originalName\". Select a .litertlm model package."
-                )
-            )
+        validateModelFormat(originalName).onFailure { err ->
+            return@withContext Result.failure(err)
         }
 
         val safeName = originalName.replace(Regex("[^A-Za-z0-9._-]"), "_")
@@ -752,33 +761,40 @@ class LocalLlmManager(
 
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
             val cleanExpected = expectedSha256.trim()
-            if (cleanExpected.isNotBlank() && !sha.equals(cleanExpected, ignoreCase = true)) {
+            val status = classifyChecksumStatus(cleanExpected, sha)
+            if (status == "FAILED_CHECKSUM") {
                 destFile.delete()
                 return@withContext Result.failure(SecurityException("SHA-256 mismatch: expected $cleanExpected, got $sha"))
             }
             val modelId = "imported_${safeName.substringBeforeLast('.')}"
-            val shouldSelect = aiMemoryRepo.getLocalModelsSync().none { it.isSelected }
-            val entity = LocalModelEntity(
-                id = modelId,
-                displayName = originalName.substringBeforeLast('.'),
-                fileName = safeName,
-                format = "LITERTLM",
-                sha256Expected = cleanExpected,
-                sha256Actual = sha,
-                sizeBytes = destFile.length(),
-                minRamGb = 4,
-                localFilePath = destFile.absolutePath,
-                status = if (cleanExpected.isNotBlank()) "VERIFIED" else "LOCAL_HASH_ONLY",
-                isSelected = shouldSelect,
-                installedAtMillis = System.currentTimeMillis()
-            )
-            aiMemoryRepo.upsertLocalModel(entity)
-            if (shouldSelect) {
-                aiMemoryRepo.selectLocalModelExclusive(modelId)
-                preferencesRepo.updateSelectedLocalAiModelId(modelId)
+            stateMutex.withLock {
+                val shouldSelect = aiMemoryRepo.getLocalModelsSync().none {
+                    it.isSelected && it.localFilePath.isNotBlank() &&
+                        File(it.localFilePath).exists() &&
+                        it.localFilePath.lowercase().endsWith(".litertlm")
+                }
+                val entity = LocalModelEntity(
+                    id = modelId,
+                    displayName = originalName.substringBeforeLast('.'),
+                    fileName = safeName,
+                    format = "LITERTLM",
+                    sha256Expected = cleanExpected,
+                    sha256Actual = sha,
+                    sizeBytes = destFile.length(),
+                    minRamGb = 4,
+                    localFilePath = destFile.absolutePath,
+                    status = status,
+                    isSelected = shouldSelect,
+                    installedAtMillis = System.currentTimeMillis()
+                )
+                aiMemoryRepo.upsertLocalModel(entity)
+                if (shouldSelect) {
+                    aiMemoryRepo.selectLocalModelExclusive(modelId)
+                    preferencesRepo.updateSelectedLocalAiModelId(modelId)
+                }
+                refreshStateFromDiskLocked()
+                Result.success(entity)
             }
-            refreshStateFromDisk()
-            Result.success(entity)
         } catch (t: Throwable) {
             destFile.delete()
             Result.failure(t)
@@ -796,27 +812,33 @@ class LocalLlmManager(
             }
             val computed = computeFileSha256(file)
             val target = expectedSha256.trim().ifBlank { model.sha256Expected.trim() }
-            if (target.isNotBlank() && !computed.equals(target, ignoreCase = true)) {
+            val nextStatus = classifyChecksumStatus(target, computed)
+            stateMutex.withLock {
+                if (nextStatus == "FAILED_CHECKSUM") {
+                    aiMemoryRepo.upsertLocalModel(
+                        model.copy(
+                            sha256Actual = computed,
+                            status = "FAILED_CHECKSUM",
+                            lastError = "SHA-256 mismatch"
+                        )
+                    )
+                    refreshStateFromDiskLocked()
+                    return@withLock Result.failure<String>(
+                        SecurityException("Checksum mismatch: expected $target, got $computed")
+                    )
+                }
                 aiMemoryRepo.upsertLocalModel(
                     model.copy(
+                        sha256Expected = target,
                         sha256Actual = computed,
-                        status = "FAILED_CHECKSUM",
-                        lastError = "SHA-256 mismatch"
+                        status = nextStatus,
+                        sizeBytes = file.length(),
+                        lastError = ""
                     )
                 )
-                return@withContext Result.failure(SecurityException("Checksum mismatch: expected $target, got $computed"))
+                refreshStateFromDiskLocked()
+                Result.success(computed)
             }
-            aiMemoryRepo.upsertLocalModel(
-                model.copy(
-                    sha256Expected = target,
-                    sha256Actual = computed,
-                    status = if (target.isNotBlank()) "VERIFIED" else "LOCAL_HASH_ONLY",
-                    sizeBytes = file.length(),
-                    lastError = ""
-                )
-            )
-            refreshStateFromDisk()
-            Result.success(computed)
         }
 
     private fun resolveSafeModelFileName(modelId: String, trimmedUrl: String): String {
@@ -845,22 +867,26 @@ class LocalLlmManager(
         if (loadedModelPath != null && loadedModelPath != model.localFilePath) {
             unloadModelInternal("Switched model selection — unloaded previous model from RAM.")
         }
-        aiMemoryRepo.selectLocalModelExclusive(model.id)
-        preferencesRepo.updateSelectedLocalAiModelId(model.id)
-        refreshStateFromDisk()
+        stateMutex.withLock {
+            aiMemoryRepo.selectLocalModelExclusive(model.id)
+            preferencesRepo.updateSelectedLocalAiModelId(model.id)
+            refreshStateFromDiskLocked()
+        }
     }
 
     suspend fun deleteInstalledModel(model: LocalModelEntity) {
         if (loadedModelPath == model.localFilePath) {
             unloadModelInternal("Deleted active model and released RAM.")
         }
-        runCatching { File(model.localFilePath).delete() }
-        aiMemoryRepo.deleteLocalModelById(model.id)
-        val remaining = aiMemoryRepo.getLocalModelsSync()
-        if (remaining.none { it.isSelected }) {
-            preferencesRepo.updateSelectedLocalAiModelId("")
+        stateMutex.withLock {
+            runCatching { File(model.localFilePath).delete() }
+            aiMemoryRepo.deleteLocalModelById(model.id)
+            val remaining = aiMemoryRepo.getLocalModelsSync()
+            if (remaining.none { it.isSelected }) {
+                preferencesRepo.updateSelectedLocalAiModelId("")
+            }
+            refreshStateFromDiskLocked()
         }
-        refreshStateFromDisk()
     }
 
     private fun resolveDisplayName(uri: Uri): String? {
@@ -886,5 +912,37 @@ class LocalLlmManager(
             "$speaker: ${msg.content.take(400)}"
         }
         return "Previous context:\n$contextBlock\n\nUser: $latestUserMessage"
+    }
+
+    companion object {
+        fun validateModelFormat(fileNameOrUrl: String): Result<String> {
+            val clean = fileNameOrUrl.trim().substringBefore('?')
+            val lower = clean.lowercase()
+            if (lower.endsWith(".gguf")) {
+                return Result.failure(
+                    UnsupportedOperationException(
+                        "\"$clean\" is a GGUF file. This app uses Android LiteRT-LM and only executes verified .litertlm models."
+                    )
+                )
+            }
+            if (!lower.endsWith(".litertlm")) {
+                return Result.failure(
+                    UnsupportedOperationException(
+                        "Unsupported file format \"$clean\". Select a .litertlm model package."
+                    )
+                )
+            }
+            return Result.success(clean)
+        }
+
+        fun classifyChecksumStatus(expectedSha256: String, actualSha256: String): String {
+            val expected = expectedSha256.trim()
+            val actual = actualSha256.trim()
+            return when {
+                expected.isEmpty() -> "LOCAL_HASH_ONLY"
+                actual.equals(expected, ignoreCase = true) -> "VERIFIED"
+                else -> "FAILED_CHECKSUM"
+            }
+        }
     }
 }

@@ -831,6 +831,7 @@ fun PdaApp(
                                 composable<PdaRoute.ToolManagement> {
                                     ToolManagementScreen(
                                         aiMemoryRepo = container.aiAndMemoryRepository,
+                                        securityCenterManager = container.securityCenterManager,
                                         onNavigate = navigateAny
                                     )
                                 }
