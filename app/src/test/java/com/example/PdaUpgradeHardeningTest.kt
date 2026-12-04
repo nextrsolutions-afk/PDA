@@ -62,8 +62,14 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
-import org.robolectric.Shadows
+import android.database.MatrixCursor
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Looper
+import android.provider.OpenableColumns
+import com.example.core.ai.AttachmentType
+import com.example.core.knowledge.KnowledgeDocumentExtractor
+import com.example.core.offline.OfflineCommandProcessor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,9 +78,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.FileOutputStream
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -744,9 +752,12 @@ class PdaUpgradeHardeningTest {
         assertEquals("Verified OpenAI", savedProvider.name)
         assertEquals("sk-privacy-test-123", keystore.readSecret(savedProvider.apiKeySlot))
 
-        // Unlock Code A -> clearAllMemories succeeds
+        // Unlock Code A -> clearAllMemories and exportMemoriesJson succeed
         assertTrue(sec.setOrChangeCode(SecurityScope.CODE_A, "8642").success)
         assertTrue(sec.verifyCode(SecurityScope.CODE_A, "8642") is SecurityVerifyOutcome.Verified)
+        val exportedMemories = vm.exportMemoriesJson()
+        assertTrue(exportedMemories.contains("Lahore"))
+
         vm.clearAllMemories()
         var clearWait = 0
         while (aiRepo.memories.first().isNotEmpty() && clearWait < 40) {
@@ -755,5 +766,192 @@ class PdaUpgradeHardeningTest {
             clearWait++
         }
         assertTrue(aiRepo.memories.first().isEmpty())
+
+        // Re-lock Code A -> exportMemoriesJson throws SecurityException
+        sec.lockAllSessions()
+        var memExportBlocked = false
+        try {
+            vm.exportMemoriesJson()
+        } catch (_: SecurityException) {
+            memExportBlocked = true
+        }
+        assertTrue(memExportBlocked)
+    }
+
+    @Test
+    fun hardenedSecurityGates_protectMemoryCrudFullBackupToolsOfflineAndSlidingTtl() = runBlocking {
+        val sec = SecurityCenterManager(context, keystore)
+        sec.lockAllSessions()
+
+        val vm = KnowledgeAndSettingsViewModel(
+            preferencesRepo = prefsRepo,
+            aiMemoryRepo = aiRepo,
+            searchProvider = object : SearchProvider {
+                override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
+                    SearchOutcome.Unavailable("Disabled")
+            },
+            keystoreCrypto = keystore,
+            backupRepo = BackupRepository(db),
+            securityCenterManager = sec
+        )
+
+        // Memory CRUD & full backup export are fail-closed before Code A / Code B setup & unlock
+        vm.saveMemory(title = "Blocked Fact", content = "Should not persist", category = MemoryCategory.USER_FACT)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(aiRepo.memories.first().isEmpty())
+
+        var fullExportBlocked = false
+        try {
+            vm.exportBackupJson()
+        } catch (_: SecurityException) {
+            fullExportBlocked = true
+        }
+        assertTrue(fullExportBlocked)
+        assertFalse(vm.canExportFullBackup())
+
+        // Unlock only Code A -> saveMemory succeeds, full backup export still blocked without Code B
+        assertTrue(sec.setOrChangeCode(SecurityScope.CODE_A, "1357").success)
+        vm.saveMemory(title = "City", content = "Islamabad", category = MemoryCategory.USER_FACT)
+        var memWait = 0
+        while (aiRepo.memories.first().isEmpty() && memWait < 40) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            withContext(Dispatchers.IO) { Thread.sleep(25) }
+            memWait++
+        }
+        assertTrue(aiRepo.memories.first().any { it.content == "Islamabad" })
+
+        var stillBlockedWithoutB = false
+        try {
+            vm.exportBackupJson()
+        } catch (_: SecurityException) {
+            stillBlockedWithoutB = true
+        }
+        assertTrue(stillBlockedWithoutB)
+
+        // Unlock Code B as well -> full backup export succeeds
+        assertTrue(sec.setOrChangeCode(SecurityScope.CODE_B, "2468").success)
+        assertTrue(vm.canExportFullBackup())
+        assertTrue(vm.exportBackupJson().contains("Islamabad"))
+
+        // Lock sessions -> AgentToolRegistry & OfflineCommandProcessor block memory access while Code A is configured & locked
+        sec.lockAllSessions()
+        val registry = AgentToolRegistry(
+            productivityRepo = prodRepo,
+            lifeModulesRepo = lifeRepo,
+            aiMemoryRepo = aiRepo,
+            searchProvider = object : SearchProvider {
+                override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
+                    SearchOutcome.Unavailable("Offline")
+            },
+            deviceManager = DeviceIntegrationManager(context),
+            reminderScheduler = ReminderScheduler(context),
+            preferencesRepo = prefsRepo,
+            securityCenterManager = sec
+        )
+        val offline = OfflineCommandProcessor(
+            productivityRepo = prodRepo,
+            aiMemoryRepo = aiRepo,
+            preferencesRepo = prefsRepo,
+            securityCenterManager = sec
+        )
+
+        val toolReadLocked = registry.executeProposal(
+            ToolProposal("search_memories", "Search memories", mapOf("query" to "Islamabad")),
+            SearchProviderType.WIKIPEDIA_OPEN
+        )
+        assertFalse(toolReadLocked.success)
+        assertTrue(toolReadLocked.message.contains("Code A"))
+
+        val offlineReadLocked = offline.process("what do you remember?")
+        assertTrue(offlineReadLocked.handled)
+        assertFalse(offlineReadLocked.reply.contains("Islamabad"))
+        assertTrue(offlineReadLocked.reply.contains("Code A"))
+
+        val offlineSearchLocked = offline.searchLocalRecords("Islamabad")
+        assertFalse(offlineSearchLocked.contains("Islamabad"))
+
+        // Verify Code A sliding inactivity TTL: interaction extends TTL, true idle beyond TTL locks session
+        val t0 = 2_000_000_000_000L
+        assertTrue(sec.verifyCode(SecurityScope.CODE_A, "1357", nowMillis = t0) is SecurityVerifyOutcome.Verified)
+        val midTime = t0 + (SecurityCenterManager.DEFAULT_SESSION_TTL_MS - 30_000L)
+        sec.touchActiveSessions(nowMillis = midTime)
+        val afterMidWindow = t0 + SecurityCenterManager.DEFAULT_SESSION_TTL_MS + 10_000L
+        assertTrue(sec.isScopeUnlockedInSession(SecurityScope.CODE_A, nowMillis = afterMidWindow))
+
+        val beyondNewTtl = midTime + SecurityCenterManager.DEFAULT_SESSION_TTL_MS + 1_000L
+        assertFalse(sec.isScopeUnlockedInSession(SecurityScope.CODE_A, nowMillis = beyondNewTtl))
+    }
+
+    @Test
+    fun attachmentExtractor_handlesRealImagePdfCorruptAndOversizeInputs() = runBlocking {
+        // 1. Valid synthetic PNG image
+        val pngFile = File(context.cacheDir, "test_photo.png")
+        val bmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        FileOutputStream(pngFile).use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bmp.recycle()
+        val imgRes = KnowledgeDocumentExtractor.extractAttachmentFromUri(context, Uri.fromFile(pngFile))
+        assertTrue(imgRes.isSuccess)
+        val imgAttachment = imgRes.getOrThrow()
+        assertEquals(AttachmentType.IMAGE, imgAttachment.type)
+        assertTrue(imgAttachment.imageBase64.isNotBlank())
+
+        // 2. Valid synthetic PDF containing text operators
+        val pdfFile = File(context.cacheDir, "budget_note.pdf")
+        val pdfPayload = """
+            %PDF-1.4
+            1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+            2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+            3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj
+            4 0 obj << /Length 44 >>
+            stream
+            BT (Quarterly Budget Review 2026) Tj ET
+            endstream
+            endobj
+            trailer << /Root 1 0 R >>
+            %%EOF
+        """.trimIndent()
+        pdfFile.writeText(pdfPayload)
+        val pdfRes = KnowledgeDocumentExtractor.extractAttachmentFromUri(context, Uri.fromFile(pdfFile))
+        assertTrue(pdfRes.isSuccess)
+        val pdfAttachment = pdfRes.getOrThrow()
+        assertEquals(AttachmentType.DOCUMENT, pdfAttachment.type)
+        assertEquals("application/pdf", pdfAttachment.mimeType)
+        assertTrue(pdfAttachment.extractedText.contains("Quarterly Budget Review 2026"))
+
+        // 3. Corrupted image fails gracefully
+        val corruptFile = File(context.cacheDir, "corrupt_image.png").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4, 5))
+        }
+        val corruptRes = KnowledgeDocumentExtractor.extractAttachmentFromUri(context, Uri.fromFile(corruptFile))
+        assertTrue(corruptRes.isFailure)
+
+        // 4. Oversized (> 20 MB) content URI fails before loading full stream
+        val oversizeAuthority = "com.nextr.pda.oversize.test"
+        val oversizeProvider = object : android.content.ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ) = MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
+                addRow(arrayOf("huge_archive.pdf", 25L * 1024L * 1024L))
+            }
+            override fun getType(uri: Uri): String = "application/pdf"
+            override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: Uri, values: android.content.ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        }
+        Robolectric.setupContentProvider(oversizeProvider::class.java, oversizeAuthority)
+        val bigUri = Uri.parse("content://$oversizeAuthority/huge_archive.pdf")
+        // Use shadow ContentResolver directly for exact metadata check
+        val cr = org.robolectric.Shadows.shadowOf(context.contentResolver)
+        cr.registerInputStream(bigUri, ByteArray(16).inputStream())
+        val bigRes = KnowledgeDocumentExtractor.extractAttachmentFromUri(context, bigUri)
+        assertTrue(bigRes.isFailure)
+        assertTrue(bigRes.exceptionOrNull()?.message.orEmpty().contains("20 MB"))
     }
 }

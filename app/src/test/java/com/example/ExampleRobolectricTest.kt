@@ -2,21 +2,30 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.security.SecurityScope
+import com.example.data.local.entity.MemoryCategory
+import com.example.data.local.entity.MemoryEntity
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -180,5 +189,68 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Meeting Notes\nSummarize action items", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun incomingShareImageAndPdf_attachesFilesInAssistantComposer() {
+        composeRule.waitForIdle()
+        val ctx = composeRule.activity
+        val imgFile = File(ctx.cacheDir, "shared_receipt.png")
+        val bmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+        FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        val pdfFile = File(ctx.cacheDir, "shared_brief.pdf").apply {
+            writeText(
+                "%PDF-1.4\n1 0 obj << >> endobj\nstream\nBT (Shared Brief Notes) Tj ET\nendstream\n%%EOF"
+            )
+        }
+
+        val multiFileShare = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "*/*"
+            putParcelableArrayListExtra(
+                Intent.EXTRA_STREAM,
+                arrayListOf(Uri.fromFile(imgFile), Uri.fromFile(pdfFile))
+            )
+        }
+        composeRule.runOnUiThread {
+            composeRule.activity.handleIncomingIntent(multiFileShare)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("shared_receipt.png", substring = true).fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithText("shared_brief.pdf", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("shared_receipt.png", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("shared_brief.pdf", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun globalSearchScreen_redactsProtectedMemoriesWhenCodeALocked() {
+        composeRule.waitForIdle()
+        val container = (composeRule.activity.application as PdaApplication).container
+        runBlocking {
+            container.aiAndMemoryRepository.saveMemory(
+                MemoryEntity(
+                    title = "Secret Vault Hint",
+                    content = "Private personal reminder token",
+                    category = MemoryCategory.USER_FACT.name,
+                    userApproved = true
+                )
+            )
+        }
+        container.securityCenterManager.setOrChangeCode(SecurityScope.CODE_A, "4321")
+        container.securityCenterManager.lockAllSessions()
+
+        composeRule.onNodeWithTag("topbar_search_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("memories locked (Code A)", substring = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("global_search_input").performTextInput("Secret Vault")
+        composeRule.waitForIdle()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Secret Vault Hint", substring = true).fetchSemanticsNodes().size
+        )
     }
 }
