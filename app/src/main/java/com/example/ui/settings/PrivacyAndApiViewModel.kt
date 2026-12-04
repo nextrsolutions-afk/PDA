@@ -7,6 +7,8 @@ import com.example.core.ai.AiRouter
 import com.example.core.ai.DiscoveredModelInfo
 import com.example.core.ai.ProviderConnectivityResult
 import com.example.core.security.KeystoreCryptoManager
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import com.example.data.local.entity.AiAuthMethod
 import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AiProviderKind
@@ -47,7 +49,8 @@ class PrivacyAndApiViewModel(
     private val aiMemoryRepo: AiAndMemoryRepository,
     private val aiRouter: AiRouter,
     private val keystoreCrypto: KeystoreCryptoManager,
-    private val backupRepo: BackupRepository
+    private val backupRepo: BackupRepository,
+    private val securityCenterManager: SecurityCenterManager? = null
 ) : ViewModel() {
 
     private val _testingProviderId = MutableStateFlow<Long?>(null)
@@ -116,6 +119,16 @@ class PrivacyAndApiViewModel(
         initialValue = PrivacyAndApiUiState()
     )
 
+    private fun requireScopeUnlocked(scope: SecurityScope, actionLabel: String): Boolean {
+        val scm = securityCenterManager ?: return true
+        if (!scm.isScopeUnlockedInSession(scope)) {
+            val codeLabel = if (scope == SecurityScope.CODE_A) "Owner Code A" else "Owner Code B"
+            _statusMessage.value = "Locked: Unlock $codeLabel in Security Center before $actionLabel."
+            return false
+        }
+        return true
+    }
+
     fun saveProvider(
         id: Long = 0L,
         name: String,
@@ -136,6 +149,7 @@ class PrivacyAndApiViewModel(
         isDefault: Boolean,
         secretInput: String
     ) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "saving AI provider settings")) return
         if (name.isBlank() || modelName.isBlank()) {
             _statusMessage.value = "Provider name and model ID are required."
             return
@@ -171,10 +185,12 @@ class PrivacyAndApiViewModel(
                 ?: if (kind == AiProviderKind.FIREBASE_GEMINI || kind == AiProviderKind.LOCAL_LLM) "" else KeystoreCryptoManager.providerSlot(
                     if (id > 0L) id else System.currentTimeMillis()
                 )
-            if (secretInput.isNotBlank() && provisionalSlot.isNotBlank()) {
-                val savedOk = keystoreCrypto.saveSecret(provisionalSlot, secretInput)
+            val trimmedSecret = secretInput.trim()
+            if (trimmedSecret.isNotBlank() && provisionalSlot.isNotBlank()) {
+                val savedOk = keystoreCrypto.saveSecret(provisionalSlot, trimmedSecret) &&
+                    keystoreCrypto.readSecret(provisionalSlot) == trimmedSecret
                 if (!savedOk) {
-                    _statusMessage.value = "Failed to save encrypted secret to Android Keystore."
+                    _statusMessage.value = "Failed to verify encrypted secret in Android Keystore."
                     return@launch
                 }
                 _secretTick.value++
@@ -278,6 +294,7 @@ class PrivacyAndApiViewModel(
     }
 
     fun deleteProvider(provider: AiProviderConfigEntity) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "deleting an AI provider")) return
         viewModelScope.launch {
             if (provider.apiKeySlot.isNotBlank()) {
                 keystoreCrypto.saveSecret(provider.apiKeySlot, "")
@@ -332,6 +349,7 @@ class PrivacyAndApiViewModel(
     }
 
     fun updateModelRouting(routing: ModelRoutingConfig) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing AI task routing")) return
         viewModelScope.launch {
             preferencesRepo.updateModelRouting(routing)
             _statusMessage.value = "Updated task-level AI routing."
@@ -340,6 +358,7 @@ class PrivacyAndApiViewModel(
 
     // Privacy Controls
     fun setMasterLockdown(enabled: Boolean) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "toggling Master External Lockdown")) return
         viewModelScope.launch {
             preferencesRepo.updateMasterExternalLockdown(enabled)
             aiMemoryRepo.logPrivacyAccess(
@@ -352,6 +371,7 @@ class PrivacyAndApiViewModel(
     }
 
     fun setPrivacyMode(mode: PrivacyMode) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing Privacy Operating Mode")) return
         viewModelScope.launch {
             preferencesRepo.updatePrivacyMode(mode)
             aiMemoryRepo.logPrivacyAccess(
@@ -364,18 +384,22 @@ class PrivacyAndApiViewModel(
     }
 
     fun updatePrivacyCategories(categories: PrivacyCategoryPermissions) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing data sharing categories")) return
         viewModelScope.launch { preferencesRepo.updatePrivacyCategories(categories) }
     }
 
     fun setMemoryEnabled(enabled: Boolean) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing persistent memory settings")) return
         viewModelScope.launch { preferencesRepo.updateMemoryEnabled(enabled) }
     }
 
     fun setToolApprovalPolicy(lowRisk: Boolean, mediumRisk: Boolean) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing agent tool approval policy")) return
         viewModelScope.launch { preferencesRepo.updateToolApprovalPolicy(lowRisk, mediumRisk) }
     }
 
     fun clearAllMemories() {
+        if (!requireScopeUnlocked(SecurityScope.CODE_A, "clearing all AI memories")) return
         viewModelScope.launch {
             aiMemoryRepo.clearMemories()
             _statusMessage.value = "All AI memories cleared from local database."
@@ -385,6 +409,7 @@ class PrivacyAndApiViewModel(
     suspend fun exportMemoriesJson(): String = backupRepo.exportMemoriesJson()
 
     fun clearPrivacyLogs() {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "clearing privacy access logs")) return
         viewModelScope.launch { aiMemoryRepo.clearPrivacyLogs() }
     }
 
@@ -412,10 +437,18 @@ class PrivacyAndApiViewModel(
         private val aiMemoryRepo: AiAndMemoryRepository,
         private val aiRouter: AiRouter,
         private val keystoreCrypto: KeystoreCryptoManager,
-        private val backupRepo: BackupRepository
+        private val backupRepo: BackupRepository,
+        private val securityCenterManager: SecurityCenterManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            PrivacyAndApiViewModel(preferencesRepo, aiMemoryRepo, aiRouter, keystoreCrypto, backupRepo) as T
+            PrivacyAndApiViewModel(
+                preferencesRepo,
+                aiMemoryRepo,
+                aiRouter,
+                keystoreCrypto,
+                backupRepo,
+                securityCenterManager
+            ) as T
     }
 }

@@ -1,6 +1,8 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,8 +13,16 @@ import com.example.core.integrations.OAuthCallbackBus
 import com.example.core.voice.HelloPdaWakeService
 import com.example.ui.PdaApp
 
+data class IncomingSharedContent(
+    val id: Long = System.nanoTime(),
+    val text: String? = null,
+    val streamUris: List<Uri> = emptyList(),
+    val mimeType: String? = null
+)
+
 class MainActivity : FragmentActivity() {
     private val wakeCommandState = mutableStateOf<String?>(null)
+    private val incomingShareState = mutableStateOf<IncomingSharedContent?>(null)
     private var appContainer: PdaAppContainer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,7 +40,9 @@ class MainActivity : FragmentActivity() {
             PdaApp(
                 container = container,
                 externalWakeCommand = wakeCommandState.value,
-                onConsumeExternalWakeCommand = { wakeCommandState.value = null }
+                onConsumeExternalWakeCommand = { wakeCommandState.value = null },
+                incomingSharedContent = incomingShareState.value,
+                onConsumeIncomingShare = { incomingShareState.value = null }
             )
         }
     }
@@ -51,7 +63,7 @@ class MainActivity : FragmentActivity() {
         handleIncomingIntent(intent)
     }
 
-    private fun handleIncomingIntent(incoming: Intent?) {
+    internal fun handleIncomingIntent(incoming: Intent?) {
         val cmd = incoming?.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
         if (!cmd.isNullOrBlank()) {
             wakeCommandState.value = cmd
@@ -59,6 +71,46 @@ class MainActivity : FragmentActivity() {
         val data = incoming?.data
         if (data?.scheme == "com.nextr.pda") {
             OAuthCallbackBus.postRedirectUri(data)
+        }
+        val action = incoming?.action
+        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+            val subject = incoming.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().trim()
+            val singleText = incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+            val multiText = incoming.getStringArrayListExtra(Intent.EXTRA_TEXT)
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+            val combinedText = (listOf(subject, singleText) + multiText)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString("\n")
+                .takeIf { it.isNotBlank() }
+
+            val uris: List<Uri> = if (action == Intent.ACTION_SEND) {
+                val singleUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                listOfNotNull(singleUri)
+            } else {
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    incoming.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    incoming.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                list.orEmpty()
+            }
+
+            if (combinedText != null || uris.isNotEmpty()) {
+                incomingShareState.value = IncomingSharedContent(
+                    text = combinedText,
+                    streamUris = uris,
+                    mimeType = incoming.type
+                )
+            }
         }
     }
 }

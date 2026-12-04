@@ -88,6 +88,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.IncomingSharedContent
 import com.example.core.sharing.ConversationExporter
 import com.example.core.voice.VoiceState
 import com.example.data.local.entity.ChatMessageEntity
@@ -115,6 +116,8 @@ fun AssistantScreen(
     initialPrompt: String? = null,
     triggerVoiceOnStart: Boolean = false,
     onConsumeInitialTrigger: () -> Unit = {},
+    incomingSharedContent: IncomingSharedContent? = null,
+    onConsumeIncomingShare: () -> Unit = {},
     onNavigate: (PdaRoute) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -201,6 +204,27 @@ fun AssistantScreen(
             }
             onConsumeInitialTrigger()
         }
+    }
+
+    LaunchedEffect(incomingSharedContent?.id) {
+        val shared = incomingSharedContent ?: return@LaunchedEffect
+        val sharedText = shared.text?.trim().orEmpty()
+        if (sharedText.isNotEmpty()) {
+            inputText = if (inputText.isBlank()) {
+                sharedText
+            } else {
+                "${inputText.trimEnd()}\n$sharedText"
+            }
+        }
+        shared.streamUris.forEach { uri ->
+            val resolvedMime = context.contentResolver.getType(uri) ?: shared.mimeType
+            if (resolvedMime?.startsWith("image/", ignoreCase = true) == true) {
+                viewModel.attachImage(context, uri)
+            } else {
+                viewModel.attachDocument(context, uri)
+            }
+        }
+        onConsumeIncomingShare()
     }
 
     LaunchedEffect(state.messages.size, state.generationState) {

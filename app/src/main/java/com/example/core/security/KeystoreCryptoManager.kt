@@ -66,8 +66,7 @@ class KeystoreCryptoManager(context: Context) {
             val iv = cipher.iv
             val encrypted = cipher.doFinal(plaintext.trim().toByteArray(Charsets.UTF_8))
             val combined = Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)
-            prefs.edit().putString(slot, combined).apply()
-            true
+            prefs.edit().putString(slot, combined).commit()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to encrypt secret for slot=$slot", e)
             false
@@ -101,7 +100,7 @@ class KeystoreCryptoManager(context: Context) {
 
     fun clearSecret(slot: String) {
         if (slot.isBlank()) return
-        prefs.edit().remove(slot).apply()
+        prefs.edit().remove(slot).commit()
     }
 
     companion object {

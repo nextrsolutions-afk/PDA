@@ -590,6 +590,7 @@ object ScreenAwarenessHelper {
         return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
     }
 
+    @Suppress("DEPRECATION")
     fun hasUsageStatsAccess(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -599,7 +600,6 @@ object ScreenAwarenessHelper {
                 context.packageName
             )
         } else {
-            @Suppress("DEPRECATION")
             appOps.checkOpNoThrow(
                 AppOpsManager.OPSTR_GET_USAGE_STATS,
                 Process.myUid(),

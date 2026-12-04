@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -164,5 +165,20 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("drawer_menu_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pda_navigation_drawer").assertIsDisplayed()
+    }
+
+    @Test
+    fun incomingShareMultiple_populatesAssistantComposer() {
+        composeRule.waitForIdle()
+        val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Meeting Notes")
+            putExtra(Intent.EXTRA_TEXT, "Summarize action items")
+        }
+        composeRule.runOnUiThread {
+            composeRule.activity.handleIncomingIntent(shareIntent)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Meeting Notes\nSummarize action items", substring = true).assertIsDisplayed()
     }
 }

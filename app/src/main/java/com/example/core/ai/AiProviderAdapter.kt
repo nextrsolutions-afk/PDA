@@ -1267,6 +1267,8 @@ internal fun appendQueryParam(url: String, name: String, value: String): String 
     return "$url$sep${URLEncoder.encode(name, "UTF-8")}=${URLEncoder.encode(value, "UTF-8")}"
 }
 
+private val diagnosticJson = Json { ignoreUnknownKeys = true }
+
 internal fun extractStructuredHttpError(
     code: Int,
     httpMessage: String,
@@ -1274,7 +1276,7 @@ internal fun extractStructuredHttpError(
     providerLabel: String
 ): String {
     val parsedMessage = runCatching {
-        val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(rawBody).jsonObject
+        val root = diagnosticJson.parseToJsonElement(rawBody).jsonObject
         val errObj = root["error"]?.jsonObject
         errObj?.get("message")?.jsonPrimitive?.contentOrNull
             ?: root["message"]?.jsonPrimitive?.contentOrNull

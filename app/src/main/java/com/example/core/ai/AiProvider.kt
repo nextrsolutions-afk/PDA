@@ -693,7 +693,7 @@ class AiRouter(
             endpointPath = "",
             authMethod = AiAuthMethod.NONE.name,
             authHeaderName = "",
-            modelName = localInferenceGateway?.selectedModelLabel().orEmpty().ifBlank { "LiteRT-LM" },
+            modelName = localInferenceGateway.selectedModelLabel().ifBlank { "LiteRT-LM" },
             requestFormat = AiRequestFormat.LOCAL_LITERT_LM.name,
             enabled = true,
             isDefault = false,

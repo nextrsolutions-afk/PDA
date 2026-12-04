@@ -19,6 +19,8 @@ import com.example.core.integrations.OAuthPkceSession
 import com.example.core.integrations.OAuthCredentialBundle
 import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.security.KeystoreCryptoManager
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -43,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,7 +91,8 @@ class KnowledgeAndSettingsViewModel(
     private val keystoreCrypto: KeystoreCryptoManager,
     private val backupRepo: BackupRepository,
     private val aiProvider: AiProvider? = null,
-    private val externalConnector: ExternalConnectorService? = null
+    private val externalConnector: ExternalConnectorService? = null,
+    private val securityCenterManager: SecurityCenterManager? = null
 ) : ViewModel() {
 
     private val _researchState = MutableStateFlow<ResearchUiState>(ResearchUiState.Idle)
@@ -409,6 +413,7 @@ class KnowledgeAndSettingsViewModel(
         refreshToken: String = "",
         clientId: String = ""
     ) {
+        if (!requireCodeBUnlocked("saving external integration credentials", targetIntegrationBanner = true)) return
         if (name.isBlank()) return
         if (endpointUrl.isNotBlank()) {
             val check = KeystoreCryptoManager.validateHttpsEndpoint(endpointUrl)
@@ -418,17 +423,23 @@ class KnowledgeAndSettingsViewModel(
             }
         }
         viewModelScope.launch {
-            val hasSecret = secretToken.isNotBlank() || refreshToken.isNotBlank()
+            val cleanSecret = secretToken.trim()
+            val cleanRefresh = refreshToken.trim()
+            val hasSecret = cleanSecret.isNotBlank() || cleanRefresh.isNotBlank()
             val slot = if (hasSecret) {
                 val s = KeystoreCryptoManager.integrationSlot(System.currentTimeMillis())
-                externalConnector?.saveCredentialBundle(
+                val storedOk = externalConnector?.saveCredentialBundle(
                     s,
                     OAuthCredentialBundle(
-                        accessToken = secretToken.trim(),
-                        refreshToken = refreshToken.trim(),
+                        accessToken = cleanSecret,
+                        refreshToken = cleanRefresh,
                         clientId = clientId.trim()
                     )
-                ) ?: keystoreCrypto.saveSecret(s, secretToken.trim())
+                ) ?: (keystoreCrypto.saveSecret(s, cleanSecret) && keystoreCrypto.readSecret(s) == cleanSecret)
+                if (!storedOk) {
+                    _integrationMessage.value = "Failed to verify integration token in Android Keystore."
+                    return@launch
+                }
                 s
             } else ""
             val desc = com.example.core.integrations.UniversalPluginRegistry.descriptorFor(kind)
@@ -610,6 +621,7 @@ class KnowledgeAndSettingsViewModel(
         integration: ExternalIntegrationEntity,
         clientId: String
     ) {
+        if (!requireCodeBUnlocked("starting OAuth sign-in", targetIntegrationBanner = true)) return
         val svc = externalConnector ?: return
         svc.createOAuthPkceAuthorizationRequest(integration, clientId).fold(
             onSuccess = { (authUrl, session) ->
@@ -656,6 +668,7 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun revokeIntegration(integration: ExternalIntegrationEntity) {
+        if (!requireCodeBUnlocked("revoking integration credentials", targetIntegrationBanner = true)) return
         val svc = externalConnector ?: return
         viewModelScope.launch {
             val res = svc.revokeCredentials(integration)
@@ -664,9 +677,10 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun deleteIntegration(integration: ExternalIntegrationEntity) {
+        if (!requireCodeBUnlocked("removing an integration", targetIntegrationBanner = true)) return
         viewModelScope.launch {
             if (integration.secretSlot.isNotBlank()) {
-                keystoreCrypto.saveSecret(integration.secretSlot, "")
+                keystoreCrypto.clearSecret(integration.secretSlot)
             }
             aiMemoryRepo.deleteExternalIntegration(integration.id)
             _integrationMessage.value = "Disconnected ${integration.name}."
@@ -710,7 +724,25 @@ class KnowledgeAndSettingsViewModel(
         viewModelScope.launch { preferencesRepo.updateVoiceCommandRoutingEnabled(enabled) }
     }
 
+    private fun requireCodeBUnlocked(
+        actionLabel: String,
+        targetIntegrationBanner: Boolean = false
+    ): Boolean {
+        val scm = securityCenterManager ?: return true
+        if (!scm.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+            val message = "Locked: Unlock Owner Code B in Security Center before $actionLabel."
+            if (targetIntegrationBanner) {
+                _integrationMessage.value = message
+            } else {
+                _backupMessage.value = message
+            }
+            return false
+        }
+        return true
+    }
+
     fun updateOfflineMode(enabled: Boolean) {
+        if (!requireCodeBUnlocked("changing Offline Mode")) return
         viewModelScope.launch { preferencesRepo.updateOfflineModeEnabled(enabled) }
     }
 
@@ -739,6 +771,7 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun clearAllMemories() {
+        if (!requireCodeBUnlocked("clearing all memories")) return
         viewModelScope.launch {
             aiMemoryRepo.clearMemories()
             _backupMessage.value = "Cleared all stored personal memories."
@@ -746,8 +779,9 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun clearAllConversations() {
+        if (!requireCodeBUnlocked("clearing all conversations")) return
         viewModelScope.launch {
-            uiState.value.conversations.forEach { conv ->
+            aiMemoryRepo.conversations.first().forEach { conv ->
                 aiMemoryRepo.deleteConversation(conv.id)
             }
             _backupMessage.value = "Cleared all saved conversation threads."
@@ -782,19 +816,57 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun saveTavilyKey(key: String) {
-        keystoreCrypto.saveSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY, key)
+        if (!requireCodeBUnlocked("updating the Tavily API key")) return
+        val clean = key.trim()
+        if (clean.isEmpty()) {
+            keystoreCrypto.clearSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY)
+            _keyVersion.value++
+            _backupMessage.value = "Tavily search key cleared from Android Keystore."
+            return
+        }
+        val saved = keystoreCrypto.saveSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY, clean)
+        val verified = saved && keystoreCrypto.readSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY) == clean
         _keyVersion.value++
+        _backupMessage.value = if (verified) {
+            "Saved & verified Tavily key in Android Keystore."
+        } else {
+            "Keystore write verification failed for Tavily key."
+        }
     }
 
     fun saveGoogleCseCredentials(apiKey: String, cx: String) {
-        keystoreCrypto.saveSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_KEY, apiKey)
-        keystoreCrypto.saveSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_CX, cx)
+        if (!requireCodeBUnlocked("updating Google CSE credentials")) return
+        val cleanKey = apiKey.trim()
+        val cleanCx = cx.trim()
+        if (cleanKey.isEmpty() && cleanCx.isEmpty()) {
+            keystoreCrypto.clearSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_KEY)
+            keystoreCrypto.clearSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_CX)
+            _keyVersion.value++
+            _backupMessage.value = "Google CSE credentials cleared from Android Keystore."
+            return
+        }
+        if (cleanKey.isEmpty() || cleanCx.isEmpty()) {
+            _backupMessage.value = "Enter both Google CSE API key and Search Engine CX ID."
+            return
+        }
+        val savedKey = keystoreCrypto.saveSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_KEY, cleanKey)
+        val savedCx = keystoreCrypto.saveSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_CX, cleanCx)
+        val verified = savedKey &&
+            savedCx &&
+            keystoreCrypto.readSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_KEY) == cleanKey &&
+            keystoreCrypto.readSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_CX) == cleanCx
         _keyVersion.value++
+        _backupMessage.value = if (verified) {
+            "Saved & verified Google CSE credentials in Android Keystore."
+        } else {
+            "Keystore write verification failed for Google CSE credentials."
+        }
     }
 
     suspend fun exportBackupJson(): String = backupRepo.exportBackupJson()
 
     fun restoreFromJson(rawJson: String) {
+        if (!requireCodeBUnlocked("restoring a backup")) return
         viewModelScope.launch {
             val result = backupRepo.restoreFromJson(rawJson)
             _backupMessage.value = result.fold(
@@ -847,7 +919,8 @@ class KnowledgeAndSettingsViewModel(
         private val keystoreCrypto: KeystoreCryptoManager,
         private val backupRepo: BackupRepository,
         private val aiProvider: AiProvider? = null,
-        private val externalConnector: ExternalConnectorService? = null
+        private val externalConnector: ExternalConnectorService? = null,
+        private val securityCenterManager: SecurityCenterManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -858,7 +931,8 @@ class KnowledgeAndSettingsViewModel(
                 keystoreCrypto,
                 backupRepo,
                 aiProvider,
-                externalConnector
+                externalConnector,
+                securityCenterManager
             ) as T
     }
 }

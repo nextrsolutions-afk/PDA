@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.IncomingSharedContent
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -150,7 +151,9 @@ private val topLevelDestinations = listOf(
 fun PdaApp(
     container: PdaAppContainer,
     externalWakeCommand: String? = null,
-    onConsumeExternalWakeCommand: () -> Unit = {}
+    onConsumeExternalWakeCommand: () -> Unit = {},
+    incomingSharedContent: IncomingSharedContent? = null,
+    onConsumeIncomingShare: () -> Unit = {}
 ) {
     val prefs by container.preferencesRepository.preferencesFlow.collectAsStateWithLifecycle(
         initialValue = com.example.data.preferences.UserPreferences()
@@ -204,7 +207,8 @@ fun PdaApp(
             container.keystoreCryptoManager,
             container.backupRepository,
             container.aiProvider,
-            container.externalConnectorService
+            container.externalConnectorService,
+            container.securityCenterManager
         )
     )
     val privacyAndApiViewModel: PrivacyAndApiViewModel = viewModel(
@@ -213,7 +217,8 @@ fun PdaApp(
             container.aiAndMemoryRepository,
             container.aiRouter,
             container.keystoreCryptoManager,
-            container.backupRepository
+            container.backupRepository,
+            container.securityCenterManager
         )
     )
     val automationViewModel: AutomationViewModel = viewModel(
@@ -227,6 +232,7 @@ fun PdaApp(
     val assistantUiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
 
     var pendingAssistantPrompt by remember { mutableStateOf<String?>(null) }
+    var pendingSharedContent by remember { mutableStateOf<IncomingSharedContent?>(null) }
     var triggerVoiceOnAssistant by remember { mutableStateOf(false) }
     var openCreateTask by remember { mutableStateOf(false) }
     var openCreateNote by remember { mutableStateOf(false) }
@@ -308,6 +314,14 @@ fun PdaApp(
                 onConsumeExternalWakeCommand()
                 navigateTopLevel(PdaRoute.Assistant)
             }
+        }
+
+        LaunchedEffect(incomingSharedContent?.id) {
+            val shared = incomingSharedContent ?: return@LaunchedEffect
+            assistantViewModel.startNewConversation()
+            pendingSharedContent = shared
+            onConsumeIncomingShare()
+            navigateTopLevel(PdaRoute.Assistant)
         }
 
         val navigateAny: (PdaRoute) -> Unit = { route ->
@@ -643,6 +657,8 @@ fun PdaApp(
                                             pendingAssistantPrompt = null
                                             triggerVoiceOnAssistant = false
                                         },
+                                        incomingSharedContent = pendingSharedContent,
+                                        onConsumeIncomingShare = { pendingSharedContent = null },
                                         onNavigate = navigateAny
                                     )
                                 }
@@ -822,7 +838,14 @@ fun PdaApp(
                                     SecurityCenterScreen(container = container)
                                 }
                                 composable<PdaRoute.ImageStudio> {
-                                    ImageStudioScreen(container = container)
+                                    SecurityGateContainer(
+                                        container = container,
+                                        scope = SecurityScope.CODE_B,
+                                        reasonTitle = "Unlock AI Image Studio & API Key",
+                                        onBack = { navController.popBackStack() }
+                                    ) {
+                                        ImageStudioScreen(container = container)
+                                    }
                                 }
                                 composable<PdaRoute.ExamPlanner> {
                                     ExamPlannerScreen(

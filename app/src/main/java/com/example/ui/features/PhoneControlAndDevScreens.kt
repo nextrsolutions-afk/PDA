@@ -29,8 +29,8 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -342,7 +342,7 @@ fun PhoneControlScreen(
         item(key = "screen_awareness_and_actions") {
             PdaCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.ScreenShare, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.AutoMirrored.Rounded.ScreenShare, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     PdaSectionHeader(
                         title = "Screen Capture & App Handoffs",
                         subtitle = if (screenCaptureActive) screenCaptureStatus else screenCaptureConsentStatus,

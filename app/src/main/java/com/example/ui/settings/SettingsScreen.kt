@@ -196,11 +196,28 @@ fun SettingsScreen(
                     testTag = "settings_search_input"
                 )
                 state.backupMessage?.let { msg ->
+                    val isLocked = msg.contains("Security Center", ignoreCase = true)
                     PdaStatusChip(
                         label = msg,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        containerColor = if (isLocked) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentColor = if (isLocked) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        }
                     )
+                    if (isLocked) {
+                        PdaSecondaryButton(
+                            label = "Open Security Center",
+                            icon = Icons.Rounded.Security,
+                            onClick = { onNavigate(PdaRoute.SecurityCenter) },
+                            modifier = Modifier.testTag("settings_open_security_center_button")
+                        )
+                    }
                 }
             }
         }

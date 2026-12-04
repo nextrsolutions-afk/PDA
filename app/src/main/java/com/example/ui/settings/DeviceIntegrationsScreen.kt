@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.AlertDialog
@@ -221,12 +222,30 @@ fun DeviceIntegrationsScreen(
                             )
                         }
                         settingsState.integrationMessage?.let { msg ->
+                            val isLocked = msg.contains("Security Center", ignoreCase = true)
                             Spacer(modifier = Modifier.height(6.dp))
                             PdaStatusChip(
                                 label = msg,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                containerColor = if (isLocked) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                contentColor = if (isLocked) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
                             )
+                            if (isLocked && onNavigate != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                PdaSecondaryButton(
+                                    label = "Open Security Center",
+                                    icon = Icons.Rounded.Security,
+                                    onClick = { onNavigate(PdaRoute.SecurityCenter) },
+                                    modifier = Modifier.testTag("integrations_open_security_center_button")
+                                )
+                            }
                         }
                         if (settingsState.integrationPayloadPreview.isNotBlank()) {
                             Spacer(modifier = Modifier.height(6.dp))

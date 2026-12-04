@@ -215,7 +215,7 @@ class LocalLlmManager(
                 runtimeState = nextState,
                 localAiEnabled = prefs.localAiEnabled,
                 activeModelName = selected?.displayName.orEmpty(),
-                activeModelPath = if (fileValid) selected?.localFilePath.orEmpty() else "",
+                activeModelPath = if (fileValid) selected.localFilePath else "",
                 statusDetail = detail
             )
         }

@@ -83,8 +83,15 @@ class ImageStudioService(
 
     fun maskedIsolatedApiKey(): String = keystoreCrypto.getMaskedPreview(SLOT_IMAGE_STUDIO_API_KEY)
 
-    fun saveIsolatedApiKey(rawKey: String): Boolean =
-        keystoreCrypto.saveSecret(SLOT_IMAGE_STUDIO_API_KEY, rawKey.trim())
+    fun saveIsolatedApiKey(rawKey: String): Boolean {
+        val clean = rawKey.trim()
+        if (clean.isEmpty()) {
+            keystoreCrypto.clearSecret(SLOT_IMAGE_STUDIO_API_KEY)
+            return !keystoreCrypto.hasSecret(SLOT_IMAGE_STUDIO_API_KEY)
+        }
+        val saved = keystoreCrypto.saveSecret(SLOT_IMAGE_STUDIO_API_KEY, clean)
+        return saved && keystoreCrypto.readSecret(SLOT_IMAGE_STUDIO_API_KEY) == clean
+    }
 
     suspend fun saveConfig(
         kind: ImageStudioProviderKind,

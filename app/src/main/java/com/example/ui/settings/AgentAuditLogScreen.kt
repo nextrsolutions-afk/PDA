@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -68,7 +68,7 @@ fun AgentAuditLogScreen(
         if (state.auditLogs.isEmpty()) {
             item(key = "audit_empty") {
                 PdaEmptyState(
-                    icon = Icons.Rounded.FactCheck,
+                    icon = Icons.AutoMirrored.Rounded.FactCheck,
                     title = "No agent actions yet",
                     description = "Ask PDA Assistant to create tasks, reminders, notes, or search the web to see tool execution audits here."
                 )

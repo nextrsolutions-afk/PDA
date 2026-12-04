@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.ai.AgentToolRegistry
+import com.example.core.ai.AiRouter
 import com.example.core.ai.AnthropicClaudeAdapter
 import com.example.core.ai.GeminiRestAdapter
+import com.example.core.ai.ImageStudioService
 import com.example.core.ai.ModelCapability
 import com.example.core.ai.OpenAiCompatibleAdapter
 import com.example.core.ai.SearchOutcome
@@ -32,20 +34,36 @@ import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.DynamicPageRecordEntity
 import com.example.data.local.entity.GoalEntity
 import com.example.data.local.entity.GoalMilestoneEntity
+import com.example.data.local.entity.IntegrationKind
+import com.example.data.local.entity.MemoryCategory
+import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.ProjectEntity
 import com.example.data.local.entity.ProjectMilestoneEntity
 import com.example.data.local.entity.RecurrenceType
 import com.example.data.local.entity.SubtaskEntity
 import com.example.data.local.entity.TaskEntity
+import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.SearchProviderType
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
+import com.example.ui.settings.KnowledgeAndSettingsViewModel
+import com.example.ui.settings.KnowledgeSettingsUiState
+import com.example.ui.settings.PrivacyAndApiUiState
+import com.example.ui.settings.PrivacyAndApiViewModel
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import org.robolectric.Shadows
+import android.os.Looper
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -514,5 +532,228 @@ class PdaUpgradeHardeningTest {
 
         val pageRecords = db.aiAndMemoryDao().getAllDynamicPageRecordsSync()
         assertTrue(pageRecords.any { it.pageId == preExistingPageId && it.dataJson.contains("Hydrate") })
+    }
+
+    @Test
+    fun imageStudioService_verifiesKeystoreWriteReadbackAndClear() {
+        keystore.clearSecret(ImageStudioService.SLOT_IMAGE_STUDIO_API_KEY)
+        val service = ImageStudioService(context, aiRepo, prefsRepo, keystore)
+        assertFalse(service.hasIsolatedApiKey())
+
+        assertTrue(service.saveIsolatedApiKey("  img-secret-9876  "))
+        assertTrue(service.hasIsolatedApiKey())
+        assertEquals(
+            "img-secret-9876",
+            keystore.readSecret(ImageStudioService.SLOT_IMAGE_STUDIO_API_KEY)
+        )
+
+        assertTrue(service.saveIsolatedApiKey("   "))
+        assertFalse(service.hasIsolatedApiKey())
+    }
+
+    @Test
+    fun settingsViewModel_failClosedCodeBGatesSearchKeysOfflineModeAndClearActions() = runBlocking {
+        keystore.clearSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY)
+        keystore.clearSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_KEY)
+        keystore.clearSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_CX)
+
+        val convId = aiRepo.createConversation("Protected Thread", languageCode = "en")
+        assertTrue(convId > 0L)
+
+        val sec = SecurityCenterManager(context, keystore)
+        sec.lockAllSessions()
+        val vm = KnowledgeAndSettingsViewModel(
+            preferencesRepo = prefsRepo,
+            aiMemoryRepo = aiRepo,
+            searchProvider = object : SearchProvider {
+                override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
+                    SearchOutcome.Unavailable("Disabled")
+            },
+            keystoreCrypto = keystore,
+            backupRepo = BackupRepository(db),
+            securityCenterManager = sec
+        )
+
+        // Fail-closed while Code B is unconfigured/locked
+        vm.saveTavilyKey("tvly-blocked-key")
+        assertEquals(null, keystore.readSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY))
+        vm.saveGoogleCseCredentials("cse-blocked-key", "cse-blocked-cx")
+        assertEquals(null, keystore.readSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_KEY))
+        vm.clearAllConversations()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(aiRepo.conversations.first().any { it.id == convId })
+
+        var lockedState: KnowledgeSettingsUiState? = null
+        val stateJob = launch(Dispatchers.Default) {
+            lockedState = vm.uiState.first { it.backupMessage.orEmpty().contains("Owner Code B in Security Center") }
+        }
+        var waitSteps = 0
+        while (stateJob.isActive && waitSteps < 100) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(25)
+            waitSteps++
+        }
+        stateJob.cancel()
+        val resolvedLockedState = requireNotNull(lockedState)
+        assertFalse(resolvedLockedState.hasTavilyKey)
+        assertFalse(resolvedLockedState.hasGoogleCseCredentials)
+
+        // Integration secret save is also blocked while Code B is locked
+        sec.lockAllSessions()
+        vm.saveExternalIntegration(
+            name = "Blocked GitHub",
+            kind = IntegrationKind.GITHUB_REST,
+            identifier = "octocat",
+            endpointUrl = "",
+            secretToken = "ghp-blocked-secret"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(aiRepo.externalIntegrations.first().isEmpty())
+
+        // Configure and unlock Code B -> saves with readback verification and clearAllConversations succeeds
+        assertTrue(sec.setOrChangeCode(SecurityScope.CODE_B, "2468").success)
+        assertTrue(sec.verifyCode(SecurityScope.CODE_B, "2468") is SecurityVerifyOutcome.Verified)
+
+        vm.saveTavilyKey("  tvly-verified-999  ")
+        assertEquals("tvly-verified-999", keystore.readSecret(KeystoreCryptoManager.SLOT_TAVILY_API_KEY))
+
+        vm.saveGoogleCseCredentials("  cse-key-ok  ", "  cse-cx-ok  ")
+        assertEquals("cse-key-ok", keystore.readSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_KEY))
+        assertEquals("cse-cx-ok", keystore.readSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_CX))
+
+        vm.saveExternalIntegration(
+            name = "Verified GitHub",
+            kind = IntegrationKind.GITHUB_REST,
+            identifier = "octocat",
+            endpointUrl = "",
+            secretToken = "ghp-verified-secret"
+        )
+        var integAttempts = 0
+        while (aiRepo.externalIntegrations.first().isEmpty() && integAttempts < 40) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            withContext(Dispatchers.IO) { Thread.sleep(25) }
+            integAttempts++
+        }
+        val savedInteg = aiRepo.externalIntegrations.first().single()
+        assertEquals("Verified GitHub", savedInteg.name)
+        assertEquals("ghp-verified-secret", keystore.readSecret(savedInteg.secretSlot))
+
+        vm.clearAllConversations()
+        var attempts = 0
+        while (aiRepo.conversations.first().isNotEmpty() && attempts < 40) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            withContext(Dispatchers.IO) { Thread.sleep(25) }
+            attempts++
+        }
+        assertTrue(aiRepo.conversations.first().isEmpty())
+    }
+
+    @Test
+    fun privacyAndApiViewModel_enforcesCodeABGatesAndKeystoreReadback() = runBlocking {
+        aiRepo.saveMemory(
+            MemoryEntity(
+                title = "Home City",
+                content = "Lahore",
+                category = MemoryCategory.USER_FACT.name,
+                userApproved = true
+            )
+        )
+        val sec = SecurityCenterManager(context, keystore)
+        sec.lockAllSessions()
+
+        val vm = PrivacyAndApiViewModel(
+            preferencesRepo = prefsRepo,
+            aiMemoryRepo = aiRepo,
+            aiRouter = AiRouter(aiRepo, prefsRepo, keystore),
+            keystoreCrypto = keystore,
+            backupRepo = BackupRepository(db),
+            securityCenterManager = sec
+        )
+
+        // Locked Code B blocks lockdown, privacy mode, and provider mutations
+        vm.setMasterLockdown(true)
+        vm.setPrivacyMode(PrivacyMode.LOCAL_PRIVATE)
+        vm.saveProvider(
+            name = "Blocked OpenAI",
+            kind = AiProviderKind.OPENAI_COMPATIBLE,
+            baseUrl = "https://api.openai.com/v1",
+            endpointPath = "",
+            modelName = "gpt-4o",
+            authMethod = AiAuthMethod.BEARER_TOKEN,
+            authHeaderName = "Authorization",
+            customHeadersJson = "{}",
+            requestTemplate = "",
+            responseJsonPath = "",
+            timeoutSeconds = 30,
+            temperature = 0.4f,
+            maxTokens = 2048,
+            dailyRequestLimit = 0,
+            enabled = true,
+            isDefault = false,
+            secretInput = "sk-should-not-save"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(prefsRepo.preferencesFlow.first().masterExternalLockdown)
+        assertTrue(aiRepo.aiProviders.first().isEmpty())
+
+        // Locked Code A blocks clearAllMemories
+        vm.clearAllMemories()
+        var lockedMemState: PrivacyAndApiUiState? = null
+        val memJob = launch(Dispatchers.Default) {
+            lockedMemState = vm.uiState.first { it.statusMessage.orEmpty().contains("Owner Code A in Security Center") }
+        }
+        var w = 0
+        while (memJob.isActive && w < 100) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(25)
+            w++
+        }
+        memJob.cancel()
+        requireNotNull(lockedMemState)
+        assertTrue(aiRepo.memories.first().isNotEmpty())
+
+        // Unlock Code B -> saveProvider succeeds with Keystore readback verification
+        assertTrue(sec.setOrChangeCode(SecurityScope.CODE_B, "9753").success)
+        assertTrue(sec.verifyCode(SecurityScope.CODE_B, "9753") is SecurityVerifyOutcome.Verified)
+        vm.saveProvider(
+            name = "Verified OpenAI",
+            kind = AiProviderKind.OPENAI_COMPATIBLE,
+            baseUrl = "https://api.openai.com/v1",
+            endpointPath = "",
+            modelName = "gpt-4o",
+            authMethod = AiAuthMethod.BEARER_TOKEN,
+            authHeaderName = "Authorization",
+            customHeadersJson = "{}",
+            requestTemplate = "",
+            responseJsonPath = "",
+            timeoutSeconds = 30,
+            temperature = 0.4f,
+            maxTokens = 2048,
+            dailyRequestLimit = 0,
+            enabled = true,
+            isDefault = true,
+            secretInput = "  sk-privacy-test-123  "
+        )
+        var provWait = 0
+        while (aiRepo.aiProviders.first().isEmpty() && provWait < 40) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            withContext(Dispatchers.IO) { Thread.sleep(25) }
+            provWait++
+        }
+        val savedProvider = aiRepo.aiProviders.first().single()
+        assertEquals("Verified OpenAI", savedProvider.name)
+        assertEquals("sk-privacy-test-123", keystore.readSecret(savedProvider.apiKeySlot))
+
+        // Unlock Code A -> clearAllMemories succeeds
+        assertTrue(sec.setOrChangeCode(SecurityScope.CODE_A, "8642").success)
+        assertTrue(sec.verifyCode(SecurityScope.CODE_A, "8642") is SecurityVerifyOutcome.Verified)
+        vm.clearAllMemories()
+        var clearWait = 0
+        while (aiRepo.memories.first().isNotEmpty() && clearWait < 40) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            withContext(Dispatchers.IO) { Thread.sleep(25) }
+            clearWait++
+        }
+        assertTrue(aiRepo.memories.first().isEmpty())
     }
 }

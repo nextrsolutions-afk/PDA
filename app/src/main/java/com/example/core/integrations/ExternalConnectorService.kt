@@ -141,13 +141,17 @@ class ExternalConnectorService(
         return OAuthCredentialBundle(accessToken = raw)
     }
 
-    fun saveCredentialBundle(secretSlot: String, bundle: OAuthCredentialBundle) {
-        if (secretSlot.isBlank()) return
-        if (bundle.refreshToken.isBlank() && bundle.clientId.isBlank()) {
-            keystoreCrypto.saveSecret(secretSlot, bundle.accessToken.trim())
+    fun saveCredentialBundle(secretSlot: String, bundle: OAuthCredentialBundle): Boolean {
+        if (secretSlot.isBlank()) return false
+        val payload = if (bundle.refreshToken.isBlank() && bundle.clientId.isBlank()) {
+            bundle.accessToken.trim()
         } else {
-            keystoreCrypto.saveSecret(secretSlot, json.encodeToString(bundle))
+            json.encodeToString(bundle)
         }
+        val saved = keystoreCrypto.saveSecret(secretSlot, payload)
+        if (!saved) return false
+        if (payload.isBlank()) return !keystoreCrypto.hasSecret(secretSlot)
+        return keystoreCrypto.readSecret(secretSlot) == payload
     }
 
     /**
@@ -633,7 +637,6 @@ class ExternalConnectorService(
                             IntegrationKind.GOOGLE_CALENDAR -> "$base/calendars/primary/events?maxResults=5"
                             IntegrationKind.GOOGLE_DRIVE -> "$base/files?pageSize=5&fields=files(id,name,mimeType)"
                             IntegrationKind.GOOGLE_TASKS -> "$base/users/@me/lists?maxResults=5"
-                            else -> base
                         }
                         val (code, body, _) = executeAuthenticatedGetWithRefresh(url, integration.secretSlot)
                         if (code in 200..299) IntegrationResult(true, "${kind.label} sync OK", body.take(400))

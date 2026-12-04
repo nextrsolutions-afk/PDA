@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -122,12 +123,30 @@ fun PrivacyCenterScreen(
                     }
                 }
                 state.statusMessage?.let { msg ->
+                    val isLocked = msg.contains("Security Center", ignoreCase = true)
                     Spacer(modifier = Modifier.height(6.dp))
                     PdaStatusChip(
                         label = msg,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        containerColor = if (isLocked) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentColor = if (isLocked) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        }
                     )
+                    if (isLocked && onNavigate != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        PdaSecondaryButton(
+                            label = "Open Security Center",
+                            icon = Icons.Rounded.Security,
+                            onClick = { onNavigate(PdaRoute.SecurityCenter) },
+                            modifier = Modifier.testTag("privacy_open_security_center_button")
+                        )
+                    }
                 }
             }
         }
