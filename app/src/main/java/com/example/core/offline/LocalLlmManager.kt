@@ -3,7 +3,9 @@ package com.example.core.offline
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.core.ai.DiscoveredModelInfo
 import com.example.core.ai.LocalInferenceGateway
+import com.example.core.ai.ModelCapability
 import com.example.core.ai.ProviderConnectivityResult
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.LocalModelEntity
@@ -31,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -94,7 +97,8 @@ data class CuratedLiteRtModelSpec(
 class LocalLlmManager(
     context: Context,
     private val aiMemoryRepo: AiAndMemoryRepository,
-    private val preferencesRepo: UserPreferencesRepository
+    private val preferencesRepo: UserPreferencesRepository,
+    customHttpClient: OkHttpClient? = null
 ) : LocalInferenceGateway {
 
     private val appContext = context.applicationContext
@@ -103,7 +107,7 @@ class LocalLlmManager(
         Thread(runnable, "pda-litertlm-worker").apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val runtimeMutex = Mutex()
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = customHttpClient ?: OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
@@ -119,6 +123,10 @@ class LocalLlmManager(
     private var loadedModelPath: String? = null
     @Volatile
     private var activeConversation: Conversation? = null
+    @Volatile
+    private var activeDownloadCall: Call? = null
+    @Volatile
+    private var downloadCancelRequested = false
 
     private val _snapshot = MutableStateFlow(LocalLlmSnapshot())
     val snapshot: StateFlow<LocalLlmSnapshot> = _snapshot.asStateFlow()
@@ -238,6 +246,26 @@ class LocalLlmManager(
         return getSelectedModelOrFirst()?.displayName ?: "LiteRT-LM"
     }
 
+    override suspend fun installedModelsInfo(): List<DiscoveredModelInfo> {
+        return aiMemoryRepo.getLocalModelsSync()
+            .filter { model ->
+                model.localFilePath.isNotBlank() &&
+                    File(model.localFilePath).exists() &&
+                    model.localFilePath.lowercase().endsWith(".litertlm")
+            }
+            .map { model ->
+                DiscoveredModelInfo(
+                    id = model.id,
+                    displayName = model.displayName,
+                    family = "LiteRT-LM",
+                    capabilities = setOf(ModelCapability.CHAT),
+                    isVerifiedCatalog = model.status == "VERIFIED",
+                    isChatRecommended = true,
+                    providerTag = "Local LLM (LiteRT-LM)"
+                )
+            }
+    }
+
     override suspend fun testLocalInference(): ProviderConnectivityResult {
         val prefs = preferencesRepo.preferencesFlow.first()
         if (!prefs.localAiEnabled) {
@@ -302,6 +330,7 @@ class LocalLlmManager(
         systemInstructionText: String,
         maxTokens: Int,
         temperature: Float,
+        modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String {
         val prefs = preferencesRepo.preferencesFlow.first()
@@ -318,11 +347,20 @@ class LocalLlmManager(
             }
             throw UnsupportedOperationException("Device ABI ${device.primaryAbi} is unsupported by LiteRT-LM.")
         }
-        val selected = aiMemoryRepo.getLocalModelsSync().firstOrNull { it.isSelected }
-            ?: run {
-                _snapshot.update { it.copy(runtimeState = LocalLlmRuntimeState.NOT_INSTALLED) }
-                throw IllegalStateException("No local .litertlm model selected or installed.")
-            }
+        val installed = aiMemoryRepo.getLocalModelsSync()
+        val cleanOverride = modelOverride?.trim().orEmpty()
+        val selected = if (cleanOverride.isNotEmpty()) {
+            installed.firstOrNull {
+                it.id.equals(cleanOverride, ignoreCase = true) ||
+                    it.displayName.equals(cleanOverride, ignoreCase = true) ||
+                    it.fileName.equals(cleanOverride, ignoreCase = true)
+            } ?: installed.firstOrNull { it.isSelected }
+        } else {
+            installed.firstOrNull { it.isSelected }
+        } ?: run {
+            _snapshot.update { it.copy(runtimeState = LocalLlmRuntimeState.NOT_INSTALLED) }
+            throw IllegalStateException("No local .litertlm model selected or installed.")
+        }
 
         val modelFile = File(selected.localFilePath)
         if (!modelFile.exists() || !modelFile.name.lowercase().endsWith(".litertlm")) {
@@ -480,8 +518,29 @@ class LocalLlmManager(
         }
     }
 
+    fun partialDownloadedBytes(modelId: String, url: String): Long {
+        val safeFileName = resolveSafeModelFileName(modelId, url.trim())
+        val partFile = File(modelsDir, "$safeFileName.part")
+        return if (partFile.exists()) partFile.length() else 0L
+    }
+
+    fun cancelActiveDownload() {
+        downloadCancelRequested = true
+        runCatching { activeDownloadCall?.cancel() }
+        activeDownloadCall = null
+        _snapshot.update {
+            it.copy(
+                downloadState = it.downloadState.copy(
+                    statusMessage = "Download paused — partial file kept for resume."
+                )
+            )
+        }
+        scope.launch { refreshStateFromDisk() }
+    }
+
     /**
-     * Explicit user-initiated download of a .litertlm model file over HTTPS with progress & SHA-256 verification.
+     * Explicit user-initiated download of a .litertlm model file with HTTP Range resume,
+     * cancellation support, and full-file SHA-256 verification.
      */
     suspend fun downloadModelManually(
         modelId: String,
@@ -491,7 +550,10 @@ class LocalLlmManager(
         minRamGb: Int = 4
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
         val trimmedUrl = url.trim()
-        if (!trimmedUrl.startsWith("https://", ignoreCase = true)) {
+        if (!trimmedUrl.startsWith("https://", ignoreCase = true) &&
+            !trimmedUrl.startsWith("http://127.0.0.1") &&
+            !trimmedUrl.startsWith("http://localhost")
+        ) {
             return@withContext Result.failure(IllegalArgumentException("Model downloads require an HTTPS URL."))
         }
         val lowerPath = trimmedUrl.substringBefore('?').lowercase()
@@ -500,14 +562,11 @@ class LocalLlmManager(
                 UnsupportedOperationException("GGUF models are not supported by Android LiteRT-LM runtime. Please use a .litertlm package.")
             )
         }
-        val rawFileName = trimmedUrl.substringBefore('?').substringAfterLast('/').ifBlank { "${modelId}.litertlm" }
-        val safeFileName = if (rawFileName.lowercase().endsWith(".litertlm")) {
-            rawFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        } else {
-            "${rawFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")}.litertlm"
-        }
+        val safeFileName = resolveSafeModelFileName(modelId, trimmedUrl)
         val targetFile = File(modelsDir, safeFileName)
         val partFile = File(modelsDir, "$safeFileName.part")
+        val existingBytes = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
+        downloadCancelRequested = false
 
         _snapshot.update {
             it.copy(
@@ -515,29 +574,47 @@ class LocalLlmManager(
                 downloadState = LocalModelDownloadState(
                     activeModelId = modelId,
                     progressPercent = 0,
-                    statusMessage = "Connecting to download $displayName..."
+                    bytesDownloaded = existingBytes,
+                    statusMessage = if (existingBytes > 0L) {
+                        "Resuming $displayName from ${existingBytes / 1024} KB..."
+                    } else {
+                        "Connecting to download $displayName..."
+                    }
                 )
             )
         }
 
         try {
-            val request = Request.Builder().url(trimmedUrl).get().build()
-            httpClient.newCall(request).execute().use { response ->
+            val reqBuilder = Request.Builder().url(trimmedUrl).get()
+            if (existingBytes > 0L) {
+                reqBuilder.header("Range", "bytes=$existingBytes-")
+            }
+            val call = httpClient.newCall(reqBuilder.build())
+            activeDownloadCall = call
+            call.execute().use { response ->
+                if (response.code == 416) {
+                    partFile.delete()
+                    throw IllegalStateException("Partial file range rejected (HTTP 416); retry download from start.")
+                }
                 if (!response.isSuccessful) {
                     throw IllegalStateException("Download failed with HTTP ${response.code}.")
                 }
+                val isResumed = response.code == 206 && existingBytes > 0L
                 val body = response.body ?: throw IllegalStateException("Empty download response.")
-                val totalBytes = body.contentLength()
-                val digest = MessageDigest.getInstance("SHA-256")
-                var downloaded = 0L
+                val contentLength = body.contentLength()
+                val totalBytes = if (isResumed && contentLength > 0L) existingBytes + contentLength else contentLength
+                var downloaded = if (isResumed) existingBytes else 0L
+
                 body.byteStream().use { input ->
-                    FileOutputStream(partFile).use { output ->
+                    FileOutputStream(partFile, isResumed).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
+                            if (downloadCancelRequested) {
+                                throw CancellationException("Download cancelled by user.")
+                            }
                             val read = input.read(buffer)
                             if (read <= 0) break
                             output.write(buffer, 0, read)
-                            digest.update(buffer, 0, read)
                             downloaded += read
                             val pct = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
                             _snapshot.update {
@@ -554,16 +631,20 @@ class LocalLlmManager(
                         }
                     }
                 }
-                val computedSha = digest.digest().joinToString("") { "%02x".format(it) }
-                if (expectedSha256.isNotBlank() && !computedSha.equals(expectedSha256.trim(), ignoreCase = true)) {
+                activeDownloadCall = null
+
+                val computedSha = computeFileSha256(partFile)
+                val cleanExpected = expectedSha256.trim()
+                if (cleanExpected.isNotBlank() && !computedSha.equals(cleanExpected, ignoreCase = true)) {
                     partFile.delete()
-                    throw SecurityException("SHA-256 mismatch: expected $expectedSha256, got $computedSha")
+                    throw SecurityException("SHA-256 mismatch: expected $cleanExpected, got $computedSha")
                 }
                 if (targetFile.exists()) targetFile.delete()
                 if (!partFile.renameTo(targetFile)) {
                     partFile.copyTo(targetFile, overwrite = true)
                     partFile.delete()
                 }
+                val verifiedStatus = if (cleanExpected.isNotBlank()) "VERIFIED" else "LOCAL_HASH_ONLY"
                 val shouldSelect = aiMemoryRepo.getLocalModelsSync().none { it.isSelected }
                 val entity = LocalModelEntity(
                     id = modelId,
@@ -571,12 +652,12 @@ class LocalLlmManager(
                     fileName = safeFileName,
                     format = "LITERTLM",
                     downloadUrl = trimmedUrl,
-                    sha256Expected = expectedSha256.trim(),
+                    sha256Expected = cleanExpected,
                     sha256Actual = computedSha,
                     sizeBytes = targetFile.length(),
                     minRamGb = minRamGb,
                     localFilePath = targetFile.absolutePath,
-                    status = "VERIFIED",
+                    status = verifiedStatus,
                     isSelected = shouldSelect,
                     installedAtMillis = System.currentTimeMillis()
                 )
@@ -586,13 +667,37 @@ class LocalLlmManager(
                     preferencesRepo.updateSelectedLocalAiModelId(entity.id)
                 }
                 _snapshot.update {
-                    it.copy(downloadState = LocalModelDownloadState(statusMessage = "Verified ($computedSha)."))
+                    it.copy(
+                        downloadState = LocalModelDownloadState(
+                            statusMessage = if (verifiedStatus == "VERIFIED") {
+                                "SHA-256 verified ($computedSha)."
+                            } else {
+                                "Installed — local SHA-256 recorded ($computedSha)."
+                            }
+                        )
+                    )
                 }
                 refreshStateFromDisk()
                 Result.success(entity)
             }
+        } catch (ce: CancellationException) {
+            activeDownloadCall = null
+            _snapshot.update {
+                it.copy(
+                    downloadState = LocalModelDownloadState(
+                        activeModelId = modelId,
+                        bytesDownloaded = if (partFile.exists()) partFile.length() else 0L,
+                        statusMessage = "Download paused — partial file kept for resume."
+                    )
+                )
+            }
+            refreshStateFromDisk()
+            Result.failure(ce)
         } catch (t: Throwable) {
-            partFile.delete()
+            activeDownloadCall = null
+            if (t is SecurityException) {
+                partFile.delete()
+            }
             val err = t.localizedMessage ?: "Download error"
             _snapshot.update {
                 it.copy(
@@ -646,9 +751,10 @@ class LocalLlmManager(
             } ?: return@withContext Result.failure(IllegalStateException("Could not open selected file."))
 
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
-            if (expectedSha256.isNotBlank() && !sha.equals(expectedSha256.trim(), ignoreCase = true)) {
+            val cleanExpected = expectedSha256.trim()
+            if (cleanExpected.isNotBlank() && !sha.equals(cleanExpected, ignoreCase = true)) {
                 destFile.delete()
-                return@withContext Result.failure(SecurityException("SHA-256 mismatch: expected $expectedSha256, got $sha"))
+                return@withContext Result.failure(SecurityException("SHA-256 mismatch: expected $cleanExpected, got $sha"))
             }
             val modelId = "imported_${safeName.substringBeforeLast('.')}"
             val shouldSelect = aiMemoryRepo.getLocalModelsSync().none { it.isSelected }
@@ -657,12 +763,12 @@ class LocalLlmManager(
                 displayName = originalName.substringBeforeLast('.'),
                 fileName = safeName,
                 format = "LITERTLM",
-                sha256Expected = expectedSha256.trim(),
+                sha256Expected = cleanExpected,
                 sha256Actual = sha,
                 sizeBytes = destFile.length(),
                 minRamGb = 4,
                 localFilePath = destFile.absolutePath,
-                status = "VERIFIED",
+                status = if (cleanExpected.isNotBlank()) "VERIFIED" else "LOCAL_HASH_ONLY",
                 isSelected = shouldSelect,
                 installedAtMillis = System.currentTimeMillis()
             )
@@ -688,17 +794,8 @@ class LocalLlmManager(
             if (!file.name.lowercase().endsWith(".litertlm")) {
                 return@withContext Result.failure(UnsupportedOperationException("Unsupported format; expected .litertlm."))
             }
-            val digest = MessageDigest.getInstance("SHA-256")
-            file.inputStream().use { input ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    digest.update(buf, 0, read)
-                }
-            }
-            val computed = digest.digest().joinToString("") { "%02x".format(it) }
-            val target = expectedSha256.trim().ifBlank { model.sha256Expected }
+            val computed = computeFileSha256(file)
+            val target = expectedSha256.trim().ifBlank { model.sha256Expected.trim() }
             if (target.isNotBlank() && !computed.equals(target, ignoreCase = true)) {
                 aiMemoryRepo.upsertLocalModel(
                     model.copy(
@@ -711,8 +808,9 @@ class LocalLlmManager(
             }
             aiMemoryRepo.upsertLocalModel(
                 model.copy(
+                    sha256Expected = target,
                     sha256Actual = computed,
-                    status = "VERIFIED",
+                    status = if (target.isNotBlank()) "VERIFIED" else "LOCAL_HASH_ONLY",
                     sizeBytes = file.length(),
                     lastError = ""
                 )
@@ -720,6 +818,28 @@ class LocalLlmManager(
             refreshStateFromDisk()
             Result.success(computed)
         }
+
+    private fun resolveSafeModelFileName(modelId: String, trimmedUrl: String): String {
+        val rawFileName = trimmedUrl.substringBefore('?').substringAfterLast('/').ifBlank { "${modelId}.litertlm" }
+        return if (rawFileName.lowercase().endsWith(".litertlm")) {
+            rawFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        } else {
+            "${rawFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")}.litertlm"
+        }
+    }
+
+    private fun computeFileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     suspend fun selectInstalledModel(model: LocalModelEntity) {
         if (loadedModelPath != null && loadedModelPath != model.localFilePath) {

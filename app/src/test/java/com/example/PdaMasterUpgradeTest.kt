@@ -40,6 +40,7 @@ import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.PlannerEventEntity
 import com.example.data.local.entity.TaskEntity
 import com.example.data.local.entity.TransactionType
+import com.example.data.preferences.PrivacyCategoryPermissions
 import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.SearchProviderType
 import com.example.data.preferences.UserPreferencesRepository
@@ -465,6 +466,14 @@ class PdaMasterUpgradeTest {
         assertTrue(memRead.success)
         assertTrue(memRead.message.contains("Lahore"))
 
+        val finBlocked = toolRegistry.executeProposal(
+            ToolProposal(tool = "summarize_finance_month", summary = "Finance summary", params = emptyMap()),
+            SearchProviderType.WIKIPEDIA_OPEN
+        )
+        assertFalse(finBlocked.success)
+        assertTrue(finBlocked.message.contains("Privacy Center", ignoreCase = true))
+
+        prefsRepo.updatePrivacyCategories(PrivacyCategoryPermissions(shareFinanceSummary = true))
         val finRead = toolRegistry.executeProposal(
             ToolProposal(tool = "summarize_finance_month", summary = "Finance summary", params = emptyMap()),
             SearchProviderType.WIKIPEDIA_OPEN

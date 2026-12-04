@@ -384,6 +384,67 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         }
     }
 
+    override suspend fun fetchAvailableModels(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<String> = fetchAvailableModelDetails(config, apiKey).map { it.id }
+
+    override suspend fun fetchAvailableModelDetails(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<DiscoveredModelInfo> = listOf(
+        DiscoveredModelInfo(
+            id = "gemini-4-hydrogen",
+            displayName = "Gemini 4 Hydrogen (Firebase AI Logic)",
+            family = "Gemini",
+            capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION, ModelCapability.REASONING),
+            supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
+            isVerifiedCatalog = true,
+            isChatRecommended = true,
+            providerTag = "Firebase AI Logic"
+        ),
+        DiscoveredModelInfo(
+            id = "gemini-3.5-flash-lite",
+            displayName = "Gemini 3.5 Flash Lite (Firebase AI Logic)",
+            family = "Gemini",
+            capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION),
+            supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
+            isVerifiedCatalog = true,
+            isChatRecommended = true,
+            providerTag = "Firebase AI Logic"
+        ),
+        DiscoveredModelInfo(
+            id = "gemini-2.5-pro",
+            displayName = "Gemini 2.5 Pro (Firebase AI Logic)",
+            family = "Gemini",
+            capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION, ModelCapability.REASONING),
+            supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
+            isVerifiedCatalog = true,
+            isChatRecommended = true,
+            providerTag = "Firebase AI Logic"
+        ),
+        DiscoveredModelInfo(
+            id = "gemini-2.5-flash",
+            displayName = "Gemini 2.5 Flash (Firebase AI Logic)",
+            family = "Gemini",
+            capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION, ModelCapability.REASONING),
+            supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
+            isVerifiedCatalog = true,
+            isChatRecommended = true,
+            providerTag = "Firebase AI Logic"
+        ),
+        DiscoveredModelInfo(
+            id = "gemini-2.5-flash-lite",
+            displayName = "Gemini 2.5 Flash Lite (Firebase AI Logic)",
+            family = "Gemini",
+            capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION),
+            supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
+            isVerifiedCatalog = true,
+            isChatRecommended = true,
+            providerTag = "Firebase AI Logic"
+        )
+    )
+
     override suspend fun streamConversation(
         history: List<ChatMessageEntity>,
         userMessage: String,
@@ -694,16 +755,19 @@ class AiRouter(
         return result
     }
 
-    suspend fun fetchAvailableModels(config: AiProviderConfigEntity): Result<List<String>> = runCatching {
+    suspend fun fetchAvailableModels(config: AiProviderConfigEntity): Result<List<String>> =
+        fetchAvailableModelDetails(config).map { list -> list.map { it.id } }
+
+    suspend fun fetchAvailableModelDetails(config: AiProviderConfigEntity): Result<List<DiscoveredModelInfo>> = runCatching {
         val prefs = preferencesRepo.preferencesFlow.first()
         if (config.providerType != AiProviderKind.LOCAL_LLM.name) {
             enforcePrivacyGate(prefs, AiTaskKind.CHAT, allowLocalFallback = false)
         }
         val apiKey = if (config.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(config.apiKeySlot) else null
         val adapter = adapterFor(config.providerType)
-        val models = adapter.fetchAvailableModels(config, apiKey)
+        val models = adapter.fetchAvailableModelDetails(config, apiKey)
         aiMemoryRepo.logPrivacyAccess(
-            category = "EXTERNAL_AI",
+            category = if (config.providerType == AiProviderKind.LOCAL_LLM.name) "LOCAL_AI" else "EXTERNAL_AI",
             actor = config.name,
             detail = "Model discovery (${models.size} models)",
             allowed = true

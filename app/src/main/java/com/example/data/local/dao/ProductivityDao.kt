@@ -42,6 +42,9 @@ interface ProductivityDao {
     @Query("SELECT * FROM subtasks ORDER BY id ASC")
     fun observeAllSubtasks(): Flow<List<SubtaskEntity>>
 
+    @Query("SELECT * FROM subtasks ORDER BY id ASC")
+    suspend fun getAllSubtasksSync(): List<SubtaskEntity>
+
     @Query("SELECT * FROM subtasks WHERE taskId = :taskId ORDER BY id ASC")
     suspend fun getSubtasksForTask(taskId: Long): List<SubtaskEntity>
 
@@ -72,6 +75,9 @@ interface ProductivityDao {
 
     @Query("SELECT * FROM goal_milestones ORDER BY id ASC")
     fun observeGoalMilestones(): Flow<List<GoalMilestoneEntity>>
+
+    @Query("SELECT * FROM goal_milestones ORDER BY id ASC")
+    suspend fun getAllGoalMilestonesSync(): List<GoalMilestoneEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGoalMilestone(milestone: GoalMilestoneEntity): Long

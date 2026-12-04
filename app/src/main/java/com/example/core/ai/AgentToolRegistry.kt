@@ -327,7 +327,17 @@ class AgentToolRegistry(
                     "Contacts access by AI tools is disabled in Privacy Center."
                 } else null
             }
-            "summarize_finance_month" -> null
+            "summarize_finance_month" -> {
+                if (!prefs.privacyCategories.shareFinanceSummary) {
+                    aiMemoryRepo.logPrivacyAccess(
+                        category = "FINANCE_SUMMARY",
+                        actor = "Agent tool: summarize_finance_month",
+                        detail = "Blocked finance summary while Finance sharing is disabled",
+                        allowed = false
+                    )
+                    "Finance summary sharing with AI is disabled in Privacy Center."
+                } else null
+            }
             "search_memories" -> {
                 if (!prefs.memoryEnabled || !prefs.privacyCategories.shareMemoriesWithAi) {
                     "Memory sharing with AI is disabled in Privacy Center."
@@ -712,6 +722,18 @@ class AgentToolRegistry(
     }
 
     private suspend fun execSetOfflineMode(params: Map<String, String>): ToolExecutionResult {
+        val sec = securityCenterManager
+        if (sec != null && !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+            return ToolExecutionResult(
+                false,
+                if (sec.isScopeConfigured(SecurityScope.CODE_B)) {
+                    "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before toggling Offline Mode."
+                } else {
+                    "Code B (Sensitive Operations Access) is not configured yet. Configure Code B in Security Center before toggling Offline Mode via AI."
+                },
+                verified = false
+            )
+        }
         val repo = preferencesRepo ?: return ToolExecutionResult(false, "Preferences unavailable.")
         val enabled = params["enabled"]?.toBooleanStrictOrNull() ?: true
         repo.updateOfflineModeEnabled(enabled)
@@ -779,10 +801,14 @@ class AgentToolRegistry(
         }
 
         val sec = securityCenterManager
-        if (isSensitiveSettingKey(setting) && sec != null && sec.isScopeConfigured(SecurityScope.CODE_B) && !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+        if (isSensitiveSettingKey(setting) && sec != null && !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
             return ToolExecutionResult(
                 false,
-                "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before changing '$setting'.",
+                if (sec.isScopeConfigured(SecurityScope.CODE_B)) {
+                    "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before changing '$setting'."
+                } else {
+                    "Code B is not configured yet. Configure Code B in Security Center before changing '$setting'."
+                },
                 verified = false
             )
         }
@@ -947,6 +973,18 @@ class AgentToolRegistry(
     }
 
     private fun execConfigureProviderPrompt(params: Map<String, String>): ToolExecutionResult {
+        val sec = securityCenterManager
+        if (sec != null && !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+            return ToolExecutionResult(
+                success = false,
+                message = if (sec.isScopeConfigured(SecurityScope.CODE_B)) {
+                    "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before configuring AI provider credentials."
+                } else {
+                    "Code B (Sensitive Operations Access) is not configured yet. Create Code B in Security Center before configuring AI provider keys."
+                },
+                verified = false
+            )
+        }
         return ToolExecutionResult(
             success = true,
             message = "Opened secure AI Provider Keystore form for ${params["providerName"].orEmpty().ifBlank { "new provider" }}. API keys are never stored in chat logs.",

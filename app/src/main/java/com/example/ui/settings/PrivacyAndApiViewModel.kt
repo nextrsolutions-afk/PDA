@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiRouter
+import com.example.core.ai.DiscoveredModelInfo
 import com.example.core.ai.ProviderConnectivityResult
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.entity.AiAuthMethod
@@ -32,6 +33,8 @@ data class PrivacyAndApiUiState(
     val privacyLogs: List<PrivacyAccessLogEntity> = emptyList(),
     val permissionPolicies: List<com.example.data.local.entity.PermissionPolicyEntity> = emptyList(),
     val discoveredModels: Map<Long, List<String>> = emptyMap(),
+    val discoveredModelsDetailed: Map<Long, List<DiscoveredModelInfo>> = emptyMap(),
+    val discoveringProviderId: Long? = null,
     val enabledAutomationsCount: Int = 0,
     val memoriesCount: Int = 0,
     val testingProviderId: Long? = null,
@@ -48,10 +51,12 @@ class PrivacyAndApiViewModel(
 ) : ViewModel() {
 
     private val _testingProviderId = MutableStateFlow<Long?>(null)
+    private val _discoveringProviderId = MutableStateFlow<Long?>(null)
     private val _lastTestResult = MutableStateFlow<Pair<Long, ProviderConnectivityResult>?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
     private val _secretTick = MutableStateFlow(0)
     private val _discoveredModels = MutableStateFlow<Map<Long, List<String>>>(emptyMap())
+    private val _discoveredModelsDetailed = MutableStateFlow<Map<Long, List<DiscoveredModelInfo>>>(emptyMap())
 
     private val dataFlow = combine(
         preferencesRepo.preferencesFlow,
@@ -65,8 +70,12 @@ class PrivacyAndApiViewModel(
 
     private val extrasFlow = combine(
         aiMemoryRepo.permissionPolicies,
-        _discoveredModels
-    ) { policies, models -> policies to models }
+        _discoveredModels,
+        _discoveredModelsDetailed,
+        _discoveringProviderId
+    ) { policies, models, detailed, discoveringId ->
+        ExtrasSnapshot(policies, models, detailed, discoveringId)
+    }
 
     val uiState: StateFlow<PrivacyAndApiUiState> = combine(
         dataFlow,
@@ -81,8 +90,7 @@ class PrivacyAndApiViewModel(
         @Suppress("UNCHECKED_CAST")
         val testResult = array[2] as Pair<Long, ProviderConnectivityResult>?
         val statusMsg = array[3] as String?
-        @Suppress("UNCHECKED_CAST")
-        val extras = array[5] as Pair<List<com.example.data.local.entity.PermissionPolicyEntity>, Map<Long, List<String>>>
+        val extras = array[5] as ExtrasSnapshot
         val masks = snap.providers.associate { p ->
             val preview = if (p.apiKeySlot.isNotBlank()) keystoreCrypto.getMaskedPreview(p.apiKeySlot) else "App Check"
             p.id to preview
@@ -92,8 +100,10 @@ class PrivacyAndApiViewModel(
             providers = snap.providers,
             maskedSecrets = masks,
             privacyLogs = snap.logs,
-            permissionPolicies = extras.first,
-            discoveredModels = extras.second,
+            permissionPolicies = extras.policies,
+            discoveredModels = extras.models,
+            discoveredModelsDetailed = extras.detailed,
+            discoveringProviderId = extras.discoveringId,
             enabledAutomationsCount = snap.enabledAutos,
             memoriesCount = snap.memoriesCount,
             testingProviderId = testingId,
@@ -130,15 +140,24 @@ class PrivacyAndApiViewModel(
             _statusMessage.value = "Provider name and model ID are required."
             return
         }
+        val effectiveBase = baseUrl.trim().ifBlank {
+            when (kind) {
+                AiProviderKind.OPENAI_COMPATIBLE -> "https://api.openai.com/v1"
+                AiProviderKind.GEMINI_REST -> "https://generativelanguage.googleapis.com/v1beta"
+                AiProviderKind.ANTHROPIC_CLAUDE -> "https://api.anthropic.com"
+                AiProviderKind.DEEPSEEK -> "https://api.deepseek.com/v1"
+                else -> baseUrl.trim()
+            }
+        }
         if (kind != AiProviderKind.FIREBASE_GEMINI && kind != AiProviderKind.LOCAL_LLM) {
-            val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(baseUrl)
+            val validUrl = KeystoreCryptoManager.validateHttpsEndpoint(effectiveBase)
             if (validUrl.isFailure) {
                 _statusMessage.value = validUrl.exceptionOrNull()?.message ?: "Valid HTTPS endpoint required."
                 return
             }
         }
         viewModelScope.launch {
-            val cleanBase = baseUrl.trim().trimEnd('/')
+            val cleanBase = effectiveBase.trim().trimEnd('/')
             val format = when (kind) {
                 AiProviderKind.FIREBASE_GEMINI -> AiRequestFormat.FIREBASE_AI_LOGIC.name
                 AiProviderKind.GEMINI_REST -> AiRequestFormat.GEMINI_GENERATE_CONTENT.name
@@ -153,7 +172,11 @@ class PrivacyAndApiViewModel(
                     if (id > 0L) id else System.currentTimeMillis()
                 )
             if (secretInput.isNotBlank() && provisionalSlot.isNotBlank()) {
-                keystoreCrypto.saveSecret(provisionalSlot, secretInput)
+                val savedOk = keystoreCrypto.saveSecret(provisionalSlot, secretInput)
+                if (!savedOk) {
+                    _statusMessage.value = "Failed to save encrypted secret to Android Keystore."
+                    return@launch
+                }
                 _secretTick.value++
             }
             val defaultPriority = existing?.priorityOrder ?: when (kind) {
@@ -200,6 +223,17 @@ class PrivacyAndApiViewModel(
                 aiMemoryRepo.setDefaultAiProvider(savedId)
             }
             _statusMessage.value = "Saved provider \"${name.trim()}\"."
+        }
+    }
+
+    fun selectProviderModel(provider: AiProviderConfigEntity, modelId: String) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val savedId = aiMemoryRepo.saveAiProvider(provider.copy(modelName = clean))
+            val catalog = _discoveredModelsDetailed.value[savedId]
+            val verifiedNote = if (catalog != null && catalog.none { it.id == clean }) " (manual/unverified ID)" else ""
+            _statusMessage.value = "${provider.name}: active model set to $clean$verifiedNote."
         }
     }
 
@@ -250,6 +284,8 @@ class PrivacyAndApiViewModel(
                 _secretTick.value++
             }
             aiMemoryRepo.deleteAiProvider(provider.id)
+            _discoveredModels.value = _discoveredModels.value - provider.id
+            _discoveredModelsDetailed.value = _discoveredModelsDetailed.value - provider.id
             _statusMessage.value = "Deleted ${provider.name}."
         }
     }
@@ -266,23 +302,25 @@ class PrivacyAndApiViewModel(
     }
 
     fun discoverModels(provider: AiProviderConfigEntity) {
-        if (_testingProviderId.value != null) return
+        if (_testingProviderId.value != null || _discoveringProviderId.value != null) return
         viewModelScope.launch {
-            _testingProviderId.value = provider.id
-            aiRouter.fetchAvailableModels(provider).fold(
-                onSuccess = { list ->
-                    _discoveredModels.value = _discoveredModels.value + (provider.id to list)
-                    _statusMessage.value = if (list.isEmpty()) {
-                        "${provider.name}: No model catalog returned by endpoint."
+            _discoveringProviderId.value = provider.id
+            aiRouter.fetchAvailableModelDetails(provider).fold(
+                onSuccess = { detailedList ->
+                    _discoveredModelsDetailed.value = _discoveredModelsDetailed.value + (provider.id to detailedList)
+                    _discoveredModels.value = _discoveredModels.value + (provider.id to detailedList.map { it.id })
+                    val chatCount = detailedList.count { it.isChatRecommended }
+                    _statusMessage.value = if (detailedList.isEmpty()) {
+                        "${provider.name}: Endpoint returned 0 discoverable models (enter a model ID manually in Edit)."
                     } else {
-                        "${provider.name}: Discovered ${list.size} models."
+                        "${provider.name}: Discovered ${detailedList.size} models ($chatCount chat-ready)."
                     }
                 },
                 onFailure = { e ->
                     _statusMessage.value = "${provider.name} model discovery failed: ${e.message}"
                 }
             )
-            _testingProviderId.value = null
+            _discoveringProviderId.value = null
         }
     }
 
@@ -360,6 +398,13 @@ class PrivacyAndApiViewModel(
         val logs: List<PrivacyAccessLogEntity>,
         val enabledAutos: Int,
         val memoriesCount: Int
+    )
+
+    private data class ExtrasSnapshot(
+        val policies: List<com.example.data.local.entity.PermissionPolicyEntity>,
+        val models: Map<Long, List<String>>,
+        val detailed: Map<Long, List<DiscoveredModelInfo>>,
+        val discoveringId: Long?
     )
 
     class Factory(

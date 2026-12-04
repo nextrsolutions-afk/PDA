@@ -49,6 +49,28 @@ data class ProviderConnectivityResult(
     val sampleReply: String = ""
 )
 
+enum class ModelCapability(val label: String) {
+    CHAT("Chat"),
+    VISION("Vision"),
+    REASONING("Reasoning"),
+    IMAGE_GENERATION("Image Gen"),
+    EMBEDDING("Embedding"),
+    AUDIO("Audio")
+}
+
+data class DiscoveredModelInfo(
+    val id: String,
+    val displayName: String = id,
+    val family: String = "",
+    val capabilities: Set<ModelCapability> = setOf(ModelCapability.CHAT),
+    val supportedGenerationMethods: List<String> = emptyList(),
+    val inputTokenLimit: Int? = null,
+    val outputTokenLimit: Int? = null,
+    val isVerifiedCatalog: Boolean = true,
+    val isChatRecommended: Boolean = true,
+    val providerTag: String = ""
+)
+
 class PrivacyBlockedException(message: String) : IllegalStateException(message)
 class ProviderQuotaExceededException(message: String) : IllegalStateException(message)
 
@@ -83,6 +105,13 @@ interface AiProviderAdapter {
         config: AiProviderConfigEntity,
         apiKey: String?
     ): List<String> = emptyList()
+
+    suspend fun fetchAvailableModelDetails(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<DiscoveredModelInfo> = fetchAvailableModels(config, apiKey).map { id ->
+        classifyModelById(id, providerTag = "")
+    }
 }
 
 object JsonPathExtractor {
@@ -298,20 +327,74 @@ class OpenAiCompatibleAdapter(
     override suspend fun fetchAvailableModels(
         config: AiProviderConfigEntity,
         apiKey: String?
-    ): List<String> = withContext(Dispatchers.IO) {
-        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(config.baseUrl)
-            .getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
-        val url = buildTargetUrl("$validatedBase/models", config.authMethod, apiKey)
-        val reqBuilder = Request.Builder().url(url).get()
-        applyAuthAndHeaders(reqBuilder, config, apiKey)
-        executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Model list HTTP ${resp.code}")
-            }
-            val raw = resp.body?.string().orEmpty()
-            val arr = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray ?: return@executeCancellable emptyList()
-            arr.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }.sorted()
+    ): List<String> = fetchAvailableModelDetails(config, apiKey).map { it.id }
+
+    override suspend fun fetchAvailableModelDetails(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<DiscoveredModelInfo> = withContext(Dispatchers.IO) {
+        val rawBaseUrl = config.baseUrl.ifBlank {
+            if (config.providerType == AiProviderKind.DEEPSEEK.name) "https://api.deepseek.com/v1" else "https://api.openai.com/v1"
         }
+        val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(rawBaseUrl)
+            .getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
+        val providerTag = if (config.providerType == AiProviderKind.DEEPSEEK.name) "DeepSeek API" else "OpenAI Compatible"
+
+        val collected = LinkedHashMap<String, DiscoveredModelInfo>()
+        var afterCursor: String? = null
+        val seenCursors = mutableSetOf<String>()
+        var pages = 0
+
+        while (pages < 10) {
+            pages++
+            val baseModelsUrl = if (afterCursor.isNullOrBlank()) {
+                "$validatedBase/models"
+            } else {
+                appendQueryParam("$validatedBase/models", "after", afterCursor)
+            }
+            val url = buildTargetUrl(baseModelsUrl, config.authMethod, apiKey)
+            val reqBuilder = Request.Builder().url(url).get()
+            applyAuthAndHeaders(reqBuilder, config, apiKey)
+
+            var nextCursor: String? = null
+            executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(
+                        extractStructuredHttpError(resp.code, resp.message, raw, providerTag)
+                    )
+                }
+                val root = json.parseToJsonElement(raw).jsonObject
+                val arr = root["data"]?.jsonArray ?: JsonArray(emptyList())
+                arr.forEach { el ->
+                    val obj = el.jsonObject
+                    val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    if (id.isNotEmpty() && id !in collected) {
+                        val owner = obj["owned_by"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        collected[id] = classifyModelById(
+                            id = id,
+                            displayName = id,
+                            family = owner,
+                            providerTag = providerTag
+                        )
+                    }
+                }
+                val hasMore = root["has_more"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+                if (hasMore) {
+                    val candidateCursor = root["last_id"]?.jsonPrimitive?.contentOrNull
+                        ?: root["next_cursor"]?.jsonPrimitive?.contentOrNull
+                        ?: arr.lastOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
+                    if (!candidateCursor.isNullOrBlank() && seenCursors.add(candidateCursor)) {
+                        nextCursor = candidateCursor
+                    }
+                }
+            }
+            if (nextCursor == null) break
+            afterCursor = nextCursor
+        }
+        collected.values.sortedWith(
+            compareByDescending<DiscoveredModelInfo> { it.isChatRecommended }.thenBy { it.id }
+        )
     }
 }
 
@@ -523,23 +606,72 @@ class GeminiRestAdapter(
     override suspend fun fetchAvailableModels(
         config: AiProviderConfigEntity,
         apiKey: String?
-    ): List<String> = withContext(Dispatchers.IO) {
+    ): List<String> = fetchAvailableModelDetails(config, apiKey).map { it.id }
+
+    override suspend fun fetchAvailableModelDetails(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<DiscoveredModelInfo> = withContext(Dispatchers.IO) {
         val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(
             config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com/v1beta" }
         ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
-        val url = buildTargetUrl("$validatedBase/models", config.authMethod, apiKey)
-        val reqBuilder = Request.Builder().url(url).get()
-        applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
-        executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Gemini model list HTTP ${resp.code}")
+
+        val collected = LinkedHashMap<String, DiscoveredModelInfo>()
+        var pageToken: String? = null
+        val seenTokens = mutableSetOf<String>()
+        var pageCount = 0
+
+        while (pageCount < 20) {
+            pageCount++
+            var pagedUrl = appendQueryParam("$validatedBase/models", "pageSize", "1000")
+            if (!pageToken.isNullOrBlank()) {
+                pagedUrl = appendQueryParam(pagedUrl, "pageToken", pageToken)
             }
-            val raw = resp.body?.string().orEmpty()
-            val arr = json.parseToJsonElement(raw).jsonObject["models"]?.jsonArray ?: return@executeCancellable emptyList()
-            arr.mapNotNull {
-                it.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.removePrefix("models/")
-            }.sorted()
+            val url = buildTargetUrl(pagedUrl, config.authMethod, apiKey)
+            val reqBuilder = Request.Builder().url(url).get()
+            applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
+
+            var nextToken: String? = null
+            executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(
+                        extractStructuredHttpError(resp.code, resp.message, raw, "Gemini REST")
+                    )
+                }
+                val root = json.parseToJsonElement(raw).jsonObject
+                val arr = root["models"]?.jsonArray ?: JsonArray(emptyList())
+                arr.forEach { el ->
+                    val obj = el.jsonObject
+                    val rawName = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val id = rawName.removePrefix("models/")
+                    if (id.isNotEmpty() && id !in collected) {
+                        val displayName = obj["displayName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { id }
+                        val methods = obj["supportedGenerationMethods"]?.jsonArray
+                            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                            .orEmpty()
+                        val inputLimit = obj["inputTokenLimit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                        val outputLimit = obj["outputTokenLimit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                        collected[id] = classifyGeminiRestModel(
+                            id = id,
+                            displayName = displayName,
+                            methods = methods,
+                            inputTokenLimit = inputLimit,
+                            outputTokenLimit = outputLimit
+                        )
+                    }
+                }
+                val token = root["nextPageToken"]?.jsonPrimitive?.contentOrNull?.trim()
+                if (!token.isNullOrBlank() && seenTokens.add(token)) {
+                    nextToken = token
+                }
+            }
+            if (nextToken == null) break
+            pageToken = nextToken
         }
+        collected.values.sortedWith(
+            compareByDescending<DiscoveredModelInfo> { it.isChatRecommended }.thenBy { it.id }
+        )
     }
 
     companion object {
@@ -885,36 +1017,84 @@ class AnthropicClaudeAdapter(
     override suspend fun fetchAvailableModels(
         config: AiProviderConfigEntity,
         apiKey: String?
-    ): List<String> = withContext(Dispatchers.IO) {
+    ): List<String> = fetchAvailableModelDetails(config, apiKey).map { it.id }
+
+    override suspend fun fetchAvailableModelDetails(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<DiscoveredModelInfo> = withContext(Dispatchers.IO) {
         val validatedBase = KeystoreCryptoManager.validateHttpsEndpoint(
             config.baseUrl.ifBlank { "https://api.anthropic.com" }
         ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid Anthropic HTTPS URL") }
         val cleanBase = validatedBase.removeSuffix("/v1").trimEnd('/')
-        val reqBuilder = Request.Builder()
-            .url("$cleanBase/v1/models")
-            .get()
-            .header("anthropic-version", "2023-06-01")
-        applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-api-key")
-        executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Claude models HTTP ${resp.code}")
+
+        val collected = LinkedHashMap<String, DiscoveredModelInfo>()
+        var afterId: String? = null
+        val seenIds = mutableSetOf<String>()
+        var pages = 0
+
+        while (pages < 20) {
+            pages++
+            var pagedUrl = appendQueryParam("$cleanBase/v1/models", "limit", "100")
+            if (!afterId.isNullOrBlank()) {
+                pagedUrl = appendQueryParam(pagedUrl, "after_id", afterId)
             }
-            val raw = resp.body?.string().orEmpty()
-            val arr = json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray ?: return@executeCancellable emptyList()
-            arr.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }.sorted()
+            val url = buildTargetUrl(pagedUrl, config.authMethod, apiKey)
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .get()
+                .header("anthropic-version", "2023-06-01")
+            applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-api-key")
+
+            var nextAfterId: String? = null
+            executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(
+                        extractStructuredHttpError(resp.code, resp.message, raw, "Claude API")
+                    )
+                }
+                val root = json.parseToJsonElement(raw).jsonObject
+                val arr = root["data"]?.jsonArray ?: JsonArray(emptyList())
+                arr.forEach { el ->
+                    val obj = el.jsonObject
+                    val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    if (id.isNotEmpty() && id !in collected) {
+                        val displayName = obj["display_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { id }
+                        collected[id] = classifyModelById(
+                            id = id,
+                            displayName = displayName,
+                            family = "Claude",
+                            providerTag = "Anthropic Claude"
+                        )
+                    }
+                }
+                val hasMore = root["has_more"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+                val lastId = root["last_id"]?.jsonPrimitive?.contentOrNull?.trim()
+                if (hasMore && !lastId.isNullOrBlank() && seenIds.add(lastId)) {
+                    nextAfterId = lastId
+                }
+            }
+            if (nextAfterId == null) break
+            afterId = nextAfterId
         }
+        collected.values.sortedWith(
+            compareByDescending<DiscoveredModelInfo> { it.isChatRecommended }.thenBy { it.id }
+        )
     }
 }
 
 interface LocalInferenceGateway {
     suspend fun isReadyForFallback(): Boolean
     suspend fun selectedModelLabel(): String
+    suspend fun installedModelsInfo(): List<DiscoveredModelInfo> = emptyList()
     suspend fun streamGenerate(
         history: List<ChatMessageEntity>,
         userMessage: String,
         systemInstructionText: String,
         maxTokens: Int,
         temperature: Float,
+        modelOverride: String? = null,
         onPartialText: (String) -> Unit
     ): String
     suspend fun testLocalInference(): ProviderConnectivityResult
@@ -942,6 +1122,7 @@ class LocalLlmAiAdapter(
             systemInstructionText = systemInstructionText,
             maxTokens = config.maxTokens,
             temperature = config.temperature,
+            modelOverride = modelOverride,
             onPartialText = onPartialText
         )
     }
@@ -950,6 +1131,16 @@ class LocalLlmAiAdapter(
         config: AiProviderConfigEntity,
         apiKey: String?
     ): ProviderConnectivityResult = gateway.testLocalInference()
+
+    override suspend fun fetchAvailableModels(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<String> = fetchAvailableModelDetails(config, apiKey).map { it.id }
+
+    override suspend fun fetchAvailableModelDetails(
+        config: AiProviderConfigEntity,
+        apiKey: String?
+    ): List<DiscoveredModelInfo> = gateway.installedModelsInfo()
 }
 
 internal fun buildTargetUrl(baseAndPath: String, authMethodName: String, apiKey: String?): String {
@@ -1069,4 +1260,142 @@ internal fun buildGeminiUserParts(
     add(buildJsonObject {
         put("text", promptText)
     })
+}
+
+internal fun appendQueryParam(url: String, name: String, value: String): String {
+    val sep = if ('?' in url) '&' else '?'
+    return "$url$sep${URLEncoder.encode(name, "UTF-8")}=${URLEncoder.encode(value, "UTF-8")}"
+}
+
+internal fun extractStructuredHttpError(
+    code: Int,
+    httpMessage: String,
+    rawBody: String,
+    providerLabel: String
+): String {
+    val parsedMessage = runCatching {
+        val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(rawBody).jsonObject
+        val errObj = root["error"]?.jsonObject
+        errObj?.get("message")?.jsonPrimitive?.contentOrNull
+            ?: root["message"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull()?.trim()
+    val detail = parsedMessage?.takeIf { it.isNotBlank() }
+        ?: rawBody.trim().take(200).ifBlank { httpMessage.ifBlank { "Request rejected" } }
+    return "$providerLabel HTTP $code: $detail"
+}
+
+internal fun classifyGeminiRestModel(
+    id: String,
+    displayName: String,
+    methods: List<String>,
+    inputTokenLimit: Int?,
+    outputTokenLimit: Int?
+): DiscoveredModelInfo {
+    val lower = id.lowercase()
+    val hasGenerateContent = methods.isEmpty() || methods.any { it.equals("generateContent", ignoreCase = true) }
+    val isEmbedding = "embedding" in lower || (methods.isNotEmpty() && !hasGenerateContent && methods.any { "embed" in it.lowercase() })
+    val isImageGen = "imagen" in lower || "veo" in lower || (methods.isNotEmpty() && !hasGenerateContent && methods.any { "predict" in it.lowercase() || "image" in it.lowercase() })
+    val isAudioOnly = "tts" in lower || "native-audio" in lower || "live" in lower && "tts" in lower
+    val isAqa = lower == "aqa" || lower.endsWith("/aqa")
+
+    val caps = linkedSetOf<ModelCapability>()
+    when {
+        isEmbedding -> caps += ModelCapability.EMBEDDING
+        isImageGen -> caps += ModelCapability.IMAGE_GENERATION
+        isAudioOnly -> caps += ModelCapability.AUDIO
+        isAqa -> caps += ModelCapability.CHAT
+        else -> {
+            if (hasGenerateContent) {
+                caps += ModelCapability.CHAT
+                if (!("gemma" in lower && "1b" in lower)) {
+                    caps += ModelCapability.VISION
+                }
+                if ("2.5" in lower || "3." in lower || "4" in lower || "thinking" in lower || "pro" in lower) {
+                    caps += ModelCapability.REASONING
+                }
+                if ("image" in lower && "preview" in lower) {
+                    caps += ModelCapability.IMAGE_GENERATION
+                }
+            } else {
+                caps += ModelCapability.EMBEDDING
+            }
+        }
+    }
+    val chatRecommended = hasGenerateContent && !isEmbedding && !isImageGen && !isAudioOnly && !isAqa
+    val family = when {
+        "gemini" in lower -> "Gemini"
+        "gemma" in lower -> "Gemma"
+        "imagen" in lower -> "Imagen"
+        else -> "Google"
+    }
+    return DiscoveredModelInfo(
+        id = id,
+        displayName = displayName,
+        family = family,
+        capabilities = caps,
+        supportedGenerationMethods = methods,
+        inputTokenLimit = inputTokenLimit,
+        outputTokenLimit = outputTokenLimit,
+        isVerifiedCatalog = true,
+        isChatRecommended = chatRecommended,
+        providerTag = "Gemini REST"
+    )
+}
+
+internal fun classifyModelById(
+    id: String,
+    displayName: String = id,
+    family: String = "",
+    providerTag: String = ""
+): DiscoveredModelInfo {
+    val lower = id.trim().lowercase().substringAfterLast('/')
+    val caps = linkedSetOf<ModelCapability>()
+    val isEmbedding = "embedding" in lower || lower.startsWith("text-embed")
+    val isImage = "dall-e" in lower || "gpt-image" in lower || "imagen" in lower
+    val isAudio = lower.startsWith("whisper") || lower.startsWith("tts-") || "-tts" in lower || "transcribe" in lower || "realtime" in lower
+    val isModeration = "moderation" in lower
+    val isLegacyCompletion = lower.startsWith("babbage") || lower.startsWith("davinci")
+
+    when {
+        isEmbedding -> caps += ModelCapability.EMBEDDING
+        isImage -> caps += ModelCapability.IMAGE_GENERATION
+        isAudio -> caps += ModelCapability.AUDIO
+        isModeration || isLegacyCompletion -> Unit
+        else -> {
+            caps += ModelCapability.CHAT
+            if (lower.startsWith("o1") || lower.startsWith("o3") || lower.startsWith("o4") ||
+                lower.startsWith("gpt-5") || "reasoner" in lower || "r1" in lower ||
+                "thinking" in lower || "claude-sonnet-4" in lower || "claude-opus-4" in lower ||
+                "claude-3-7" in lower || "2.5" in lower
+            ) {
+                caps += ModelCapability.REASONING
+            }
+            if ("gpt-4o" in lower || "gpt-4.1" in lower || "gpt-4.5" in lower ||
+                "gpt-5" in lower || lower.startsWith("o3") || lower.startsWith("o4") ||
+                "claude-3" in lower || "claude-sonnet-4" in lower || "claude-opus-4" in lower ||
+                "claude-haiku-4" in lower || "vision" in lower || "gemini" in lower
+            ) {
+                caps += ModelCapability.VISION
+            }
+        }
+    }
+    val chatRecommended = !isEmbedding && !isImage && !isAudio && !isModeration && !isLegacyCompletion
+    val inferredFamily = family.ifBlank {
+        when {
+            "claude" in lower -> "Claude"
+            "deepseek" in lower -> "DeepSeek"
+            "gemini" in lower -> "Gemini"
+            "gpt" in lower || lower.startsWith("o1") || lower.startsWith("o3") || lower.startsWith("o4") -> "OpenAI"
+            else -> "Model"
+        }
+    }
+    return DiscoveredModelInfo(
+        id = id,
+        displayName = displayName.ifBlank { id },
+        family = inferredFamily,
+        capabilities = caps,
+        isVerifiedCatalog = true,
+        isChatRecommended = chatRecommended,
+        providerTag = providerTag
+    )
 }

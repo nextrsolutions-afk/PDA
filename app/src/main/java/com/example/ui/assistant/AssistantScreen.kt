@@ -1011,6 +1011,9 @@ fun AssistantScreen(
                 providers = state.availableProviders,
                 activeProviderId = state.activeConversationProviderId,
                 activeModelName = state.activeConversationModelName,
+                discoveredModelsByProvider = state.discoveredModelsByProvider,
+                isDiscoveringModels = state.isDiscoveringModels,
+                onDiscoverModels = viewModel::discoverModelsForProvider,
                 onApplyModel = { pid, model ->
                     viewModel.selectConversationModel(pid, model)
                     showModelSheet = false

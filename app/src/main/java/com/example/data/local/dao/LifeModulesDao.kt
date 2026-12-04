@@ -103,6 +103,9 @@ interface LifeModulesDao {
     @Query("SELECT * FROM project_milestones ORDER BY id ASC")
     fun observeProjectMilestones(): Flow<List<ProjectMilestoneEntity>>
 
+    @Query("SELECT * FROM project_milestones ORDER BY id ASC")
+    suspend fun getAllProjectMilestonesSync(): List<ProjectMilestoneEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProjectMilestone(milestone: ProjectMilestoneEntity): Long
 
@@ -116,6 +119,9 @@ interface LifeModulesDao {
     @Query("SELECT * FROM learning_chapters ORDER BY id ASC")
     fun observeChapters(): Flow<List<com.example.data.local.entity.LearningChapterEntity>>
 
+    @Query("SELECT * FROM learning_chapters ORDER BY id ASC")
+    suspend fun getAllChaptersSync(): List<com.example.data.local.entity.LearningChapterEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChapter(chapter: com.example.data.local.entity.LearningChapterEntity): Long
 
@@ -127,6 +133,9 @@ interface LifeModulesDao {
 
     @Query("SELECT * FROM learning_practice_items ORDER BY mastered ASC, id DESC")
     fun observePracticeItems(): Flow<List<com.example.data.local.entity.LearningPracticeItemEntity>>
+
+    @Query("SELECT * FROM learning_practice_items ORDER BY mastered ASC, id DESC")
+    suspend fun getAllPracticeItemsSync(): List<com.example.data.local.entity.LearningPracticeItemEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPracticeItem(item: com.example.data.local.entity.LearningPracticeItemEntity): Long

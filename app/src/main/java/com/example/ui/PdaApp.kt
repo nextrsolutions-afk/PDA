@@ -176,7 +176,8 @@ fun PdaApp(
             voiceController = container.voiceController,
             offlineCommandProcessor = container.offlineCommandProcessor,
             keystoreCrypto = container.keystoreCryptoManager,
-            deviceManager = container.deviceManager
+            deviceManager = container.deviceManager,
+            securityCenterManager = container.securityCenterManager
         )
     )
     val productivityViewModel: ProductivityViewModel = viewModel(

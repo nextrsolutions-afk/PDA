@@ -230,6 +230,12 @@ class AutomationEngine(
             return outcome
         }
 
+        if (!rule.isEnabled) {
+            val outcome = AutomationExecutionOutcome("SKIPPED", "Rule '${rule.name}' is disabled.")
+            persistOutcome(rule, outcome, startedAt)
+            return outcome
+        }
+
         if (rule.requiresApproval && !bypassApproval) {
             val outcome = AutomationExecutionOutcome("NEEDS_APPROVAL", "Rule requires manual approval before execution.")
             persistOutcome(rule, outcome, startedAt)
@@ -514,9 +520,15 @@ class AutomationEngine(
                     next
                 }
                 AutomationTriggerType.MONTHLY -> {
-                    val dom = rule.dayOfMonth.coerceIn(1, 28)
-                    var next = LocalDateTime.of(nowDt.toLocalDate().withDayOfMonth(dom), targetTime)
-                    if (!next.isAfter(nowDt)) next = next.plusMonths(1)
+                    val requestedDom = rule.dayOfMonth.coerceIn(1, 31)
+                    val baseDate = nowDt.toLocalDate()
+                    val firstDom = requestedDom.coerceAtMost(baseDate.lengthOfMonth())
+                    var next = LocalDateTime.of(baseDate.withDayOfMonth(firstDom), targetTime)
+                    if (!next.isAfter(nowDt)) {
+                        val nextMonthDate = baseDate.plusMonths(1)
+                        val nextDom = requestedDom.coerceAtMost(nextMonthDate.lengthOfMonth())
+                        next = LocalDateTime.of(nextMonthDate.withDayOfMonth(nextDom), targetTime)
+                    }
                     next
                 }
                 AutomationTriggerType.MANUAL, AutomationTriggerType.APP_EVENT -> nowDt

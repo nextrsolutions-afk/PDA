@@ -1,0 +1,518 @@
+package com.example
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.ai.AgentToolRegistry
+import com.example.core.ai.AnthropicClaudeAdapter
+import com.example.core.ai.GeminiRestAdapter
+import com.example.core.ai.ModelCapability
+import com.example.core.ai.OpenAiCompatibleAdapter
+import com.example.core.ai.SearchOutcome
+import com.example.core.ai.SearchProvider
+import com.example.core.ai.ToolProposal
+import com.example.core.automation.AutomationEngine
+import com.example.core.device.DeviceIntegrationManager
+import com.example.core.device.PdaScreenCaptureService
+import com.example.core.notifications.ReminderScheduler
+import com.example.core.offline.LocalLlmManager
+import com.example.core.security.KeystoreCryptoManager
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
+import com.example.core.security.SecurityVerifyOutcome
+import com.example.data.local.PdaDatabase
+import com.example.data.local.entity.AiAuthMethod
+import com.example.data.local.entity.AiProviderConfigEntity
+import com.example.data.local.entity.AiProviderKind
+import com.example.data.local.entity.AutomationActionType
+import com.example.data.local.entity.AutomationConditionType
+import com.example.data.local.entity.AutomationRuleEntity
+import com.example.data.local.entity.AutomationTriggerType
+import com.example.data.local.entity.DynamicPageEntity
+import com.example.data.local.entity.DynamicPageRecordEntity
+import com.example.data.local.entity.GoalEntity
+import com.example.data.local.entity.GoalMilestoneEntity
+import com.example.data.local.entity.ProjectEntity
+import com.example.data.local.entity.ProjectMilestoneEntity
+import com.example.data.local.entity.RecurrenceType
+import com.example.data.local.entity.SubtaskEntity
+import com.example.data.local.entity.TaskEntity
+import com.example.data.preferences.SearchProviderType
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.AiAndMemoryRepository
+import com.example.data.repository.BackupRepository
+import com.example.data.repository.LifeModulesRepository
+import com.example.data.repository.ProductivityRepository
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.net.InetSocketAddress
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PdaUpgradeHardeningTest {
+
+    private lateinit var context: Context
+    private lateinit var db: PdaDatabase
+    private lateinit var prodRepo: ProductivityRepository
+    private lateinit var lifeRepo: LifeModulesRepository
+    private lateinit var aiRepo: AiAndMemoryRepository
+    private lateinit var prefsRepo: UserPreferencesRepository
+    private lateinit var keystore: KeystoreCryptoManager
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, PdaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        prodRepo = ProductivityRepository(db.productivityDao())
+        lifeRepo = LifeModulesRepository(db.lifeModulesDao())
+        aiRepo = AiAndMemoryRepository(db.aiAndMemoryDao())
+        prefsRepo = UserPreferencesRepository(context)
+        keystore = KeystoreCryptoManager(context)
+        listOf(
+            "pda_sec_code_a_pbkdf2",
+            "pda_sec_code_b_pbkdf2",
+            "pda_sec_recovery_pbkdf2",
+            "pda_sec_biometric_enabled",
+            "pda_sec_code_a_fails",
+            "pda_sec_code_b_fails",
+            "pda_sec_recovery_fails",
+            "pda_sec_code_a_lock_until",
+            "pda_sec_code_b_lock_until",
+            "pda_sec_recovery_lock_until",
+            "pda_sec_ordinary_auth_until",
+            "pda_sec_audit_log_json"
+        ).forEach { keystore.clearSecret(it) }
+    }
+
+    @After
+    fun teardown() {
+        db.close()
+    }
+
+    @Test
+    fun modelDiscovery_paginatesAndClassifiesCapabilitiesAcrossProviders() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/v1beta/models") { ex ->
+                val query = ex.requestURI.query.orEmpty()
+                val resp = if ("pageToken=page2" in query) {
+                    """
+                    {
+                      "models": [
+                        {"name": "models/gemini-2.5-flash", "displayName": "Gemini 2.5 Flash", "supportedGenerationMethods": ["generateContent"]},
+                        {"name": "models/text-embedding-004", "displayName": "Text Embedding 004", "supportedGenerationMethods": ["embedContent"]},
+                        {"name": "models/imagen-3.0-generate-002", "displayName": "Imagen 3", "supportedGenerationMethods": ["predict"]},
+                        {"name": "models/gemini-2.0-flash-lite", "displayName": "Gemini 2.0 Flash Lite", "supportedGenerationMethods": ["generateContent"]}
+                      ]
+                    }
+                    """.trimIndent()
+                } else {
+                    val items = (1..10).joinToString(",") { idx ->
+                        """{"name":"models/gemini-custom-$idx","displayName":"Gemini Custom $idx","supportedGenerationMethods":["generateContent"]}"""
+                    }
+                    """{"models":[$items],"nextPageToken":"page2"}"""
+                }
+                val bytes = resp.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+
+            server.createContext("/anthropic/v1/models") { ex ->
+                val query = ex.requestURI.query.orEmpty()
+                val resp = if ("after_id=claude-p1" in query) {
+                    """
+                    {
+                      "data": [
+                        {"id": "claude-3-5-haiku-20241022", "display_name": "Claude 3.5 Haiku"}
+                      ],
+                      "has_more": false
+                    }
+                    """.trimIndent()
+                } else {
+                    """
+                    {
+                      "data": [
+                        {"id": "claude-sonnet-4-20250514", "display_name": "Claude Sonnet 4"},
+                        {"id": "claude-p1", "display_name": "Claude Page Marker"}
+                      ],
+                      "has_more": true,
+                      "last_id": "claude-p1"
+                    }
+                    """.trimIndent()
+                }
+                val bytes = resp.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+
+            server.createContext("/openai/v1/models") { ex ->
+                val resp = """
+                {
+                  "data": [
+                    {"id": "gpt-4o"},
+                    {"id": "o3-mini"},
+                    {"id": "dall-e-3"},
+                    {"id": "text-embedding-3-large"},
+                    {"id": "tts-1"}
+                  ]
+                }
+                """.trimIndent()
+                val bytes = resp.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            server.start()
+
+            val geminiCfg = AiProviderConfigEntity(
+                name = "Gemini REST",
+                providerType = AiProviderKind.GEMINI_REST.name,
+                baseUrl = "http://127.0.0.1:$port/v1beta",
+                authMethod = AiAuthMethod.NONE.name
+            )
+            val geminiDetails = GeminiRestAdapter().fetchAvailableModelDetails(geminiCfg, null)
+            assertEquals(14, geminiDetails.size)
+            assertTrue(geminiDetails.any { it.id == "gemini-2.5-flash" && it.isChatRecommended })
+            val embedModel = geminiDetails.first { it.id == "text-embedding-004" }
+            assertFalse(embedModel.isChatRecommended)
+            assertTrue(ModelCapability.EMBEDDING in embedModel.capabilities)
+            val imagenModel = geminiDetails.first { it.id == "imagen-3.0-generate-002" }
+            assertFalse(imagenModel.isChatRecommended)
+            assertTrue(ModelCapability.IMAGE_GENERATION in imagenModel.capabilities)
+
+            val claudeCfg = AiProviderConfigEntity(
+                name = "Claude",
+                providerType = AiProviderKind.ANTHROPIC_CLAUDE.name,
+                baseUrl = "http://127.0.0.1:$port/anthropic",
+                authMethod = AiAuthMethod.NONE.name
+            )
+            val claudeDetails = AnthropicClaudeAdapter().fetchAvailableModelDetails(claudeCfg, null)
+            assertEquals(3, claudeDetails.size)
+            assertTrue(claudeDetails.any { it.id == "claude-sonnet-4-20250514" && ModelCapability.REASONING in it.capabilities })
+            assertTrue(claudeDetails.any { it.id == "claude-3-5-haiku-20241022" })
+
+            val openAiCfg = AiProviderConfigEntity(
+                name = "OpenAI",
+                providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                baseUrl = "http://127.0.0.1:$port/openai/v1",
+                authMethod = AiAuthMethod.NONE.name
+            )
+            val openAiDetails = OpenAiCompatibleAdapter().fetchAvailableModelDetails(openAiCfg, null)
+            assertEquals(5, openAiDetails.size)
+            assertTrue(openAiDetails.first { it.id == "gpt-4o" }.isChatRecommended)
+            assertTrue(ModelCapability.REASONING in openAiDetails.first { it.id == "o3-mini" }.capabilities)
+            assertFalse(openAiDetails.first { it.id == "dall-e-3" }.isChatRecommended)
+            assertFalse(openAiDetails.first { it.id == "text-embedding-3-large" }.isChatRecommended)
+            assertFalse(openAiDetails.first { it.id == "tts-1" }.isChatRecommended)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun ownerSecurity_isFailClosed_expiresSession_locksOnBackground_andBlocksBypasses() = runTest {
+        val sec = SecurityCenterManager(context, keystore)
+        assertFalse(sec.isScopeConfigured(SecurityScope.CODE_B))
+        assertFalse(sec.isScopeUnlockedInSession(SecurityScope.CODE_B))
+        val unconfiguredVerify = sec.verifyCode(SecurityScope.CODE_B, "any123")
+        assertTrue(unconfiguredVerify is SecurityVerifyOutcome.Error)
+        assertFalse(sec.isScopeUnlockedInSession(SecurityScope.CODE_B))
+
+        val setupA = sec.setOrChangeCode(SecurityScope.CODE_A, "alpha99")
+        assertTrue(setupA.success)
+        assertFalse(setupA.generatedRecoveryCodeOnce.isNullOrBlank())
+
+        val sameCodeRejected = sec.setOrChangeCode(SecurityScope.CODE_B, "alpha99")
+        assertFalse(sameCodeRejected.success)
+
+        val setupB = sec.setOrChangeCode(SecurityScope.CODE_B, "bravo88")
+        assertTrue(setupB.success)
+
+        sec.lockAllSessions()
+        assertFalse(sec.isScopeUnlockedInSession(SecurityScope.CODE_B))
+
+        val t0 = 1_750_000_000_000L
+        val verified = sec.verifyCode(SecurityScope.CODE_B, "bravo88", nowMillis = t0)
+        assertTrue(verified is SecurityVerifyOutcome.Verified)
+        assertTrue(sec.isScopeUnlockedInSession(SecurityScope.CODE_B, nowMillis = t0 + 1_000L))
+        // Session TTL expiry
+        assertFalse(
+            sec.isScopeUnlockedInSession(
+                SecurityScope.CODE_B,
+                nowMillis = t0 + SecurityCenterManager.DEFAULT_SESSION_TTL_MS + 1_000L
+            )
+        )
+
+        // Background lock closes active session when no BiometricPrompt is open
+        assertTrue(sec.verifyCode(SecurityScope.CODE_B, "bravo88", nowMillis = t0) is SecurityVerifyOutcome.Verified)
+        sec.onAppBackgrounded(nowMillis = t0 + 2_000L)
+        assertFalse(sec.isScopeUnlockedInSession(SecurityScope.CODE_B, nowMillis = t0 + 2_001L))
+
+        // Audit log never contains raw secrets or hashes
+        val events = sec.snapshot.value.auditEvents
+        assertTrue(events.isNotEmpty())
+        events.forEach { entry ->
+            assertFalse(entry.detail.contains("alpha99"))
+            assertFalse(entry.detail.contains("bravo88"))
+            assertFalse(SecurityCenterManager.containsSensitiveSecurityMaterial(entry.detail))
+        }
+
+        // Agent tools block security/provider mutations when Code B is locked
+        val registry = AgentToolRegistry(
+            productivityRepo = prodRepo,
+            lifeModulesRepo = lifeRepo,
+            aiMemoryRepo = aiRepo,
+            searchProvider = object : SearchProvider {
+                override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
+                    SearchOutcome.Unavailable("Disabled")
+            },
+            deviceManager = DeviceIntegrationManager(context),
+            reminderScheduler = ReminderScheduler(context),
+            preferencesRepo = prefsRepo,
+            securityCenterManager = sec
+        )
+        val blockedOffline = registry.executeProposal(
+            ToolProposal(tool = "set_offline_mode", summary = "Toggle offline", params = mapOf("enabled" to "true")),
+            SearchProviderType.WIKIPEDIA_OPEN
+        )
+        assertFalse(blockedOffline.success)
+        assertTrue(blockedOffline.message.contains("Security Center", ignoreCase = true))
+
+        val blockedProviderPrompt = registry.executeProposal(
+            ToolProposal(tool = "configure_provider_prompt", summary = "Open API settings", params = emptyMap()),
+            SearchProviderType.WIKIPEDIA_OPEN
+        )
+        assertFalse(blockedProviderPrompt.success)
+    }
+
+    @Test
+    fun schedulingAndCaptureBuffer_clampMonthsSkipDisabledRulesAndStripRowStride() = runTest {
+        val zone = ZoneId.systemDefault()
+        val jan31 = LocalDateTime.of(2026, 1, 31, 9, 15).atZone(zone).toInstant().toEpochMilli()
+        val nextRemMillis = ReminderScheduler.computeNextRecurrenceMillis(jan31, RecurrenceType.MONTHLY)!!
+        val nextRemDate = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(nextRemMillis), zone).toLocalDate()
+        assertEquals(2, nextRemDate.monthValue)
+        assertEquals(28, nextRemDate.dayOfMonth)
+
+        val febRule = AutomationRuleEntity(
+            id = 5L,
+            name = "Month End",
+            triggerType = AutomationTriggerType.MONTHLY.name,
+            hourOfDay = 8,
+            minuteOfDay = 0,
+            dayOfMonth = 31,
+            conditionType = AutomationConditionType.ALWAYS.name,
+            actionType = AutomationActionType.CREATE_NOTE.name,
+            isEnabled = false
+        )
+        val febNow = LocalDateTime.of(2026, 2, 10, 7, 0).atZone(zone).toInstant().toEpochMilli()
+        val nextRuleMillis = AutomationEngine.computeNextTriggerMillis(febRule, febNow)
+        val nextRuleDate = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(nextRuleMillis), zone).toLocalDate()
+        assertEquals(2, nextRuleDate.monthValue)
+        assertEquals(28, nextRuleDate.dayOfMonth)
+
+        val engine = AutomationEngine(
+            context = context,
+            productivityRepo = prodRepo,
+            lifeModulesRepo = lifeRepo,
+            aiMemoryRepo = aiRepo,
+            preferencesRepo = prefsRepo,
+            reminderScheduler = ReminderScheduler(context),
+            aiProvider = object : com.example.core.ai.AiProvider {
+                override val providerName: String = "TestStub"
+                override suspend fun streamConversation(
+                    history: List<com.example.data.local.entity.ChatMessageEntity>,
+                    userMessage: String,
+                    systemInstructionText: String,
+                    onPartialText: (String) -> Unit
+                ): String = ""
+                override suspend fun generateWeeklyPlan(
+                    userPrompt: String,
+                    systemContext: String
+                ): com.example.core.ai.StructuredPlanSuggestion =
+                    com.example.core.ai.StructuredPlanSuggestion("", emptyList())
+            }
+        )
+        val skipped = engine.executeRule(febRule)
+        assertEquals("SKIPPED", skipped.status)
+        assertTrue(db.productivityDao().getAllNotesSync().isEmpty())
+
+        // RGBA_8888 stride trimming: width=2, height=2, pixelStride=4, rowStride=12 (4 padding bytes per row)
+        val rgba = ByteArray(2 * 12)
+        // Row 0: (10,20,30,255), (40,50,60,255) + 4 junk padding bytes
+        rgba[0] = 10; rgba[1] = 20; rgba[2] = 30; rgba[3] = 0xFF.toByte()
+        rgba[4] = 40; rgba[5] = 50; rgba[6] = 60; rgba[7] = 0xFF.toByte()
+        rgba[8] = 0x7F; rgba[9] = 0x7F; rgba[10] = 0x7F; rgba[11] = 0x7F
+        // Row 1: (70,80,90,255), (100,110,120,255)
+        rgba[12] = 70; rgba[13] = 80; rgba[14] = 90; rgba[15] = 0xFF.toByte()
+        rgba[16] = 100; rgba[17] = 110; rgba[18] = 120; rgba[19] = 0xFF.toByte()
+        val argb = PdaScreenCaptureService.computeRowTrimmedArgbPixels(
+            rgbaBytes = rgba,
+            width = 2,
+            height = 2,
+            pixelStride = 4,
+            rowStride = 12
+        )
+        assertEquals(4, argb.size)
+        assertEquals((0xFF shl 24) or (10 shl 16) or (20 shl 8) or 30, argb[0])
+        assertEquals((0xFF shl 24) or (70 shl 16) or (80 shl 8) or 90, argb[2])
+        val bmp = PdaScreenCaptureService.copyRgbaPlaneBufferToBitmap(
+            buffer = ByteBuffer.wrap(rgba),
+            width = 2,
+            height = 2,
+            pixelStride = 4,
+            rowStride = 12
+        )
+        assertEquals(2, bmp.width)
+        assertEquals(2, bmp.height)
+        bmp.recycle()
+    }
+
+    @Test
+    fun localLlmDownload_supportsHttpRangeResumeAndHonestHashStatus() = runTest {
+        val fullPayload = ("LITERTLM-HEADER-" + "ABCD".repeat(400)).toByteArray()
+        val expectedSha = MessageDigest.getInstance("SHA-256").digest(fullPayload)
+            .joinToString("") { "%02x".format(it) }
+        var seenRangeHeader = ""
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/models/resume_test.litertlm") { ex ->
+                seenRangeHeader = ex.requestHeaders.getFirst("Range").orEmpty()
+                if (seenRangeHeader.startsWith("bytes=")) {
+                    val start = seenRangeHeader.removePrefix("bytes=").substringBefore('-').toInt()
+                    val slice = fullPayload.copyOfRange(start, fullPayload.size)
+                    ex.responseHeaders.add("Content-Range", "bytes $start-${fullPayload.size - 1}/${fullPayload.size}")
+                    ex.sendResponseHeaders(206, slice.size.toLong())
+                    ex.responseBody.use { it.write(slice) }
+                } else {
+                    ex.sendResponseHeaders(200, fullPayload.size.toLong())
+                    ex.responseBody.use { it.write(fullPayload) }
+                }
+            }
+            server.createContext("/models/unpinned_test.litertlm") { ex ->
+                ex.sendResponseHeaders(200, fullPayload.size.toLong())
+                ex.responseBody.use { it.write(fullPayload) }
+            }
+            server.createContext("/models/bad_sha_test.litertlm") { ex ->
+                ex.sendResponseHeaders(200, fullPayload.size.toLong())
+                ex.responseBody.use { it.write(fullPayload) }
+            }
+            server.start()
+
+            val modelsDir = File(context.filesDir, "local_llm_models").apply { mkdirs() }
+            File(modelsDir, "resume_test.litertlm").delete()
+            File(modelsDir, "resume_test.litertlm.part").writeBytes(fullPayload.copyOfRange(0, 128))
+            File(modelsDir, "unpinned_test.litertlm").delete()
+            File(modelsDir, "unpinned_test.litertlm.part").delete()
+            File(modelsDir, "bad_sha_test.litertlm").delete()
+            File(modelsDir, "bad_sha_test.litertlm.part").delete()
+
+            val mgr = LocalLlmManager(
+                context = context,
+                aiMemoryRepo = aiRepo,
+                preferencesRepo = prefsRepo,
+                customHttpClient = OkHttpClient.Builder().readTimeout(10, TimeUnit.SECONDS).build()
+            )
+            assertEquals(128L, mgr.partialDownloadedBytes("resume_test", "http://127.0.0.1:$port/models/resume_test.litertlm"))
+
+            val verifiedRes = mgr.downloadModelManually(
+                modelId = "resume_test",
+                displayName = "Resume Test Model",
+                url = "http://127.0.0.1:$port/models/resume_test.litertlm",
+                expectedSha256 = expectedSha
+            ).getOrThrow()
+            assertEquals("bytes=128-", seenRangeHeader)
+            assertEquals("VERIFIED", verifiedRes.status)
+            assertEquals(expectedSha, verifiedRes.sha256Actual)
+            assertEquals(fullPayload.size.toLong(), verifiedRes.sizeBytes)
+
+            val localHashOnly = mgr.downloadModelManually(
+                modelId = "unpinned_test",
+                displayName = "Unpinned Model",
+                url = "http://127.0.0.1:$port/models/unpinned_test.litertlm",
+                expectedSha256 = ""
+            ).getOrThrow()
+            assertEquals("LOCAL_HASH_ONLY", localHashOnly.status)
+
+            val mismatch = mgr.downloadModelManually(
+                modelId = "bad_sha_test",
+                displayName = "Bad SHA Model",
+                url = "http://127.0.0.1:$port/models/bad_sha_test.litertlm",
+                expectedSha256 = "0".repeat(64)
+            )
+            assertTrue(mismatch.isFailure)
+            assertTrue(mismatch.exceptionOrNull() is SecurityException)
+            mgr.shutdown()
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun backupRestore_validatesJsonDeduplicatesAndRemapsChildForeignKeys() = runTest {
+        val repo = BackupRepository(db)
+        assertTrue(repo.restoreFromJson("{broken json").isFailure)
+        assertTrue(repo.restoreFromJson("""{"schemaVersion":0,"exportedAtMillis":1}""").isFailure)
+
+        val projId = lifeRepo.saveProject(ProjectEntity(title = "Launch App", createdAtMillis = 1001L))
+        lifeRepo.addProjectMilestone(projId, "Alpha Build")
+        val taskId = prodRepo.saveTask(TaskEntity(title = "Write Tests", projectId = projId, createdAtMillis = 1002L))
+        prodRepo.addSubtask(taskId, "Add backup test")
+        val goalId = prodRepo.saveGoal(GoalEntity(title = "Fitness Goal", createdAtMillis = 1003L))
+        prodRepo.addGoalMilestone(goalId, "5km run")
+        val pageId = aiRepo.saveDynamicPage(DynamicPageEntity(slug = "habits_grid", title = "Habits Grid", schemaJson = "{}"))
+        aiRepo.saveDynamicPageRecord(DynamicPageRecordEntity(pageId = pageId, dataJson = """{"name":"Hydrate"}"""))
+
+        val exportedJson = repo.exportBackupJson()
+
+        // Wipe and add an unrelated existing record with a low ID to force FK remapping on restore
+        db.clearAllTables()
+        val unrelatedTaskId = prodRepo.saveTask(TaskEntity(title = "Existing Unrelated Task", createdAtMillis = 9999L))
+        val preExistingPageId = aiRepo.saveDynamicPage(DynamicPageEntity(slug = "habits_grid", title = "Existing Grid", schemaJson = "{}"))
+
+        val restoredCount = repo.restoreFromJson(exportedJson).getOrThrow()
+        assertTrue(restoredCount > 0)
+
+        val allTasks = db.productivityDao().getAllTasksSync()
+        assertTrue(allTasks.any { it.id == unrelatedTaskId && it.title == "Existing Unrelated Task" })
+        val restoredTask = allTasks.first { it.title == "Write Tests" }
+        assertNotEquals(unrelatedTaskId, restoredTask.id)
+        val subtasks = db.productivityDao().getAllSubtasksSync()
+        assertTrue(subtasks.any { it.taskId == restoredTask.id && it.title == "Add backup test" })
+
+        val milestones = db.lifeModulesDao().getAllProjectMilestonesSync()
+        val restoredProj = db.lifeModulesDao().getAllProjectsSync().first { it.title == "Launch App" }
+        assertTrue(milestones.any { it.projectId == restoredProj.id && it.title == "Alpha Build" })
+
+        val goalMilestones = db.productivityDao().getAllGoalMilestonesSync()
+        val restoredGoal = db.productivityDao().getAllGoalsSync().first { it.title == "Fitness Goal" }
+        assertTrue(goalMilestones.any { it.goalId == restoredGoal.id && it.title == "5km run" })
+
+        val pageRecords = db.aiAndMemoryDao().getAllDynamicPageRecordsSync()
+        assertTrue(pageRecords.any { it.pageId == preExistingPageId && it.dataJson.contains("Hydrate") })
+    }
+}

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -238,6 +239,54 @@ fun SecurityCenterScreen(
                 }
             }
         }
+
+        // Redacted Local Security Audit Log
+        item(key = "sec_audit_log") {
+            PdaCard {
+                PdaSectionHeader(
+                    title = "Security Audit Log (${state.auditEvents.size})",
+                    subtitle = "Redacted local security events (session TTL ${state.sessionTtlMinutes}m + background lock). No PINs, hashes, or recovery codes are ever recorded."
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                if (state.auditEvents.isEmpty()) {
+                    Text(
+                        "No security events recorded yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val fmt = remember {
+                        java.time.format.DateTimeFormatter.ofPattern("MMM dd HH:mm:ss")
+                            .withZone(java.time.ZoneId.systemDefault())
+                    }
+                    state.auditEvents.take(15).forEach { ev ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "${ev.eventType} • ${ev.scopeLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = ev.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = fmt.format(java.time.Instant.ofEpochMilli(ev.timestampMillis)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Set / Change Code Dialog
@@ -460,53 +509,66 @@ fun SecurityCenterScreen(
 
     // Once-only Offline Recovery Display Dialog
     onceRecoveryCodeToDisplay?.let { code ->
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Save Your One-Time Recovery Code") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Write down or copy this recovery code now. PDA only stores its salted hash and will NEVER display this code again.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    PdaCard(containerColor = MaterialTheme.colorScheme.surface) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = code,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("PDA Recovery Code", code))
-                                },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { onceRecoveryCodeToDisplay = null },
-                    modifier = Modifier.testTag("dismiss_recovery_code_once_button")
-                ) {
-                    Text("I Saved It Offline")
-                }
-            }
+        RecoveryCodeOnceDialog(
+            code = code,
+            context = context,
+            onDismiss = { onceRecoveryCodeToDisplay = null }
         )
     }
 
     if (activity != null && false) {
         // Keeps unused warning away if needed
     }
+}
+
+@Composable
+private fun RecoveryCodeOnceDialog(
+    code: String,
+    context: Context,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Save Your One-Time Recovery Code") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Write down or copy this recovery code now. PDA only stores its salted hash and will NEVER display this code again.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                PdaCard(containerColor = MaterialTheme.colorScheme.surface) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = code,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("PDA Recovery Code", code))
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("dismiss_recovery_code_once_button")
+            ) {
+                Text("I Saved It Offline")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -578,7 +640,8 @@ private fun SecurityScopeCard(
 }
 
 /**
- * Reusable Compose gate that requires Code A, Code B, or BiometricPrompt before revealing sensitive screens.
+ * Reusable fail-closed Compose gate requiring configured & active Code A, Code B, or BiometricPrompt
+ * before revealing sensitive screens. If unconfigured, enforces inline Owner Security Setup first.
  */
 @Composable
 fun SecurityGateContainer(
@@ -592,14 +655,118 @@ fun SecurityGateContainer(
     val activity = context as? FragmentActivity
     val security = container.securityCenterManager
     val secState by security.snapshot.collectAsStateWithLifecycle()
+    var pendingRecoveryCode by remember { mutableStateOf<String?>(null) }
 
-    val isProtected = when (scope) {
-        SecurityScope.CODE_A -> secState.codeAConfigured && !secState.codeASessionUnlocked
-        SecurityScope.CODE_B -> secState.codeBConfigured && !secState.codeBSessionUnlocked
+    LaunchedEffect(Unit) {
+        security.refreshSnapshot()
     }
 
-    if (!isProtected) {
+    val isConfigured = when (scope) {
+        SecurityScope.CODE_A -> secState.codeAConfigured
+        SecurityScope.CODE_B -> secState.codeBConfigured
+    }
+    val isUnlocked = when (scope) {
+        SecurityScope.CODE_A -> secState.codeASessionUnlocked
+        SecurityScope.CODE_B -> secState.codeBSessionUnlocked
+    }
+
+    pendingRecoveryCode?.let { code ->
+        RecoveryCodeOnceDialog(
+            code = code,
+            context = context,
+            onDismiss = { pendingRecoveryCode = null }
+        )
+    }
+
+    if (isConfigured && isUnlocked) {
         content()
+        return
+    }
+
+    if (!isConfigured) {
+        var newCode by remember { mutableStateOf("") }
+        var confirmCode by remember { mutableStateOf("") }
+        var setupError by remember { mutableStateOf<String?>(null) }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("security_setup_gate_${scope.name.lowercase()}"),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            PdaCard(modifier = Modifier.fillMaxWidth(0.92f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    PdaSectionHeader(
+                        title = "Required Security Setup",
+                        subtitle = "$reasonTitle — create ${scope.name} first to unlock this protected area."
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = scope.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = newCode,
+                    onValueChange = { newCode = it },
+                    label = { Text("Create ${scope.name} (min 4 characters)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("gate_setup_new_code_${scope.name.lowercase()}")
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = confirmCode,
+                    onValueChange = { confirmCode = it },
+                    label = { Text("Confirm ${scope.name}") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("gate_setup_confirm_code_${scope.name.lowercase()}")
+                )
+                setupError?.let {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PdaPrimaryButton(
+                        label = "Create & Unlock",
+                        onClick = {
+                            if (newCode.trim() != confirmCode.trim()) {
+                                setupError = "Confirmation code does not match."
+                                return@PdaPrimaryButton
+                            }
+                            val res = security.setOrChangeCode(scope, newCode)
+                            if (res.success) {
+                                newCode = ""
+                                confirmCode = ""
+                                setupError = null
+                                if (!res.generatedRecoveryCodeOnce.isNullOrBlank()) {
+                                    pendingRecoveryCode = res.generatedRecoveryCodeOnce
+                                }
+                            } else {
+                                setupError = res.message
+                            }
+                        },
+                        modifier = Modifier.weight(1f).testTag("gate_setup_submit_${scope.name.lowercase()}")
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                    Text("Go Back")
+                }
+            }
+        }
         return
     }
 
@@ -677,7 +844,7 @@ fun SecurityGateContainer(
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
-            TextButton(onClick = onBack) {
+            TextButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Text("Go Back")
             }
         }

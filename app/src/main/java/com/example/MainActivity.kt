@@ -13,6 +13,7 @@ import com.example.ui.PdaApp
 
 class MainActivity : FragmentActivity() {
     private val wakeCommandState = mutableStateOf<String?>(null)
+    private var appContainer: PdaAppContainer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,6 +25,7 @@ class MainActivity : FragmentActivity() {
         // STEP 2: Enable edge-to-edge layout and render PDA UI.
         enableEdgeToEdge()
         val container = (application as PdaApplication).container
+        appContainer = container
         setContent {
             PdaApp(
                 container = container,
@@ -31,6 +33,16 @@ class MainActivity : FragmentActivity() {
                 onConsumeExternalWakeCommand = { wakeCommandState.value = null }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appContainer?.securityCenterManager?.refreshSnapshot()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        appContainer?.securityCenterManager?.onAppBackgrounded()
     }
 
     override fun onNewIntent(intent: Intent) {

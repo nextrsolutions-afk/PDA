@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.StopCircle
@@ -107,6 +109,7 @@ import com.example.core.ai.AgentStepStatus
 import com.example.core.ai.AttachmentType
 import com.example.core.ai.ChatAttachment
 import com.example.core.ai.ChatAttachmentCodec
+import com.example.core.ai.DiscoveredModelInfo
 import com.example.core.ai.ToolRiskLevel
 import com.example.core.sharing.ExportFormat
 import com.example.core.voice.VoiceState
@@ -1509,6 +1512,9 @@ internal fun ConversationModelSheetContent(
     providers: List<AiProviderConfigEntity>,
     activeProviderId: Long?,
     activeModelName: String,
+    discoveredModelsByProvider: Map<Long, List<DiscoveredModelInfo>> = emptyMap(),
+    isDiscoveringModels: Boolean = false,
+    onDiscoverModels: (AiProviderConfigEntity) -> Unit = {},
     onApplyModel: (Long, String) -> Unit,
     onOpenApiManagement: () -> Unit
 ) {
@@ -1520,8 +1526,23 @@ internal fun ConversationModelSheetContent(
     }
     val selectedProvider = providers.firstOrNull { it.id == selectedProviderId } ?: defaultProvider
     var modelOverride by remember(selectedProviderId, activeModelName) {
-        mutableStateOf(activeModelName.ifBlank { selectedProvider?.modelName.orEmpty() })
+        mutableStateOf(
+            if (selectedProviderId == activeProviderId && activeModelName.isNotBlank()) activeModelName
+            else selectedProvider?.modelName.orEmpty()
+        )
     }
+    var modelSearchQuery by remember(selectedProviderId) { mutableStateOf("") }
+
+    val catalogForSelected = selectedProvider?.let { discoveredModelsByProvider[it.id].orEmpty() }.orEmpty()
+    val filteredCatalog = remember(catalogForSelected, modelSearchQuery) {
+        val q = modelSearchQuery.trim().lowercase()
+        catalogForSelected.filter { m ->
+            q.isEmpty() || m.id.lowercase().contains(q) || m.displayName.lowercase().contains(q)
+        }
+    }
+    val isManualUnverified = catalogForSelected.isNotEmpty() &&
+        modelOverride.isNotBlank() &&
+        catalogForSelected.none { it.id == modelOverride.trim() }
 
     Column(
         modifier = Modifier
@@ -1532,14 +1553,14 @@ internal fun ConversationModelSheetContent(
     ) {
         Text("Model & Provider for This Chat", style = MaterialTheme.typography.titleLarge)
         Text(
-            text = "Choose a configured AI provider and customize the model ID for this conversation.",
+            text = "Choose a configured AI provider, discover all available models, or set a custom model ID for this conversation.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 220.dp),
+                .heightIn(max = 180.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             items(items = providers, key = { it.id }) { p ->
@@ -1570,10 +1591,74 @@ internal fun ConversationModelSheetContent(
                 }
             }
         }
+
+        if (selectedProvider != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (catalogForSelected.isNotEmpty()) {
+                        "Discovered Models (${catalogForSelected.size})"
+                    } else {
+                        "Live Model Catalog"
+                    },
+                    style = MaterialTheme.typography.labelLarge
+                )
+                OutlinedButton(
+                    onClick = { onDiscoverModels(selectedProvider) },
+                    enabled = !isDiscoveringModels,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    if (isDiscoveringModels) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(" Loading...")
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(" Discover")
+                    }
+                }
+            }
+            if (catalogForSelected.isNotEmpty()) {
+                OutlinedTextField(
+                    value = modelSearchQuery,
+                    onValueChange = { modelSearchQuery = it },
+                    label = { Text("Search ${catalogForSelected.size} discovered models") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(items = filteredCatalog, key = { it.id }) { info ->
+                        val caps = if (info.isChatRecommended) {
+                            info.capabilities.joinToString("/") { it.label }
+                        } else {
+                            "Non-Chat"
+                        }
+                        FilterChip(
+                            selected = modelOverride == info.id,
+                            onClick = { modelOverride = info.id },
+                            label = { Text("${info.id} [$caps]") },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = modelOverride,
             onValueChange = { modelOverride = it },
-            label = { Text("Per-Chat Model ID") },
+            label = {
+                Text(if (isManualUnverified) "Per-Chat Model ID (Manual / Unverified)" else "Per-Chat Model ID")
+            },
+            supportingText = if (isManualUnverified) {
+                { Text("Not found in discovered catalog for this provider — manual override.") }
+            } else null,
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )

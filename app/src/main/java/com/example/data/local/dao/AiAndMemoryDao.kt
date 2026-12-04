@@ -304,6 +304,9 @@ interface AiAndMemoryDao {
     @Query("SELECT * FROM dynamic_page_records WHERE pageId = :pageId ORDER BY updatedAtMillis DESC")
     fun observeDynamicPageRecords(pageId: Long): Flow<List<DynamicPageRecordEntity>>
 
+    @Query("SELECT * FROM dynamic_page_records ORDER BY updatedAtMillis DESC")
+    suspend fun getAllDynamicPageRecordsSync(): List<DynamicPageRecordEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDynamicPageRecord(record: DynamicPageRecordEntity): Long
 

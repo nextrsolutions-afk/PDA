@@ -58,10 +58,17 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("more_hub_screen").assertIsDisplayed()
 
-        // 3. Navigate to API Management from More hub
+        // 3. Navigate to API Management from More hub (fail-closed Code B setup gate first)
         composeRule.onNodeWithTag("more_hub_screen")
             .performScrollToNode(hasTestTag("more_api_management"))
         composeRule.onNodeWithTag("more_api_management").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("security_setup_gate_code_b").assertIsDisplayed()
+        composeRule.onNodeWithTag("gate_setup_new_code_code_b").performTextInput("codeB1234")
+        composeRule.onNodeWithTag("gate_setup_confirm_code_code_b").performTextInput("codeB1234")
+        composeRule.onNodeWithTag("gate_setup_submit_code_b").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dismiss_recovery_code_once_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("api_management_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("add_ai_provider_fab").performClick()

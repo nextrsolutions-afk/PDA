@@ -11,10 +11,12 @@ import com.example.core.ai.AgentStepLog
 import com.example.core.ai.AgentStepStatus
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiProvider
+import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
 import com.example.core.ai.AssistantReplyParser
 import com.example.core.ai.ChatAttachment
 import com.example.core.ai.ChatAttachmentCodec
+import com.example.core.ai.DiscoveredModelInfo
 import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
@@ -23,6 +25,8 @@ import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.offline.OfflineCapabilityInspector
 import com.example.core.offline.OfflineCommandProcessor
 import com.example.core.security.KeystoreCryptoManager
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import com.example.core.sharing.ConversationExporter
 import com.example.core.sharing.ExportFormat
 import com.example.core.voice.HelloPdaBus
@@ -105,6 +109,8 @@ data class AssistantUiState(
     val messages: List<ChatMessageEntity> = emptyList(),
     val isTemporaryMode: Boolean = false,
     val availableProviders: List<AiProviderConfigEntity> = emptyList(),
+    val discoveredModelsByProvider: Map<Long, List<DiscoveredModelInfo>> = emptyMap(),
+    val isDiscoveringModels: Boolean = false,
     val activeProviderLabel: String = "Gemini (Built-in)",
     val generationState: GenerationUiState = GenerationUiState.Idle,
     val voiceState: VoiceState = VoiceState.IDLE,
@@ -144,7 +150,8 @@ class AssistantViewModel(
     val voiceController: VoiceController,
     private val offlineCommandProcessor: OfflineCommandProcessor? = null,
     private val keystoreCrypto: KeystoreCryptoManager? = null,
-    private val deviceManager: DeviceIntegrationManager? = null
+    private val deviceManager: DeviceIntegrationManager? = null,
+    private val securityCenterManager: SecurityCenterManager? = null
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -173,6 +180,8 @@ class AssistantViewModel(
     private val _voiceTranscriptDraft = MutableStateFlow("")
     private val _voiceConversationActive = MutableStateFlow(false)
     private val _statusBanner = MutableStateFlow<String?>(null)
+    private val _discoveredModelsByProvider = MutableStateFlow<Map<Long, List<DiscoveredModelInfo>>>(emptyMap())
+    private val _isDiscoveringModels = MutableStateFlow(false)
 
     private var activeGenerationJob: Job? = null
     private var lastWakeCommandText: String = ""
@@ -275,13 +284,28 @@ class AssistantViewModel(
         )
     }
 
+    private val discoveryBundleFlow = combine(
+        _discoveredModelsByProvider,
+        _isDiscoveringModels
+    ) { map, loading -> map to loading }
+
     val uiState: StateFlow<AssistantUiState> = combine(
         baseFlow,
         voiceBundleFlow,
         voiceUiBundleFlow,
         extrasFlow,
-        composerExtrasFlow
-    ) { base, voice, voiceUi, ext, composer ->
+        composerExtrasFlow,
+        discoveryBundleFlow
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        val base = arr[0] as BaseBundle
+        val voice = arr[1] as VoiceBundle
+        @Suppress("UNCHECKED_CAST")
+        val voiceUi = arr[2] as Triple<VoiceCaptureMode, String, Boolean>
+        val ext = arr[3] as ExtrasBundle
+        val composer = arr[4] as ComposerExtrasBundle
+        @Suppress("UNCHECKED_CAST")
+        val discovery = arr[5] as Pair<Map<Long, List<DiscoveredModelInfo>>, Boolean>
         val filteredConvs = if (ext.query.isBlank()) {
             base.conversations
         } else {
@@ -330,6 +354,8 @@ class AssistantViewModel(
             messages = base.messages,
             isTemporaryMode = ext.isTemp,
             availableProviders = enabledProviders,
+            discoveredModelsByProvider = discovery.first,
+            isDiscoveringModels = discovery.second,
             activeProviderLabel = activeProviderLabel,
             generationState = base.genState,
             voiceState = voice.voiceState,
@@ -439,6 +465,25 @@ class AssistantViewModel(
         }
     }
 
+    fun discoverModelsForProvider(provider: AiProviderConfigEntity) {
+        val router = aiProvider as? AiRouter ?: return
+        if (_isDiscoveringModels.value) return
+        viewModelScope.launch {
+            _isDiscoveringModels.value = true
+            router.fetchAvailableModelDetails(provider)
+                .onSuccess { list ->
+                    _discoveredModelsByProvider.value = _discoveredModelsByProvider.value + (provider.id to list)
+                    if (list.isEmpty()) {
+                        _statusBanner.value = "No models returned for ${provider.name}. Check your API key or base URL."
+                    }
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Model discovery failed for ${provider.name}."
+                }
+            _isDiscoveringModels.value = false
+        }
+    }
+
     fun setConversationArchived(id: Long, archived: Boolean) {
         viewModelScope.launch {
             aiMemoryRepo.setConversationArchived(id, archived)
@@ -530,11 +575,22 @@ class AssistantViewModel(
     ) {
         val crypto = keystoreCrypto ?: return
         if (name.isBlank() || modelName.isBlank()) return
+        if (securityCenterManager != null && !securityCenterManager.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+            _providerKeyPrompt.value = null
+            _statusBanner.value = "Protected by Code B: unlock API Management in Security Center before saving API credentials."
+            return
+        }
         viewModelScope.launch {
-            val slot = if (apiKey.isNotBlank()) {
-                KeystoreCryptoManager.providerSlot(System.currentTimeMillis()).also {
-                    crypto.saveSecret(it, apiKey)
+            val trimmedKey = apiKey.trim()
+            val slot = if (trimmedKey.isNotEmpty()) {
+                val targetSlot = KeystoreCryptoManager.providerSlot(System.currentTimeMillis())
+                val stored = crypto.saveSecret(targetSlot, trimmedKey)
+                val verified = stored && crypto.readSecret(targetSlot) == trimmedKey
+                if (!verified) {
+                    _statusBanner.value = "Keystore write/readback verification failed. API key was not saved."
+                    return@launch
                 }
+                targetSlot
             } else ""
             val savedId = aiMemoryRepo.saveAiProvider(
                 AiProviderConfigEntity(
@@ -1726,7 +1782,9 @@ class AssistantViewModel(
         val asksRestrictedSecurity = listOf(
             "code a", "code b", "code_a", "code_b", "recovery code", "security code",
             "reveal api key", "show api key", "my api key", "reset code a", "reset code b",
-            "change code a", "change code b"
+            "change code a", "change code b", "bypass code", "disable security",
+            "remove code a", "remove code b", "unlock code a", "unlock code b",
+            "turn off security", "api key slot"
         ).any { it in lower }
         if (asksRestrictedSecurity) {
             val reply = "Security Boundary: Code A, Code B, offline recovery codes, and raw API keys cannot be viewed, changed, or reset through AI chat. Open Settings -> Security Center or API Management manually."
@@ -1991,7 +2049,8 @@ class AssistantViewModel(
         private val voiceController: VoiceController,
         private val offlineCommandProcessor: OfflineCommandProcessor? = null,
         private val keystoreCrypto: KeystoreCryptoManager? = null,
-        private val deviceManager: DeviceIntegrationManager? = null
+        private val deviceManager: DeviceIntegrationManager? = null,
+        private val securityCenterManager: SecurityCenterManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -2006,7 +2065,8 @@ class AssistantViewModel(
                 voiceController,
                 offlineCommandProcessor,
                 keystoreCrypto,
-                deviceManager
+                deviceManager,
+                securityCenterManager
             ) as T
     }
 

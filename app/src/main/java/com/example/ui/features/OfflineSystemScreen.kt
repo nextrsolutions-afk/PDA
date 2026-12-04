@@ -312,11 +312,30 @@ fun OfflineSystemScreen(
                         progress = { (llmSnapshot.downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text(
-                        text = llmSnapshot.downloadState.statusMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = llmSnapshot.downloadState.statusMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                container.localLlmManager.cancelActiveDownload()
+                                modelActionMessage = "Download paused — partial file kept for resume."
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("cancel_local_model_download_button")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -378,8 +397,13 @@ fun OfflineSystemScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(model.displayName, style = MaterialTheme.typography.titleSmall)
+                                    val statusText = when (model.status) {
+                                        "VERIFIED" -> "SHA-256 Verified"
+                                        "LOCAL_HASH_ONLY" -> "SHA-256 Recorded (Unverified Source)"
+                                        else -> model.status
+                                    }
                                     Text(
-                                        "${model.format.uppercase()} • ${sizeMb} MB • ${if (model.status == "VERIFIED") "SHA-256 Verified" else model.status}",
+                                        "${model.format.uppercase()} • ${sizeMb} MB • $statusText",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -470,9 +494,12 @@ fun OfflineSystemScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.height(6.dp))
+                        val partialBytes = remember(spec.id, llmSnapshot.runtimeState, llmSnapshot.downloadState.bytesDownloaded) {
+                            container.localLlmManager.partialDownloadedBytes(spec.id, spec.downloadUrl)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PdaSecondaryButton(
-                                label = "Download Model",
+                                label = if (partialBytes > 0L) "Resume (${partialBytes / (1024 * 1024)} MB)" else "Download Model",
                                 icon = Icons.Rounded.CloudDownload,
                                 enabled = llmSnapshot.runtimeState != LocalLlmRuntimeState.DOWNLOADING,
                                 onClick = {
@@ -484,7 +511,7 @@ fun OfflineSystemScreen(
                                             expectedSha256 = spec.expectedSha256
                                         )
                                         modelActionMessage = res.fold(
-                                            onSuccess = { "Downloaded & verified ${it.displayName}." },
+                                            onSuccess = { "Installed ${it.displayName} (${it.status})." },
                                             onFailure = { it.localizedMessage ?: "Download failed." }
                                         )
                                     }

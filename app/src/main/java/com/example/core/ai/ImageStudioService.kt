@@ -174,16 +174,23 @@ class ImageStudioService(
 
         val kind = runCatching { ImageStudioProviderKind.valueOf(prefs.imageProviderKind) }
             .getOrDefault(ImageStudioProviderKind.OPENAI_IMAGES)
+        val mimeType = if (file.extension.equals("jpg", ignoreCase = true) ||
+            file.extension.equals("jpeg", ignoreCase = true)
+        ) {
+            "image/jpeg"
+        } else {
+            "image/png"
+        }
         val b64 = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
 
         val analysisRes = when (kind) {
             ImageStudioProviderKind.OPENAI_IMAGES -> {
                 val baseUrl = prefs.imageBaseUrl.trim().ifBlank { kind.defaultBaseUrl }.trimEnd('/')
-                callOpenAiVision(baseUrl, apiKey, b64, question)
+                callOpenAiVision(baseUrl, apiKey, b64, question, mimeType)
             }
             ImageStudioProviderKind.GEMINI_IMAGES -> {
                 val baseUrl = prefs.imageBaseUrl.trim().ifBlank { kind.defaultBaseUrl }.trimEnd('/')
-                callGeminiVision(baseUrl, apiKey, b64, question)
+                callGeminiVision(baseUrl, apiKey, b64, question, mimeType)
             }
         }
 
@@ -325,8 +332,9 @@ class ImageStudioService(
     private fun callOpenAiVision(
         baseUrl: String,
         apiKey: String,
-        base64Png: String,
-        question: String
+        base64Image: String,
+        question: String,
+        mimeType: String = "image/png"
     ): Result<String> = runCatching {
         val contentArr = JSONArray().apply {
             put(JSONObject().apply {
@@ -335,7 +343,7 @@ class ImageStudioService(
             })
             put(JSONObject().apply {
                 put("type", "image_url")
-                put("image_url", JSONObject().put("url", "data:image/png;base64,$base64Png"))
+                put("image_url", JSONObject().put("url", "data:$mimeType;base64,$base64Image"))
             })
         }
         val payload = JSONObject().apply {
@@ -365,14 +373,15 @@ class ImageStudioService(
     private fun callGeminiVision(
         baseUrl: String,
         apiKey: String,
-        base64Png: String,
-        question: String
+        base64Image: String,
+        question: String,
+        mimeType: String = "image/png"
     ): Result<String> = runCatching {
         val parts = JSONArray().apply {
             put(JSONObject().put("text", question))
             put(JSONObject().put("inlineData", JSONObject().apply {
-                put("mimeType", "image/png")
-                put("data", base64Png)
+                put("mimeType", mimeType)
+                put("data", base64Image)
             }))
         }
         val payload = JSONObject().apply {

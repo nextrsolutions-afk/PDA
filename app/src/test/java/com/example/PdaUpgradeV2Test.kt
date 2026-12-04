@@ -419,6 +419,7 @@ class PdaUpgradeV2Test {
                     systemInstructionText: String,
                     maxTokens: Int,
                     temperature: Float,
+                    modelOverride: String?,
                     onPartialText: (String) -> Unit
                 ): String {
                     localCalls++

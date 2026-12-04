@@ -2,6 +2,7 @@ package com.example.core.device
 
 import android.accessibilityservice.AccessibilityService
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +12,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -23,6 +25,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -36,7 +39,11 @@ import com.example.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 data class CapturedDeviceNotification(
     val key: String,
@@ -228,13 +235,34 @@ object ScreenCaptureBus {
     private val _lastCapturedAtMillis = MutableStateFlow<Long?>(null)
     val lastCapturedAtMillis: StateFlow<Long?> = _lastCapturedAtMillis.asStateFlow()
 
-    internal fun update(active: Boolean, message: String, frameSummary: String? = null) {
+    private val _lastCapturedFilePath = MutableStateFlow("")
+    val lastCapturedFilePath: StateFlow<String> = _lastCapturedFilePath.asStateFlow()
+
+    internal fun update(
+        active: Boolean,
+        message: String,
+        frameSummary: String? = null,
+        capturedFilePath: String? = null
+    ) {
         _isCapturing.value = active
         _status.value = message
         if (frameSummary != null) {
             _lastFrameSummary.value = frameSummary
             _lastCapturedAtMillis.value = System.currentTimeMillis()
         }
+        if (capturedFilePath != null) {
+            _lastCapturedFilePath.value = capturedFilePath
+        }
+    }
+
+    fun clearCapturedFrame() {
+        val path = _lastCapturedFilePath.value
+        if (path.isNotBlank()) {
+            runCatching { File(path).delete() }
+        }
+        _lastCapturedFilePath.value = ""
+        _lastFrameSummary.value = ""
+        _lastCapturedAtMillis.value = null
     }
 }
 
@@ -310,13 +338,48 @@ class PdaScreenCaptureService : Service() {
             reader.setOnImageAvailableListener({ r ->
                 val img = r.acquireLatestImage()
                 if (img != null) {
-                    val w = img.width
-                    val h = img.height
-                    val timestampNs = img.timestamp
-                    img.close()
-                    val summary = "RGBA_8888 frame ${w}x${h} captured (ts=${timestampNs / 1_000_000}ms)"
-                    ScreenCaptureBus.update(true, "Screen frame ready (${w}x${h}) — Tap Stop to release", summary)
-                    r.setOnImageAvailableListener(null, null)
+                    var summary = ""
+                    var savedPath = ""
+                    try {
+                        val w = img.width
+                        val h = img.height
+                        val timestampNs = img.timestamp
+                        val plane = img.planes.firstOrNull()
+                        if (plane != null) {
+                            val bmp = copyRgbaPlaneBufferToBitmap(
+                                buffer = plane.buffer,
+                                width = w,
+                                height = h,
+                                pixelStride = plane.pixelStride,
+                                rowStride = plane.rowStride,
+                                maxEdgePx = 1440
+                            )
+                            val outFile = File(cacheDir, CAPTURE_CACHE_FILE_NAME)
+                            FileOutputStream(outFile).use { fos ->
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+                            }
+                            bmp.recycle()
+                            savedPath = outFile.absolutePath
+                            summary = "RGBA_8888 frame ${w}x${h} captured -> ${outFile.length() / 1024} KB JPEG (ts=${timestampNs / 1_000_000}ms)"
+                        } else {
+                            summary = "RGBA_8888 frame ${w}x${h} captured without pixel plane"
+                        }
+                        ScreenCaptureBus.update(
+                            active = true,
+                            message = "Screen frame ready (${w}x${h}) — Tap Stop to release",
+                            frameSummary = summary,
+                            capturedFilePath = savedPath.ifBlank { null }
+                        )
+                    } catch (e: Exception) {
+                        ScreenCaptureBus.update(
+                            active = true,
+                            message = "Capture frame error: ${e.localizedMessage ?: "unable to decode"}",
+                            frameSummary = null
+                        )
+                    } finally {
+                        img.close()
+                        r.setOnImageAvailableListener(null, null)
+                    }
                 }
             }, mainHandler)
             virtualDisplay = projection.createVirtualDisplay(
@@ -355,6 +418,7 @@ class PdaScreenCaptureService : Service() {
     private fun tearDown(message: String) {
         if (!isTearingDown.compareAndSet(false, true)) return
         releaseResourcesOnly()
+        ScreenCaptureBus.clearCapturedFrame()
         ScreenCaptureBus.update(false, message)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -363,6 +427,7 @@ class PdaScreenCaptureService : Service() {
     override fun onDestroy() {
         isTearingDown.set(true)
         releaseResourcesOnly()
+        ScreenCaptureBus.clearCapturedFrame()
         if (ScreenCaptureBus.isCapturing.value) {
             ScreenCaptureBus.update(false, "Stopped")
         }
@@ -413,6 +478,7 @@ class PdaScreenCaptureService : Service() {
         const val ACTION_STOP = "com.example.action.STOP_SCREEN_CAPTURE"
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_RESULT_DATA = "extra_result_data"
+        private const val CAPTURE_CACHE_FILE_NAME = "pda_screen_capture_latest.jpg"
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, PdaScreenCaptureService::class.java).apply {
@@ -425,6 +491,59 @@ class PdaScreenCaptureService : Service() {
         fun stop(context: Context) {
             val intent = Intent(context, PdaScreenCaptureService::class.java).apply { action = ACTION_STOP }
             context.startService(intent)
+        }
+
+        /**
+         * Pure stride-trimmed RGBA_8888 to ARGB int array conversion (for Robolectric & device capture).
+         */
+        fun computeRowTrimmedArgbPixels(
+            rgbaBytes: ByteArray,
+            width: Int,
+            height: Int,
+            pixelStride: Int,
+            rowStride: Int
+        ): IntArray {
+            require(width > 0 && height > 0) { "Invalid image dimensions ${width}x${height}" }
+            require(pixelStride >= 4) { "Expected >= 4 bytes per RGBA pixel, got $pixelStride" }
+            val pixels = IntArray(width * height)
+            for (y in 0 until height) {
+                val rowBase = y * rowStride
+                val dstRow = y * width
+                for (x in 0 until width) {
+                    val idx = rowBase + x * pixelStride
+                    if (idx + 3 >= rgbaBytes.size) break
+                    val r = rgbaBytes[idx].toInt() and 0xFF
+                    val g = rgbaBytes[idx + 1].toInt() and 0xFF
+                    val b = rgbaBytes[idx + 2].toInt() and 0xFF
+                    val a = rgbaBytes[idx + 3].toInt() and 0xFF
+                    pixels[dstRow + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+            return pixels
+        }
+
+        fun copyRgbaPlaneBufferToBitmap(
+            buffer: ByteBuffer,
+            width: Int,
+            height: Int,
+            pixelStride: Int,
+            rowStride: Int,
+            maxEdgePx: Int = 1440
+        ): Bitmap {
+            val dup = buffer.duplicate()
+            dup.rewind()
+            val bytes = ByteArray(dup.remaining())
+            dup.get(bytes)
+            val argb = computeRowTrimmedArgbPixels(bytes, width, height, pixelStride, rowStride)
+            val fullBitmap = Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
+            val maxDim = maxOf(width, height)
+            if (maxDim <= maxEdgePx || maxEdgePx <= 0) return fullBitmap
+            val scale = maxEdgePx.toFloat() / maxDim.toFloat()
+            val targetW = (width * scale).roundToInt().coerceAtLeast(1)
+            val targetH = (height * scale).roundToInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(fullBitmap, targetW, targetH, true)
+            if (scaled !== fullBitmap) fullBitmap.recycle()
+            return scaled
         }
     }
 }
@@ -471,15 +590,69 @@ object ScreenAwarenessHelper {
         return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
     }
 
+    fun hasUsageStatsAccess(context: Context): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    fun hasNotificationPolicyAccess(context: Context): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return nm.isNotificationPolicyAccessGranted
+    }
+
     fun openAccessibilitySettings(context: Context) {
-        context.startActivity(
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
     }
 
     fun openNotificationListenerSettings(context: Context) {
-        context.startActivity(
-            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun openUsageAccessSettings(context: Context) {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun openNotificationPolicySettings(context: Context) {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun openAppSettings(context: Context) {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
     }
 }

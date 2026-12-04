@@ -3,6 +3,7 @@ package com.example.ui.features
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,24 +18,35 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.core.content.ContextCompat
+import com.example.data.local.entity.GeneratedImageEntity
+import java.io.File
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -110,6 +122,9 @@ fun PhoneControlScreen(
     var visibleUiSummary by remember { mutableStateOf("") }
     var screenCaptureConsentStatus by remember { mutableStateOf("Not requested") }
     var quickTargetInput by remember { mutableStateOf("") }
+    var showScreenAnalysisConsent by remember { mutableStateOf(false) }
+    var isAnalyzingScreen by remember { mutableStateOf(false) }
+    var screenAnalysisResult by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -122,6 +137,7 @@ fun PhoneControlScreen(
     val screenCaptureActive by ScreenCaptureBus.isCapturing.collectAsStateWithLifecycle()
     val screenCaptureStatus by ScreenCaptureBus.status.collectAsStateWithLifecycle()
     val lastFrameSummary by ScreenCaptureBus.lastFrameSummary.collectAsStateWithLifecycle()
+    val lastCapturedFilePath by ScreenCaptureBus.lastCapturedFilePath.collectAsStateWithLifecycle()
 
     val accEnabledInSettings = remember(resumeTick, accConnected) {
         ScreenAwarenessHelper.isAccessibilityServiceEnabled(context)
@@ -361,6 +377,40 @@ fun PhoneControlScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+                if (lastCapturedFilePath.isNotBlank() && File(lastCapturedFilePath).exists()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdaPrimaryButton(
+                            label = if (isAnalyzingScreen) "Analyzing..." else "Analyze Captured Frame",
+                            icon = Icons.Rounded.AutoAwesome,
+                            onClick = { showScreenAnalysisConsent = true },
+                            enabled = !isAnalyzingScreen,
+                            modifier = Modifier.testTag("analyze_captured_screen_button")
+                        )
+                        PdaSecondaryButton(
+                            label = "Clear Frame",
+                            onClick = {
+                                ScreenCaptureBus.clearCapturedFrame()
+                                screenAnalysisResult = null
+                            }
+                        )
+                    }
+                }
+                if (isAnalyzingScreen) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("Running consented Vision inspection...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                screenAnalysisResult?.let { analysis ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    PdaCard(containerColor = MaterialTheme.colorScheme.surface) {
+                        Text("Screen Frame Analysis", style = MaterialTheme.typography.labelLarge)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(analysis, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = quickTargetInput,
@@ -383,6 +433,50 @@ fun PhoneControlScreen(
                 }
             }
         }
+    }
+
+    if (showScreenAnalysisConsent && lastCapturedFilePath.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { showScreenAnalysisConsent = false },
+            title = { Text("Confirm Screen Frame Upload") },
+            text = {
+                Text(
+                    "Uploading the captured screen frame to external Vision AI requires explicit confirmation and respects your Privacy Mode & Image Studio API key.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showScreenAnalysisConsent = false
+                        isAnalyzingScreen = true
+                        screenAnalysisResult = null
+                        val targetPath = lastCapturedFilePath
+                        scope.launch {
+                            val entity = GeneratedImageEntity(
+                                prompt = "Screen Frame Inspection",
+                                providerKind = prefs.imageProviderKind,
+                                modelName = prefs.imageModelName,
+                                localFilePath = targetPath
+                            )
+                            val res = container.imageStudioService.analyzeImageWithConsent(
+                                image = entity,
+                                userConsentedUpload = true,
+                                question = "Summarize the visible UI state, alerts, or actionable items on this Android screen frame concisely."
+                            )
+                            isAnalyzingScreen = false
+                            screenAnalysisResult = res.fold(
+                                onSuccess = { it },
+                                onFailure = { "Analysis failed: ${it.localizedMessage}" }
+                            )
+                        }
+                    }
+                ) { Text("Upload & Analyze") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showScreenAnalysisConsent = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -638,6 +732,24 @@ fun ControlledDevScreen(
     }
 }
 
+private data class OsPermissionRowSpec(
+    val key: String,
+    val title: String,
+    val description: String,
+    val permissions: Array<String>,
+    val granted: Boolean
+)
+
+private data class SpecialAccessRowSpec(
+    val key: String,
+    val title: String,
+    val description: String,
+    val granted: Boolean,
+    val actionLabel: String,
+    val onOpenSettings: () -> Unit
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PermissionsCenterScreen(
     viewModel: PrivacyAndApiViewModel,
@@ -645,6 +757,140 @@ fun PermissionsCenterScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTick by remember { mutableIntStateOf(0) }
+    var lastPermissionMessage by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val multiPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        resumeTick++
+        val denied = results.filterValues { !it }.keys
+        lastPermissionMessage = if (denied.isEmpty()) {
+            "Runtime permission granted."
+        } else {
+            "Denied: ${denied.joinToString { it.substringAfterLast('.') }}. Open App Permissions if permanently denied."
+        }
+    }
+
+    fun isPermGranted(perm: String): Boolean =
+        ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+
+    val runtimeRows = remember(resumeTick) {
+        buildList {
+            add(
+                OsPermissionRowSpec(
+                    key = "mic",
+                    title = "Microphone (RECORD_AUDIO)",
+                    description = "Required for Voice Assistant dictation and optional Hello PDA wake listener.",
+                    permissions = arrayOf(Manifest.permission.RECORD_AUDIO),
+                    granted = isPermGranted(Manifest.permission.RECORD_AUDIO)
+                )
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(
+                    OsPermissionRowSpec(
+                        key = "notif",
+                        title = "Notifications (POST_NOTIFICATIONS)",
+                        description = "Required for Reminders, Focus distraction alerts, and foreground service controls.",
+                        permissions = arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        granted = isPermGranted(Manifest.permission.POST_NOTIFICATIONS)
+                    )
+                )
+            }
+            add(
+                OsPermissionRowSpec(
+                    key = "calendar",
+                    title = "Calendar (READ/WRITE_CALENDAR)",
+                    description = "Required to inspect upcoming schedule items and export planner events to your device calendar.",
+                    permissions = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+                    granted = isPermGranted(Manifest.permission.READ_CALENDAR) &&
+                        isPermGranted(Manifest.permission.WRITE_CALENDAR)
+                )
+            )
+            add(
+                OsPermissionRowSpec(
+                    key = "contacts",
+                    title = "Contacts (READ_CONTACTS)",
+                    description = "Required only when looking up a contact name for confirmed call/SMS/WhatsApp drafts.",
+                    permissions = arrayOf(Manifest.permission.READ_CONTACTS),
+                    granted = isPermGranted(Manifest.permission.READ_CONTACTS)
+                )
+            )
+            add(
+                OsPermissionRowSpec(
+                    key = "sms",
+                    title = "SMS Dispatch (SEND_SMS)",
+                    description = "Used solely when you confirm sending a queued offline SMS or SOS/check-in alert.",
+                    permissions = arrayOf(Manifest.permission.SEND_SMS),
+                    granted = isPermGranted(Manifest.permission.SEND_SMS)
+                )
+            )
+            add(
+                OsPermissionRowSpec(
+                    key = "location",
+                    title = "Coarse Location (ACCESS_COARSE_LOCATION)",
+                    description = "Optional local city-level context for weather or check-ins when permitted.",
+                    permissions = arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
+                    granted = isPermGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
+                )
+            )
+        }
+    }
+
+    val specialRows = remember(resumeTick) {
+        listOf(
+            SpecialAccessRowSpec(
+                key = "accessibility",
+                title = "Accessibility UI Control",
+                description = "Enables Back/Home/Recents and explicit button inspection when enabled in Android Accessibility.",
+                granted = ScreenAwarenessHelper.isAccessibilityServiceEnabled(context),
+                actionLabel = "Accessibility Settings",
+                onOpenSettings = { ScreenAwarenessHelper.openAccessibilitySettings(context) }
+            ),
+            SpecialAccessRowSpec(
+                key = "notif_listener",
+                title = "Notification Reader Access",
+                description = "Allows PDA to locally summarize recent Android notifications when you approve.",
+                granted = ScreenAwarenessHelper.isNotificationListenerEnabled(context),
+                actionLabel = "Notification Access",
+                onOpenSettings = { ScreenAwarenessHelper.openNotificationListenerSettings(context) }
+            ),
+            SpecialAccessRowSpec(
+                key = "usage_stats",
+                title = "Usage Access (Focus Alerts)",
+                description = "Detects distraction apps during an active Focus Mode session when enabled.",
+                granted = ScreenAwarenessHelper.hasUsageStatsAccess(context),
+                actionLabel = "Usage Access Settings",
+                onOpenSettings = { ScreenAwarenessHelper.openUsageAccessSettings(context) }
+            ),
+            SpecialAccessRowSpec(
+                key = "dnd_policy",
+                title = "Do Not Disturb Policy Access",
+                description = "Allows Focus Mode to temporarily set Priority DND and restore your prior policy afterward.",
+                granted = ScreenAwarenessHelper.hasNotificationPolicyAccess(context),
+                actionLabel = "DND Access Settings",
+                onOpenSettings = { ScreenAwarenessHelper.openNotificationPolicySettings(context) }
+            ),
+            SpecialAccessRowSpec(
+                key = "battery_opt",
+                title = "Unrestricted Background Battery",
+                description = "Prevents One UI / Android 16 from aggressively killing alarms or foreground wake services.",
+                granted = ScreenAwarenessHelper.isIgnoringBatteryOptimizations(context),
+                actionLabel = "Battery Settings",
+                onOpenSettings = { ScreenAwarenessHelper.openBatteryOptimizationSettings(context) }
+            )
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -658,13 +904,24 @@ fun PermissionsCenterScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     PdaSectionHeader(
-                        title = "4-Tier Permissions & Action Center",
-                        subtitle = "Govern what PDA can run automatically vs require explicit approval",
+                        title = "Android OS & 4-Tier Permissions Center",
+                        subtitle = "Live Android runtime permissions, special OS access, and PDA autonomous execution policies",
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PdaSecondaryButton(
+                        label = "Recheck Statuses",
+                        icon = Icons.Rounded.Refresh,
+                        onClick = { resumeTick++ },
+                        modifier = Modifier.testTag("recheck_os_permissions_button")
+                    )
+                    PdaSecondaryButton(
+                        label = "App Permissions",
+                        onClick = { ScreenAwarenessHelper.openAppSettings(context) },
+                        modifier = Modifier.testTag("open_app_permissions_button")
+                    )
                     PdaSecondaryButton(
                         label = "Privacy Center",
                         onClick = { onNavigate(PdaRoute.PrivacyCenter) }
@@ -674,7 +931,107 @@ fun PermissionsCenterScreen(
                         onClick = { onNavigate(PdaRoute.PhoneControl) }
                     )
                 }
+                lastPermissionMessage?.let { msg ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
             }
+        }
+
+        item(key = "os_runtime_permissions_card") {
+            PdaCard {
+                PdaSectionHeader(
+                    title = "Android Runtime Permissions",
+                    subtitle = "Granted ${runtimeRows.count { it.granted }} / ${runtimeRows.size} requested runtime permissions"
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                runtimeRows.forEachIndexed { idx, row ->
+                    if (idx > 0) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(row.title, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                row.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (row.granted) {
+                            PdaStatusChip(
+                                label = "Granted",
+                                containerColor = LocalPdaColors.current.successContainer,
+                                contentColor = LocalPdaColors.current.success
+                            )
+                        } else {
+                            OutlinedButton(
+                                onClick = { multiPermLauncher.launch(row.permissions) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("grant_perm_${row.key}")
+                            ) {
+                                Text("Grant")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "os_special_access_card") {
+            PdaCard {
+                PdaSectionHeader(
+                    title = "Special Android Access & System Toggles",
+                    subtitle = "Granted ${specialRows.count { it.granted }} / ${specialRows.size} OS special capabilities"
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                specialRows.forEachIndexed { idx, row ->
+                    if (idx > 0) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(row.title, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    row.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            PdaStatusChip(
+                                label = if (row.granted) "Granted" else "Needs Setup",
+                                containerColor = if (row.granted) LocalPdaColors.current.successContainer else LocalPdaColors.current.warningContainer,
+                                contentColor = if (row.granted) LocalPdaColors.current.success else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = row.onOpenSettings,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("open_special_${row.key}")
+                        ) {
+                            Text(row.actionLabel)
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "policy_tiers_header") {
+            PdaSectionHeader(
+                title = "4-Tier PDA Action Execution Policies",
+                subtitle = "Controls which agent tools can run automatically vs require approval"
+            )
         }
 
         items(items = state.permissionPolicies, key = { it.id }) { policy ->

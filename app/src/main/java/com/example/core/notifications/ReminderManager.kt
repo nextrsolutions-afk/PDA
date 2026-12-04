@@ -27,6 +27,8 @@ import com.example.data.local.entity.ReminderStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 object ReminderNotificationHelper {
@@ -138,7 +140,11 @@ class ReminderScheduler(private val context: Context) {
                 RecurrenceType.NONE -> null
                 RecurrenceType.DAILY -> triggerAtMillis + TimeUnit.DAYS.toMillis(1)
                 RecurrenceType.WEEKLY -> triggerAtMillis + TimeUnit.DAYS.toMillis(7)
-                RecurrenceType.MONTHLY -> triggerAtMillis + TimeUnit.DAYS.toMillis(30)
+                RecurrenceType.MONTHLY -> Instant.ofEpochMilli(triggerAtMillis)
+                    .atZone(ZoneId.systemDefault())
+                    .plusMonths(1)
+                    .toInstant()
+                    .toEpochMilli()
             }
 
         private fun uniqueWorkName(id: Long) = "pda_reminder_$id"
