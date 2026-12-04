@@ -80,6 +80,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileOutputStream
@@ -776,6 +777,38 @@ class PdaUpgradeHardeningTest {
             memExportBlocked = true
         }
         assertTrue(memExportBlocked)
+
+        // Newly gated Code B provider/policy controls must reject mutations when Code B is locked
+        vm.selectProviderModel(savedProvider, "gpt-4.1-mini")
+        vm.toggleProviderEnabled(savedProvider, false)
+        vm.toggleFallbackChainMember(savedProvider.id)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val unchangedProvider = aiRepo.getAiProviderById(savedProvider.id)!!
+        assertEquals("gpt-4o", unchangedProvider.modelName)
+        assertTrue(unchangedProvider.enabled)
+        assertTrue(prefsRepo.preferencesFlow.first().modelRouting.fallbackProviderIds.isEmpty())
+
+        // Null SecurityCenterManager must fail closed rather than allowing access
+        val nullSecVm = PrivacyAndApiViewModel(
+            preferencesRepo = prefsRepo,
+            aiMemoryRepo = aiRepo,
+            aiRouter = AiRouter(aiRepo, prefsRepo, keystore),
+            keystoreCrypto = keystore,
+            backupRepo = BackupRepository(db),
+            securityCenterManager = null
+        )
+        nullSecVm.setMasterLockdown(true)
+        nullSecVm.toggleProviderEnabled(savedProvider, false)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(prefsRepo.preferencesFlow.first().masterExternalLockdown)
+        assertTrue(aiRepo.getAiProviderById(savedProvider.id)!!.enabled)
+        var nullMemExportBlocked = false
+        try {
+            nullSecVm.exportMemoriesJson()
+        } catch (_: SecurityException) {
+            nullMemExportBlocked = true
+        }
+        assertTrue(nullMemExportBlocked)
     }
 
     @Test
@@ -856,19 +889,39 @@ class PdaUpgradeHardeningTest {
         )
 
         val toolReadLocked = registry.executeProposal(
-            ToolProposal("search_memories", "Search memories", mapOf("query" to "Islamabad")),
+            ToolProposal("search_memories", "Search memories", params = mapOf("query" to "Islamabad")),
             SearchProviderType.WIKIPEDIA_OPEN
         )
         assertFalse(toolReadLocked.success)
         assertTrue(toolReadLocked.message.contains("Code A"))
+
+        val toolWriteLocked = registry.executeProposal(
+            ToolProposal("save_memory", "Save memory", params = mapOf("title" to "Secret", "content" to "Blocked")),
+            SearchProviderType.WIKIPEDIA_OPEN
+        )
+        assertFalse(toolWriteLocked.success)
+        assertTrue(toolWriteLocked.message.contains("Code A"))
 
         val offlineReadLocked = offline.process("what do you remember?")
         assertTrue(offlineReadLocked.handled)
         assertFalse(offlineReadLocked.reply.contains("Islamabad"))
         assertTrue(offlineReadLocked.reply.contains("Code A"))
 
+        val offlineModeLocked = offline.process("enable offline mode")
+        assertTrue(offlineModeLocked.handled)
+        assertTrue(offlineModeLocked.reply.contains("Code B"))
+        assertFalse(prefsRepo.preferencesFlow.first().offlineModeEnabled)
+
         val offlineSearchLocked = offline.searchLocalRecords("Islamabad")
         assertFalse(offlineSearchLocked.contains("Islamabad"))
+
+        // Unlock Code B only -> clearAllMemories must STILL be blocked because Code A is locked
+        assertTrue(sec.verifyCode(SecurityScope.CODE_B, "2468") is SecurityVerifyOutcome.Verified)
+        val memId = aiRepo.memories.first().first { it.content == "Islamabad" }.id
+        vm.deleteMemory(memId)
+        vm.clearAllMemories()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(aiRepo.memories.first().any { it.content == "Islamabad" })
 
         // Verify Code A sliding inactivity TTL: interaction extends TTL, true idle beyond TTL locks session
         val t0 = 2_000_000_000_000L
@@ -938,7 +991,7 @@ class PdaUpgradeHardeningTest {
                 selectionArgs: Array<out String>?,
                 sortOrder: String?
             ) = MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
-                addRow(arrayOf("huge_archive.pdf", 25L * 1024L * 1024L))
+                addRow(arrayOf<Any>("huge_archive.pdf", 25L * 1024L * 1024L))
             }
             override fun getType(uri: Uri): String = "application/pdf"
             override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = null

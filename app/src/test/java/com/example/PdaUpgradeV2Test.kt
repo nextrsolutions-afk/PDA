@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -47,6 +48,10 @@ import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
 import com.example.ui.theme.ThemeMode
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -74,6 +79,8 @@ class PdaUpgradeV2Test {
     private lateinit var prodRepo: ProductivityRepository
     private lateinit var lifeRepo: LifeModulesRepository
     private lateinit var aiRepo: AiAndMemoryRepository
+    private lateinit var dataStoreScope: CoroutineScope
+    private lateinit var prefsFile: File
     private lateinit var prefsRepo: UserPreferencesRepository
     private lateinit var keystore: KeystoreCryptoManager
     private lateinit var securityCenter: SecurityCenterManager
@@ -95,7 +102,12 @@ class PdaUpgradeV2Test {
         prodRepo = ProductivityRepository(db.productivityDao())
         lifeRepo = LifeModulesRepository(db.lifeModulesDao())
         aiRepo = AiAndMemoryRepository(db.aiAndMemoryDao())
-        prefsRepo = UserPreferencesRepository(context)
+        dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        prefsFile = File(context.cacheDir, "v2_test_prefs_${System.nanoTime()}.preferences_pb")
+        prefsRepo = UserPreferencesRepository(
+            context = context,
+            dataStore = PreferenceDataStoreFactory.create(scope = dataStoreScope) { prefsFile }
+        )
         keystore = KeystoreCryptoManager(context)
         securityCenter = SecurityCenterManager(context, keystore)
         localLlmManager = LocalLlmManager(context, aiRepo, prefsRepo)
@@ -122,6 +134,8 @@ class PdaUpgradeV2Test {
     @After
     fun teardown() {
         db.close()
+        dataStoreScope.cancel()
+        prefsFile.delete()
     }
 
     @Test
@@ -129,63 +143,72 @@ class PdaUpgradeV2Test {
         val dbFile = File(context.cacheDir, "test_pda_v4_to_v5_${System.currentTimeMillis()}.db")
         if (dbFile.exists()) dbFile.delete()
 
-        val helper = object : SQLiteOpenHelper(context, dbFile.absolutePath, null, 4) {
-            override fun onCreate(sqLite: SQLiteDatabase) {
-                sqLite.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `ai_provider_configs` (
-                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        `name` TEXT NOT NULL,
-                        `providerType` TEXT NOT NULL,
-                        `baseUrl` TEXT NOT NULL,
-                        `endpointPath` TEXT NOT NULL,
-                        `authMethod` TEXT NOT NULL,
-                        `authHeaderName` TEXT NOT NULL,
-                        `modelName` TEXT NOT NULL,
-                        `requestFormat` TEXT NOT NULL,
-                        `requestBodyTemplate` TEXT NOT NULL,
-                        `responseJsonPath` TEXT NOT NULL,
-                        `customHeadersJson` TEXT NOT NULL,
-                        `timeoutSeconds` INTEGER NOT NULL,
-                        `temperature` REAL NOT NULL,
-                        `maxTokens` INTEGER NOT NULL,
-                        `dailyRequestLimit` INTEGER NOT NULL,
-                        `requestsToday` INTEGER NOT NULL,
-                        `lastResetEpochDay` INTEGER NOT NULL,
-                        `lastTestStatus` TEXT NOT NULL,
-                        `lastTestMessage` TEXT NOT NULL,
-                        `lastTestedAtMillis` INTEGER,
-                        `enabled` INTEGER NOT NULL,
-                        `isDefault` INTEGER NOT NULL,
-                        `apiKeySlot` TEXT NOT NULL,
-                        `createdAtMillis` INTEGER NOT NULL
-                    )
-                    """.trimIndent()
-                )
-                sqLite.execSQL(
-                    """
-                    INSERT INTO `ai_provider_configs` (
-                        `name`, `providerType`, `baseUrl`, `endpointPath`, `authMethod`,
-                        `authHeaderName`, `modelName`, `requestFormat`, `requestBodyTemplate`,
-                        `responseJsonPath`, `customHeadersJson`, `timeoutSeconds`, `temperature`,
-                        `maxTokens`, `dailyRequestLimit`, `requestsToday`, `lastResetEpochDay`,
-                        `lastTestStatus`, `lastTestMessage`, `lastTestedAtMillis`, `enabled`,
-                        `isDefault`, `apiKeySlot`, `createdAtMillis`
-                    ) VALUES (
-                        'OpenAI Primary', 'OPENAI_COMPATIBLE', 'https://api.openai.com/v1', '',
-                        'BEARER_TOKEN', 'Authorization', 'gpt-4o-mini', 'OPENAI_CHAT', '', '', '{}',
-                        30, 0.7, 4096, 100, 3, 20000, 'OK', 'Ready', 1700000000000, 1, 1,
-                        'ai_provider_secret_1', 1700000000000
-                    )
-                    """.trimIndent()
-                )
-            }
+        // Seed full Room schema then downgrade to exact v4 layout so Room's full 38-table validator runs on MIGRATION_4_5
+        val seedDb = Room.databaseBuilder(context, PdaDatabase::class.java, dbFile.absolutePath)
+            .allowMainThreadQueries()
+            .build()
+        seedDb.openHelper.writableDatabase
+        seedDb.close()
 
-            override fun onUpgrade(sqLite: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        val v4Db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            v4Db.execSQL("DROP TABLE IF EXISTS `local_llm_models`")
+            v4Db.execSQL("DROP TABLE IF EXISTS `generated_images`")
+            v4Db.execSQL("DROP TABLE IF EXISTS `focus_attempt_logs`")
+            v4Db.execSQL("DROP TABLE IF EXISTS `exam_plans`")
+            v4Db.execSQL("DROP TABLE IF EXISTS `ai_provider_configs`")
+            v4Db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_provider_configs` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `providerType` TEXT NOT NULL,
+                    `baseUrl` TEXT NOT NULL,
+                    `endpointPath` TEXT NOT NULL,
+                    `authMethod` TEXT NOT NULL,
+                    `authHeaderName` TEXT NOT NULL,
+                    `modelName` TEXT NOT NULL,
+                    `requestFormat` TEXT NOT NULL,
+                    `requestBodyTemplate` TEXT NOT NULL,
+                    `responseJsonPath` TEXT NOT NULL,
+                    `customHeadersJson` TEXT NOT NULL,
+                    `timeoutSeconds` INTEGER NOT NULL,
+                    `temperature` REAL NOT NULL,
+                    `maxTokens` INTEGER NOT NULL,
+                    `dailyRequestLimit` INTEGER NOT NULL,
+                    `requestsToday` INTEGER NOT NULL,
+                    `lastResetEpochDay` INTEGER NOT NULL,
+                    `lastTestStatus` TEXT NOT NULL,
+                    `lastTestMessage` TEXT NOT NULL,
+                    `lastTestedAtMillis` INTEGER,
+                    `enabled` INTEGER NOT NULL,
+                    `isDefault` INTEGER NOT NULL,
+                    `apiKeySlot` TEXT NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            v4Db.execSQL(
+                """
+                INSERT INTO `ai_provider_configs` (
+                    `name`, `providerType`, `baseUrl`, `endpointPath`, `authMethod`,
+                    `authHeaderName`, `modelName`, `requestFormat`, `requestBodyTemplate`,
+                    `responseJsonPath`, `customHeadersJson`, `timeoutSeconds`, `temperature`,
+                    `maxTokens`, `dailyRequestLimit`, `requestsToday`, `lastResetEpochDay`,
+                    `lastTestStatus`, `lastTestMessage`, `lastTestedAtMillis`, `enabled`,
+                    `isDefault`, `apiKeySlot`, `createdAtMillis`
+                ) VALUES (
+                    'OpenAI Primary', 'OPENAI_COMPATIBLE', 'https://api.openai.com/v1', '',
+                    'BEARER_TOKEN', 'Authorization', 'gpt-4o-mini', 'OPENAI_CHAT', '', '', '{}',
+                    30, 0.7, 4096, 100, 3, 20000, 'OK', 'Ready', 1700000000000, 1, 1,
+                    'ai_provider_secret_1', 1700000000000
+                )
+                """.trimIndent()
+            )
+            v4Db.version = 4
+        } finally {
+            v4Db.close()
         }
-
-        val writable = helper.writableDatabase
-        writable.close()
 
         val migrated = Room.databaseBuilder(context, PdaDatabase::class.java, dbFile.absolutePath)
             .addMigrations(PdaDatabase.MIGRATION_4_5)
@@ -457,64 +480,78 @@ class PdaUpgradeV2Test {
 
     @Test
     fun localLlmManager_enforcesLiteRtFormatChecksumSelectionAndDisableReset() = runTest {
-        assertFalse(prefsRepo.preferencesFlow.first().localAiEnabled)
-        localLlmManager.refreshStateFromDisk()
-        assertEquals(LocalLlmRuntimeState.DISABLED, localLlmManager.snapshot.value.runtimeState)
-        assertFalse(localLlmManager.isReadyForFallback())
-
-        // Reject GGUF format honestly
-        val ggufFile = File(context.cacheDir, "unsupported_model.gguf").apply { writeText("gguf") }
-        val ggufImport = localLlmManager.importModelFromUri(Uri.fromFile(ggufFile))
-        assertTrue(ggufImport.isFailure)
-        assertTrue(ggufImport.exceptionOrNull()?.message?.contains("GGUF", ignoreCase = true) == true)
-        ggufFile.delete()
-
-        val ggufDl = localLlmManager.downloadModelManually(
-            modelId = "gguf_bad",
-            displayName = "Bad GGUF",
-            url = "https://example.com/model.gguf"
+        val originalAbis = android.os.Build.SUPPORTED_ABIS
+        org.robolectric.util.ReflectionHelpers.setStaticField(
+            android.os.Build::class.java,
+            "SUPPORTED_ABIS",
+            arrayOf("arm64-v8a", "armeabi-v7a")
         )
-        assertTrue(ggufDl.isFailure)
+        try {
+            assertFalse(prefsRepo.preferencesFlow.first().localAiEnabled)
+            localLlmManager.refreshStateFromDisk()
+            assertEquals(LocalLlmRuntimeState.DISABLED, localLlmManager.snapshot.value.runtimeState)
+            assertFalse(localLlmManager.isReadyForFallback())
 
-        // Import valid .litertlm package + verify SHA-256 checksum mismatch vs match
-        val litertFile = File(context.cacheDir, "gemma3_test.litertlm").apply {
-            writeBytes("LITERTLM_BUNDLE_BYTES_12345".toByteArray())
+            // Reject GGUF format honestly
+            val ggufFile = File(context.cacheDir, "unsupported_model.gguf").apply { writeText("gguf") }
+            val ggufImport = localLlmManager.importModelFromUri(Uri.fromFile(ggufFile))
+            assertTrue(ggufImport.isFailure)
+            assertTrue(ggufImport.exceptionOrNull()?.message?.contains("GGUF", ignoreCase = true) == true)
+            ggufFile.delete()
+
+            val ggufDl = localLlmManager.downloadModelManually(
+                modelId = "gguf_bad",
+                displayName = "Bad GGUF",
+                url = "https://example.com/model.gguf"
+            )
+            assertTrue(ggufDl.isFailure)
+
+            // Import valid .litertlm package + verify SHA-256 checksum mismatch vs match
+            val litertFile = File(context.cacheDir, "gemma3_test.litertlm").apply {
+                writeBytes("LITERTLM_BUNDLE_BYTES_12345".toByteArray())
+            }
+            val expectedSha = MessageDigest.getInstance("SHA-256")
+                .digest(litertFile.readBytes())
+                .joinToString("") { "%02x".format(it) }
+
+            val badShaRes = localLlmManager.importModelFromUri(
+                Uri.fromFile(litertFile),
+                expectedSha256 = "0000deadbeef"
+            )
+            assertTrue(badShaRes.isFailure)
+
+            val goodImport = localLlmManager.importModelFromUri(
+                Uri.fromFile(litertFile),
+                expectedSha256 = expectedSha
+            )
+            assertTrue(goodImport.isSuccess)
+            val model = goodImport.getOrThrow()
+            assertEquals("VERIFIED", model.status)
+            assertEquals(expectedSha, model.sha256Actual)
+            assertTrue(model.isSelected)
+
+            // Turning Local AI ON makes fallback ready (on-demand)
+            localLlmManager.setLocalAiEnabled(true)
+            assertTrue(localLlmManager.isReadyForFallback())
+            assertEquals(LocalLlmRuntimeState.INSTALLED_UNLOADED, localLlmManager.snapshot.value.runtimeState)
+
+            // Turning Local AI OFF stops/unloads and clears fallback readiness
+            localLlmManager.setLocalAiEnabled(false)
+            assertFalse(localLlmManager.isReadyForFallback())
+            assertEquals(LocalLlmRuntimeState.DISABLED, localLlmManager.snapshot.value.runtimeState)
+
+            // Clean deletion removes DB row & disk file
+            localLlmManager.deleteInstalledModel(model)
+            assertTrue(aiRepo.getLocalModelsSync().isEmpty())
+            assertFalse(File(model.localFilePath).exists())
+            litertFile.delete()
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                android.os.Build::class.java,
+                "SUPPORTED_ABIS",
+                originalAbis
+            )
         }
-        val expectedSha = MessageDigest.getInstance("SHA-256")
-            .digest(litertFile.readBytes())
-            .joinToString("") { "%02x".format(it) }
-
-        val badShaRes = localLlmManager.importModelFromUri(
-            Uri.fromFile(litertFile),
-            expectedSha256 = "0000deadbeef"
-        )
-        assertTrue(badShaRes.isFailure)
-
-        val goodImport = localLlmManager.importModelFromUri(
-            Uri.fromFile(litertFile),
-            expectedSha256 = expectedSha
-        )
-        assertTrue(goodImport.isSuccess)
-        val model = goodImport.getOrThrow()
-        assertEquals("VERIFIED", model.status)
-        assertEquals(expectedSha, model.sha256Actual)
-        assertTrue(model.isSelected)
-
-        // Turning Local AI ON makes fallback ready (on-demand)
-        localLlmManager.setLocalAiEnabled(true)
-        assertTrue(localLlmManager.isReadyForFallback())
-        assertEquals(LocalLlmRuntimeState.INSTALLED_UNLOADED, localLlmManager.snapshot.value.runtimeState)
-
-        // Turning Local AI OFF stops/unloads and clears fallback readiness
-        localLlmManager.setLocalAiEnabled(false)
-        assertFalse(localLlmManager.isReadyForFallback())
-        assertEquals(LocalLlmRuntimeState.DISABLED, localLlmManager.snapshot.value.runtimeState)
-
-        // Clean deletion removes DB row & disk file
-        localLlmManager.deleteInstalledModel(model)
-        assertTrue(aiRepo.getLocalModelsSync().isEmpty())
-        assertFalse(File(model.localFilePath).exists())
-        litertFile.delete()
     }
 
     @Test

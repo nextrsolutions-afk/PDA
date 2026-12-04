@@ -22,6 +22,8 @@ import com.example.core.ai.configureAppCheck
 import com.example.core.device.DeviceIntegrationManager
 import com.example.core.notifications.ReminderScheduler
 import com.example.core.security.KeystoreCryptoManager
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AiAuthMethod
 import com.example.data.local.entity.AiProviderConfigEntity
@@ -89,6 +91,7 @@ class PdaDatabaseAndToolTest {
     private lateinit var aiRepo: AiAndMemoryRepository
     private lateinit var prefsRepo: UserPreferencesRepository
     private lateinit var keystore: KeystoreCryptoManager
+    private lateinit var securityCenter: SecurityCenterManager
     private lateinit var toolRegistry: AgentToolRegistry
 
     @Before
@@ -107,6 +110,17 @@ class PdaDatabaseAndToolTest {
         aiRepo = AiAndMemoryRepository(db.aiAndMemoryDao())
         prefsRepo = UserPreferencesRepository(context)
         keystore = KeystoreCryptoManager(context)
+        listOf(
+            "pda_sec_code_a_pbkdf2",
+            "pda_sec_code_b_pbkdf2",
+            "pda_sec_recovery_pbkdf2",
+            "pda_sec_code_a_lock_until",
+            "pda_sec_code_b_lock_until",
+            "pda_sec_code_a_fails",
+            "pda_sec_code_b_fails"
+        ).forEach { keystore.clearSecret(it) }
+        securityCenter = SecurityCenterManager(context, keystore)
+        securityCenter.setOrChangeCode(SecurityScope.CODE_A, "1122")
         val fakeSearch = object : SearchProvider {
             override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
                 SearchOutcome.Unavailable("Disabled in unit test")
@@ -118,7 +132,8 @@ class PdaDatabaseAndToolTest {
             searchProvider = fakeSearch,
             deviceManager = DeviceIntegrationManager(context),
             reminderScheduler = ReminderScheduler(context),
-            preferencesRepo = prefsRepo
+            preferencesRepo = prefsRepo,
+            securityCenterManager = securityCenter
         )
     }
 
@@ -900,7 +915,12 @@ class PdaDatabaseAndToolTest {
             )
         )
 
-        val processor = OfflineCommandProcessor(prodRepo, aiRepo, prefsRepo)
+        val processor = OfflineCommandProcessor(
+            productivityRepo = prodRepo,
+            aiMemoryRepo = aiRepo,
+            preferencesRepo = prefsRepo,
+            securityCenterManager = securityCenter
+        )
 
         // Memory disabled -> recall & search must exclude memories
         prefsRepo.updateMemoryEnabled(false)

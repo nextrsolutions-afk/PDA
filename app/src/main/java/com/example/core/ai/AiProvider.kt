@@ -842,7 +842,7 @@ class AiRouter(
             }
             val modelLabel = effectiveModelOverride ?: provider.modelName
 
-            val maxAttempts = if (isLocal) 1 else MAX_BOUNDED_ATTEMPTS
+            val maxAttempts = if (isLocal || index < chain.lastIndex) 1 else MAX_BOUNDED_ATTEMPTS
             var attempt = 0
             while (attempt < maxAttempts) {
                 attempt++

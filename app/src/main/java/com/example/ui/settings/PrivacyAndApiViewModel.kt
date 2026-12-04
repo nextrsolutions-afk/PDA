@@ -120,9 +120,12 @@ class PrivacyAndApiViewModel(
     )
 
     private fun requireScopeUnlocked(scope: SecurityScope, actionLabel: String): Boolean {
-        val scm = securityCenterManager ?: return true
+        val codeLabel = if (scope == SecurityScope.CODE_A) "Owner Code A" else "Owner Code B"
+        val scm = securityCenterManager ?: run {
+            _statusMessage.value = "Locked: Unlock $codeLabel in Security Center before $actionLabel."
+            return false
+        }
         if (!scm.isScopeUnlockedInSession(scope)) {
-            val codeLabel = if (scope == SecurityScope.CODE_A) "Owner Code A" else "Owner Code B"
             _statusMessage.value = "Locked: Unlock $codeLabel in Security Center before $actionLabel."
             return false
         }
@@ -243,6 +246,7 @@ class PrivacyAndApiViewModel(
     }
 
     fun selectProviderModel(provider: AiProviderConfigEntity, modelId: String) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing active provider model")) return
         val clean = modelId.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
@@ -254,6 +258,7 @@ class PrivacyAndApiViewModel(
     }
 
     fun moveProviderPriority(providerId: Long, delta: Int) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "reordering AI providers")) return
         val current = uiState.value.providers.toMutableList()
         val index = current.indexOfFirst { it.id == providerId }
         val targetIndex = index + delta
@@ -267,6 +272,7 @@ class PrivacyAndApiViewModel(
     }
 
     fun toggleFallbackChainMember(providerId: Long) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "updating AI fallback chain")) return
         viewModelScope.launch {
             val routing = uiState.value.preferences.modelRouting
             val currentList = routing.fallbackProviderIds.toMutableList()
@@ -281,12 +287,14 @@ class PrivacyAndApiViewModel(
     }
 
     fun toggleProviderEnabled(provider: AiProviderConfigEntity, enabled: Boolean) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "toggling AI provider state")) return
         viewModelScope.launch {
             aiMemoryRepo.saveAiProvider(provider.copy(enabled = enabled))
         }
     }
 
     fun setDefaultProvider(provider: AiProviderConfigEntity) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "setting default AI provider")) return
         viewModelScope.launch {
             aiMemoryRepo.setDefaultAiProvider(provider.id)
             _statusMessage.value = "${provider.name} set as default AI provider."
@@ -342,6 +350,7 @@ class PrivacyAndApiViewModel(
     }
 
     fun updatePermissionPolicy(policy: com.example.data.local.entity.PermissionPolicyEntity) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing agent permission policy")) return
         viewModelScope.launch {
             aiMemoryRepo.upsertPermissionPolicy(policy)
             _statusMessage.value = "Updated permission policy: ${policy.displayName}"
@@ -406,7 +415,12 @@ class PrivacyAndApiViewModel(
         }
     }
 
-    suspend fun exportMemoriesJson(): String = backupRepo.exportMemoriesJson()
+    suspend fun exportMemoriesJson(): String {
+        if (!requireScopeUnlocked(SecurityScope.CODE_A, "exporting personal memories")) {
+            throw SecurityException("Locked: Unlock Owner Code A in Security Center before exporting personal memories.")
+        }
+        return backupRepo.exportMemoriesJson()
+    }
 
     fun clearPrivacyLogs() {
         if (!requireScopeUnlocked(SecurityScope.CODE_B, "clearing privacy access logs")) return

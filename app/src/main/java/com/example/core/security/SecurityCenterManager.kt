@@ -171,6 +171,18 @@ class SecurityCenterManager(
         return true
     }
 
+    fun touchActiveSessions(nowMillis: Long = System.currentTimeMillis()) {
+        expireStaleSessionsIfNeeded(nowMillis)
+        _snapshot.update { cur ->
+            val keepA = cur.codeASessionUnlocked && isScopeConfigured(SecurityScope.CODE_A)
+            val keepB = cur.codeBSessionUnlocked && isScopeConfigured(SecurityScope.CODE_B)
+            cur.copy(
+                codeAUnlockedAtMillis = if (keepA) nowMillis else cur.codeAUnlockedAtMillis,
+                codeBUnlockedAtMillis = if (keepB) nowMillis else cur.codeBUnlockedAtMillis
+            )
+        }
+    }
+
     fun isOrdinarySettingsAuthorizedNow(nowMillis: Long = System.currentTimeMillis()): Boolean {
         val until = keystoreCrypto.readSecret(SLOT_ORDINARY_AUTH_UNTIL)?.toLongOrNull() ?: 0L
         return until > nowMillis

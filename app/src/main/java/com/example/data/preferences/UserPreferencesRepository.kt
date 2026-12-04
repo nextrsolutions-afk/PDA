@@ -195,8 +195,10 @@ data class UserPreferences(
     }
 }
 
-class UserPreferencesRepository(context: Context) {
-    private val dataStore = context.applicationContext.pdaDataStore
+class UserPreferencesRepository(
+    context: Context,
+    private val dataStore: DataStore<Preferences> = context.applicationContext.pdaDataStore
+) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private object Keys {

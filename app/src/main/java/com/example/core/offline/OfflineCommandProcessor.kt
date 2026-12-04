@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import com.example.core.focus.FocusModeManager
 import com.example.core.messaging.OfflineMessageQueueManager
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.MemoryCategory
 import com.example.data.local.entity.MemoryEntity
@@ -131,8 +133,11 @@ object OfflineCapabilityInspector {
 
         val stat = StatFs(Environment.getDataDirectory().path)
         val availableStorageMb = (stat.availableBytes / (1024L * 1024L)).coerceAtLeast(0L)
-        val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "arm64-v8a" }
-        val isArm64 = primaryAbi.contains("arm64", ignoreCase = true) || primaryAbi.contains("x86_64", ignoreCase = true)
+        val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
+        val primaryAbi = abis.firstOrNull().orEmpty().ifBlank { "arm64-v8a" }
+        val isArm64 = abis.isEmpty() || abis.any {
+            it.contains("arm64", ignoreCase = true) || it.contains("x86_64", ignoreCase = true)
+        }
 
         val candidates = listOf(
             LocalAiModelOption(
@@ -204,8 +209,22 @@ class OfflineCommandProcessor(
     private val aiMemoryRepo: AiAndMemoryRepository,
     private val preferencesRepo: UserPreferencesRepository,
     private val queueManager: OfflineMessageQueueManager? = null,
-    private val focusModeManager: FocusModeManager? = null
+    private val focusModeManager: FocusModeManager? = null,
+    private val securityCenterManager: SecurityCenterManager? = null
 ) {
+
+    private fun isScopeUnlocked(scope: SecurityScope): Boolean =
+        securityCenterManager?.isScopeUnlockedInSession(scope) == true
+
+    private fun lockedScopeMessage(scope: SecurityScope, actionLabel: String): String {
+        val codeName = if (scope == SecurityScope.CODE_A) "Code A" else "Code B"
+        val sec = securityCenterManager
+        return when {
+            sec == null -> "$codeName (Owner Security) is locked: Security Center unavailable before $actionLabel."
+            sec.isScopeConfigured(scope) -> "$codeName is locked. Unlock $codeName in Owner Security Center before $actionLabel."
+            else -> "$codeName is not configured yet. Configure and unlock $codeName in Owner Security Center before $actionLabel."
+        }
+    }
 
     suspend fun process(rawInput: String): OfflineCommandResult {
         val text = rawInput.trim()
@@ -218,12 +237,18 @@ class OfflineCommandProcessor(
         if (lower.contains("enable offline mode") || lower == "offline mode on" || lower == "go offline" ||
             lower.contains("offline chalu") || lower.contains("offline on") || lower.contains("آف لائن موڈ آن")
         ) {
+            if (!isScopeUnlocked(SecurityScope.CODE_B)) {
+                return OfflineCommandResult(true, "Code B Required", lockedScopeMessage(SecurityScope.CODE_B, "enabling Offline Mode"), "SETTINGS")
+            }
             preferencesRepo.updateOfflineModeEnabled(true)
             return OfflineCommandResult(true, "Offline Mode Enabled", "PDA is now in dedicated Offline Mode. External AI & API requests are paused.", "SETTINGS")
         }
         if (lower.contains("disable offline mode") || lower == "offline mode off" || lower == "go online" ||
             lower.contains("offline band") || lower.contains("offline off") || lower.contains("آف لائن موڈ بند")
         ) {
+            if (!isScopeUnlocked(SecurityScope.CODE_B)) {
+                return OfflineCommandResult(true, "Code B Required", lockedScopeMessage(SecurityScope.CODE_B, "disabling Offline Mode"), "SETTINGS")
+            }
             preferencesRepo.updateOfflineModeEnabled(false)
             return OfflineCommandResult(true, "Offline Mode Disabled", "External requests are permitted again (subject to Privacy Center rules).", "SETTINGS")
         }
@@ -392,6 +417,14 @@ class OfflineCommandProcessor(
             lower.startsWith("save memory ") || lower.startsWith("save memory:") ||
             lower.startsWith("yaad rakho ") || lower.startsWith("yaad rakhna ") || lower.startsWith("یاد رکھو ")
         ) {
+            if (!isScopeUnlocked(SecurityScope.CODE_A)) {
+                return OfflineCommandResult(
+                    true,
+                    "Code A Required",
+                    lockedScopeMessage(SecurityScope.CODE_A, "saving personal memories"),
+                    "MEMORY"
+                )
+            }
             val prefs = preferencesRepo.preferencesFlow.first()
             if (!prefs.memoryEnabled) {
                 return OfflineCommandResult(
@@ -434,6 +467,14 @@ class OfflineCommandProcessor(
         if (lower.contains("what do you remember") || lower.contains("show memory") || lower.contains("my memories") ||
             lower.contains("tumhe kya yaad") || lower.contains("meri yaad") || lower.contains("میری یادیں") || lower.contains("تمہیں کیا یاد")
         ) {
+            if (!isScopeUnlocked(SecurityScope.CODE_A)) {
+                return OfflineCommandResult(
+                    true,
+                    "Code A Required",
+                    lockedScopeMessage(SecurityScope.CODE_A, "reading personal memories"),
+                    "MEMORY"
+                )
+            }
             val prefs = preferencesRepo.preferencesFlow.first()
             if (!prefs.memoryEnabled) {
                 return OfflineCommandResult(
@@ -545,7 +586,7 @@ class OfflineCommandProcessor(
         val notes = productivityRepo.notes.first().filter {
             it.title.contains(q, true) || it.content.contains(q, true)
         }
-        val memories = if (prefs.memoryEnabled) {
+        val memories = if (prefs.memoryEnabled && isScopeUnlocked(SecurityScope.CODE_A)) {
             aiMemoryRepo.getApprovedMemories().filter {
                 (!it.isSensitive || prefs.privacyCategories.shareSensitiveMemories) &&
                     (it.title.contains(q, true) || it.content.contains(q, true))
@@ -563,7 +604,15 @@ class OfflineCommandProcessor(
         memories.take(4).forEach { lines += "• [Memory] ${it.title}: ${it.content.take(60)}" }
         docs.take(4).forEach { lines += "• [Document] ${it.title} (${it.pageCount}p)" }
         pages.take(3).forEach { lines += "• [Page] ${it.title}" }
-        return if (lines.isEmpty()) "No local records matched \"$q\"." else lines.joinToString("\n")
+        return if (lines.isEmpty()) {
+            if (prefs.memoryEnabled && !isScopeUnlocked(SecurityScope.CODE_A)) {
+                "No unlocked local records found. (Personal memories require Owner Code A.)"
+            } else {
+                "No matching local records found."
+            }
+        } else {
+            lines.joinToString("\n")
+        }
     }
 
     companion object {

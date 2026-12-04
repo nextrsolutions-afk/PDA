@@ -114,6 +114,7 @@ fun GlobalSearchScreen(
         prodState.notes,
         prodState.plannerEvents,
         settingsState.memories,
+        settingsState.isCodeAUnlocked,
         assistantState.conversations,
         matchedMessages,
         settingsState.knowledgeDocs,
@@ -178,7 +179,7 @@ fun GlobalSearchScreen(
                     )
                 }
             }
-            if (selectedCategory == GlobalSearchCategory.ALL || selectedCategory == GlobalSearchCategory.MEMORIES) {
+            if (settingsState.isCodeAUnlocked && (selectedCategory == GlobalSearchCategory.ALL || selectedCategory == GlobalSearchCategory.MEMORIES)) {
                 settingsState.memories.filter {
                     it.title.contains(q, ignoreCase = true) ||
                         it.content.contains(q, ignoreCase = true)
@@ -314,8 +315,13 @@ fun GlobalSearchScreen(
                 PdaCard {
                     PdaSectionHeader(title = "Workspace Index")
                     Spacer(modifier = Modifier.height(PdaSpacing.xs))
+                    val memorySummary = if (settingsState.isCodeAUnlocked) {
+                        "${settingsState.memories.size} memories"
+                    } else {
+                        "memories locked (Code A)"
+                    }
                     Text(
-                        text = "${prodState.tasks.size} tasks • ${prodState.notes.size} notes • ${prodState.plannerEvents.size} events • ${settingsState.memories.size} memories • ${assistantState.conversations.size} conversations • ${settingsState.knowledgeDocs.size} documents • ${lifeState.projects.size} projects",
+                        text = "${prodState.tasks.size} tasks • ${prodState.notes.size} notes • ${prodState.plannerEvents.size} events • $memorySummary • ${assistantState.conversations.size} conversations • ${settingsState.knowledgeDocs.size} documents • ${lifeState.projects.size} projects",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

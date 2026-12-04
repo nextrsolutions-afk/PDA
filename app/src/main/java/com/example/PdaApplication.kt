@@ -95,7 +95,8 @@ class PdaAppContainer(context: Context) {
             aiMemoryRepo = aiAndMemoryRepository,
             preferencesRepo = preferencesRepository,
             queueManager = offlineMessageQueueManager,
-            focusModeManager = focusModeManager
+            focusModeManager = focusModeManager,
+            securityCenterManager = securityCenterManager
         )
     }
 

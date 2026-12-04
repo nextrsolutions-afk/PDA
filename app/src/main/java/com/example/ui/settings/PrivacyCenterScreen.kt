@@ -294,7 +294,7 @@ fun PrivacyCenterScreen(
                 })
                 Spacer(modifier = Modifier.height(PdaSpacing.xs))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val codeALocked = securityCenterManager?.isScopeUnlockedInSession(SecurityScope.CODE_A) == false
+                    val codeALocked = securityCenterManager?.isScopeUnlockedInSession(SecurityScope.CODE_A) != true
                     PdaSecondaryButton(
                         label = "Export Memories",
                         onClick = {

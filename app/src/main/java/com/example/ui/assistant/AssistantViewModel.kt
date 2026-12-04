@@ -551,6 +551,12 @@ class AssistantViewModel(
     }
 
     fun toggleOfflineMode(enabled: Boolean) {
+        val scm = securityCenterManager
+        if (scm == null || !scm.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+            _statusBanner.value = "Locked: Unlock Owner Code B in Security Center before changing Offline Mode."
+            return
+        }
+        scm.touchActiveSessions()
         viewModelScope.launch { preferencesRepo.updateOfflineModeEnabled(enabled) }
     }
 
@@ -575,7 +581,8 @@ class AssistantViewModel(
     ) {
         val crypto = keystoreCrypto ?: return
         if (name.isBlank() || modelName.isBlank()) return
-        if (securityCenterManager != null && !securityCenterManager.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+        val scm = securityCenterManager
+        if (scm == null || !scm.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
             _providerKeyPrompt.value = null
             _statusBanner.value = "Protected by Code B: unlock API Management in Security Center before saving API credentials."
             return
@@ -768,6 +775,12 @@ class AssistantViewModel(
     // --- Memory Suggestions ---
 
     fun approveSuggestedMemory(memory: MemoryEntity) {
+        val scm = securityCenterManager
+        if (scm == null || !scm.isScopeUnlockedInSession(SecurityScope.CODE_A)) {
+            _statusBanner.value = "Locked: Unlock Owner Code A in Security Center before saving personal memories."
+            return
+        }
+        scm.touchActiveSessions()
         viewModelScope.launch {
             aiMemoryRepo.saveMemory(memory.copy(userApproved = true))
             _statusBanner.value = "Saved to Personal Memory."
@@ -775,6 +788,12 @@ class AssistantViewModel(
     }
 
     fun dismissSuggestedMemory(memoryId: Long) {
+        val scm = securityCenterManager
+        if (scm == null || !scm.isScopeUnlockedInSession(SecurityScope.CODE_A)) {
+            _statusBanner.value = "Locked: Unlock Owner Code A in Security Center before modifying personal memories."
+            return
+        }
+        scm.touchActiveSessions()
         viewModelScope.launch {
             aiMemoryRepo.deleteMemory(memoryId)
         }
@@ -1124,6 +1143,7 @@ class AssistantViewModel(
             _generationState.value is GenerationUiState.Streaming
         ) return
 
+        securityCenterManager?.touchActiveSessions()
         activeGenerationJob = viewModelScope.launch {
             _lastFailedPrompt.value = null
             _generationState.value = GenerationUiState.Loading
@@ -1541,6 +1561,7 @@ class AssistantViewModel(
     fun approveToolAction(messageId: Long) {
         val pending = _pendingTools.value[messageId] ?: return
         if (pending.isResolved) return
+        securityCenterManager?.touchActiveSessions()
         viewModelScope.launch {
             val prefs = preferencesRepo.preferencesFlow.first()
             val outcomes = toolRegistry.executeBatchProposals(
@@ -1888,7 +1909,12 @@ class AssistantViewModel(
         prefs: UserPreferences,
         temporary: Boolean
     ) {
-        if (temporary || !prefs.memoryEnabled || !prefs.memoryAutoSuggest || !prefs.privacyCategories.shareMemoriesWithAi) {
+        if (temporary ||
+            !prefs.memoryEnabled ||
+            !prefs.memoryAutoSuggest ||
+            !prefs.privacyCategories.shareMemoriesWithAi ||
+            securityCenterManager?.isScopeUnlockedInSession(SecurityScope.CODE_A) != true
+        ) {
             return
         }
         val clean = prompt.trim()
@@ -1925,7 +1951,8 @@ class AssistantViewModel(
         temporary: Boolean,
         userQuery: String = ""
     ): String {
-        val memoriesText = if (!temporary && prefs.memoryEnabled && prefs.privacyCategories.shareMemoriesWithAi) {
+        val codeAUnlocked = securityCenterManager?.isScopeUnlockedInSession(SecurityScope.CODE_A) == true
+        val memoriesText = if (!temporary && prefs.memoryEnabled && prefs.privacyCategories.shareMemoriesWithAi && codeAUnlocked) {
             val memories = aiMemoryRepo.getApprovedMemories().filter { mem ->
                 (!mem.isSensitive || prefs.privacyCategories.shareSensitiveMemories) &&
                     !com.example.core.security.SecurityCenterManager.containsSensitiveSecurityMaterial(mem.content)

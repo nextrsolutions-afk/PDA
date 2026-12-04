@@ -12,6 +12,7 @@ import com.example.data.local.entity.ChatMessageEntity
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 enum class ExportFormat(
     val label: String,
@@ -332,7 +333,7 @@ object ConversationExporter {
             append("xref\n0 ${objects.size + 1}\n")
             append("0000000000 65535 f \n")
             offsets.forEach { offset ->
-                append(String.format("%010d 00000 n \n", offset))
+                append(String.format(Locale.US, "%010d 00000 n \n", offset))
             }
             append("trailer\n<< /Size ${objects.size + 1} /Root 1 0 R >>\nstartxref\n$xrefStart\n%%EOF\n")
         }

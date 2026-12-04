@@ -286,6 +286,12 @@ object KnowledgeDocumentExtractor {
     }.getOrDefault(emptyList())
 
     private fun decodeDownscaledBitmap(context: Context, uri: Uri): Bitmap? {
+        val header = ByteArray(16)
+        val headerRead = context.contentResolver.openInputStream(uri)?.use { stream ->
+            stream.read(header)
+        } ?: 0
+        if (!hasValidImageSignature(header, headerRead)) return null
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
@@ -304,6 +310,33 @@ object KnowledgeDocumentExtractor {
         return context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, opts)
         }
+    }
+
+    private fun hasValidImageSignature(header: ByteArray, length: Int): Boolean {
+        if (length < 6) return false
+        val isPng = length >= 8 &&
+            header[0] == 0x89.toByte() && header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() && header[3] == 0x47.toByte() &&
+            header[4] == 0x0D.toByte() && header[5] == 0x0A.toByte() &&
+            header[6] == 0x1A.toByte() && header[7] == 0x0A.toByte()
+        if (isPng) return true
+        val isJpeg = header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()
+        if (isJpeg) return true
+        val isGif = header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == '8'.code.toByte()
+        if (isGif) return true
+        val isWebp = length >= 12 &&
+            header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() &&
+            header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        if (isWebp) return true
+        val isBmp = header[0] == 'B'.code.toByte() && header[1] == 'M'.code.toByte()
+        if (isBmp) return true
+        val isHeifOrAvif = length >= 8 &&
+            header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+        return isHeifOrAvif
     }
 
     private fun applyExifRotationIfNeeded(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {

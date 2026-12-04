@@ -540,6 +540,20 @@ class AgentToolRegistry(
     }
 
     private suspend fun execSaveMemory(params: Map<String, String>): ToolExecutionResult {
+        val sec = securityCenterManager
+        if (sec == null || !sec.isScopeUnlockedInSession(SecurityScope.CODE_A)) {
+            return ToolExecutionResult(
+                false,
+                when {
+                    sec == null -> "Code A (Personal Identity & Memory) is locked: Security Center unavailable."
+                    sec.isScopeConfigured(SecurityScope.CODE_A) ->
+                        "Code A (Personal Identity & Memory) is locked. Unlock Code A in Security Center first."
+                    else ->
+                        "Code A (Personal Identity & Memory) is not configured yet. Configure Code A in Security Center first."
+                },
+                verified = false
+            )
+        }
         val title = params["title"].orEmpty().trim()
         val content = params["content"].orEmpty().trim()
         if (title.isEmpty() || content.isEmpty()) {
@@ -723,13 +737,15 @@ class AgentToolRegistry(
 
     private suspend fun execSetOfflineMode(params: Map<String, String>): ToolExecutionResult {
         val sec = securityCenterManager
-        if (sec != null && !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+        if (sec == null || !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
             return ToolExecutionResult(
                 false,
-                if (sec.isScopeConfigured(SecurityScope.CODE_B)) {
-                    "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before toggling Offline Mode."
-                } else {
-                    "Code B (Sensitive Operations Access) is not configured yet. Configure Code B in Security Center before toggling Offline Mode via AI."
+                when {
+                    sec == null -> "Code B (Sensitive Operations Access) is locked: Security Center unavailable before toggling Offline Mode."
+                    sec.isScopeConfigured(SecurityScope.CODE_B) ->
+                        "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before toggling Offline Mode."
+                    else ->
+                        "Code B (Sensitive Operations Access) is not configured yet. Configure Code B in Security Center before toggling Offline Mode via AI."
                 },
                 verified = false
             )
@@ -745,7 +761,7 @@ class AgentToolRegistry(
 
     private fun isSensitiveSettingKey(setting: String): Boolean {
         val key = setting.trim().lowercase()
-        return key in setOf("default_provider", "provider", "ai_provider", "privacy_mode", "offline_mode", "lockdown")
+        return key in setOf("default_provider", "provider", "ai_provider", "privacy_mode", "offline_mode", "lockdown", "memory")
     }
 
     suspend fun previewSettingChange(settingRaw: String, valueRaw: String): ToolExecutionResult {
@@ -801,13 +817,15 @@ class AgentToolRegistry(
         }
 
         val sec = securityCenterManager
-        if (isSensitiveSettingKey(setting) && sec != null && !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+        if (isSensitiveSettingKey(setting) && (sec == null || !sec.isScopeUnlockedInSession(SecurityScope.CODE_B))) {
             return ToolExecutionResult(
                 false,
-                if (sec.isScopeConfigured(SecurityScope.CODE_B)) {
-                    "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before changing '$setting'."
-                } else {
-                    "Code B is not configured yet. Configure Code B in Security Center before changing '$setting'."
+                when {
+                    sec == null -> "Code B (Sensitive Operations Access) is locked: Security Center unavailable before changing '$setting'."
+                    sec.isScopeConfigured(SecurityScope.CODE_B) ->
+                        "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before changing '$setting'."
+                    else ->
+                        "Code B is not configured yet. Configure Code B in Security Center before changing '$setting'."
                 },
                 verified = false
             )
@@ -894,7 +912,7 @@ class AgentToolRegistry(
     }
 
     private suspend fun verifySettingReadback(params: Map<String, String>): Boolean {
-        val repo = preferencesRepo ?: return true
+        val repo = preferencesRepo ?: return false
         val setting = normalizeSettingKey(params["setting"].orEmpty())
         val value = params["value"].orEmpty().trim()
         val prefs = repo.preferencesFlow.first()
@@ -974,13 +992,15 @@ class AgentToolRegistry(
 
     private fun execConfigureProviderPrompt(params: Map<String, String>): ToolExecutionResult {
         val sec = securityCenterManager
-        if (sec != null && !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
+        if (sec == null || !sec.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
             return ToolExecutionResult(
                 success = false,
-                message = if (sec.isScopeConfigured(SecurityScope.CODE_B)) {
-                    "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before configuring AI provider credentials."
-                } else {
-                    "Code B (Sensitive Operations Access) is not configured yet. Create Code B in Security Center before configuring AI provider keys."
+                message = when {
+                    sec == null -> "Code B (Sensitive Operations Access) is locked: Security Center unavailable before configuring AI provider credentials."
+                    sec.isScopeConfigured(SecurityScope.CODE_B) ->
+                        "Code B (Sensitive Operations Access) is locked. Unlock Code B in Security Center or API Management before configuring AI provider credentials."
+                    else ->
+                        "Code B (Sensitive Operations Access) is not configured yet. Create Code B in Security Center before configuring AI provider keys."
                 },
                 verified = false
             )
@@ -1086,6 +1106,20 @@ class AgentToolRegistry(
     }
 
     private suspend fun execSearchMemories(params: Map<String, String>): ToolExecutionResult {
+        val sec = securityCenterManager
+        if (sec == null || !sec.isScopeUnlockedInSession(SecurityScope.CODE_A)) {
+            return ToolExecutionResult(
+                false,
+                when {
+                    sec == null -> "Code A (Personal Identity & Memory) is locked: Security Center unavailable."
+                    sec.isScopeConfigured(SecurityScope.CODE_A) ->
+                        "Code A (Personal Identity & Memory) is locked. Unlock Code A in Security Center first."
+                    else ->
+                        "Code A (Personal Identity & Memory) is not configured yet. Configure Code A in Security Center first."
+                },
+                verified = false
+            )
+        }
         val query = params["query"].orEmpty().trim().lowercase()
         val prefs = preferencesRepo?.preferencesFlow?.first()
         val allowSensitive = prefs?.privacyCategories?.shareSensitiveMemories == true

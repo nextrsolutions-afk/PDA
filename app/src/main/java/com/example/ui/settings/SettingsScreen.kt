@@ -662,12 +662,28 @@ fun SettingsScreen(
                         PdaPrimaryButton(
                             label = "Export JSON",
                             icon = Icons.Rounded.Upload,
-                            onClick = { exportLauncher.launch("pda_backup.json") }
+                            onClick = {
+                                if (!viewModel.canExportFullBackup()) {
+                                    viewModel.setBackupMessage(
+                                        "Locked: Unlock both Owner Code A and Code B in Security Center before exporting a full backup."
+                                    )
+                                } else {
+                                    exportLauncher.launch("pda_backup.json")
+                                }
+                            }
                         )
                         PdaSecondaryButton(
                             label = "Restore JSON",
                             icon = Icons.Rounded.Download,
-                            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }
+                            onClick = {
+                                if (!viewModel.canExportFullBackup()) {
+                                    viewModel.setBackupMessage(
+                                        "Locked: Unlock both Owner Code A and Code B in Security Center before restoring a full backup."
+                                    )
+                                } else {
+                                    importLauncher.launch(arrayOf("application/json", "*/*"))
+                                }
+                            }
                         )
                         if (driveConnected) {
                             PdaSecondaryButton(

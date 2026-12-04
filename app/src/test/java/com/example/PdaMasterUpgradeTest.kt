@@ -23,6 +23,8 @@ import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.notifications.ReminderScheduler
 import com.example.core.offline.OfflineCommandProcessor
 import com.example.core.security.KeystoreCryptoManager
+import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityScope
 import com.example.core.sharing.ConversationExporter
 import com.example.core.sharing.ExportFormat
 import com.example.core.voice.VoiceController
@@ -82,6 +84,7 @@ class PdaMasterUpgradeTest {
     private lateinit var aiRepo: AiAndMemoryRepository
     private lateinit var prefsRepo: UserPreferencesRepository
     private lateinit var keystore: KeystoreCryptoManager
+    private lateinit var securityCenter: SecurityCenterManager
     private lateinit var toolRegistry: AgentToolRegistry
 
     @Before
@@ -95,6 +98,17 @@ class PdaMasterUpgradeTest {
         aiRepo = AiAndMemoryRepository(db.aiAndMemoryDao())
         prefsRepo = UserPreferencesRepository(context)
         keystore = KeystoreCryptoManager(context)
+        listOf(
+            "pda_sec_code_a_pbkdf2",
+            "pda_sec_code_b_pbkdf2",
+            "pda_sec_recovery_pbkdf2",
+            "pda_sec_code_a_lock_until",
+            "pda_sec_code_b_lock_until",
+            "pda_sec_code_a_fails",
+            "pda_sec_code_b_fails"
+        ).forEach { keystore.clearSecret(it) }
+        securityCenter = SecurityCenterManager(context, keystore)
+        securityCenter.setOrChangeCode(SecurityScope.CODE_A, "1122")
         val fakeSearch = object : SearchProvider {
             override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
                 SearchOutcome.Unavailable("Disabled in test")
@@ -106,7 +120,8 @@ class PdaMasterUpgradeTest {
             searchProvider = fakeSearch,
             deviceManager = DeviceIntegrationManager(context),
             reminderScheduler = ReminderScheduler(context),
-            preferencesRepo = prefsRepo
+            preferencesRepo = prefsRepo,
+            securityCenterManager = securityCenter
         )
     }
 
@@ -599,7 +614,12 @@ class PdaMasterUpgradeTest {
             assertEquals("f2", uploaded.id)
 
             // Offline command processor: remember + sensitive block + schedule query
-            val processor = OfflineCommandProcessor(prodRepo, aiRepo, prefsRepo)
+            val processor = OfflineCommandProcessor(
+                productivityRepo = prodRepo,
+                aiMemoryRepo = aiRepo,
+                preferencesRepo = prefsRepo,
+                securityCenterManager = securityCenter
+            )
             val memOk = processor.process("Remember that my dentist is Dr. Ahmed")
             assertTrue(memOk.handled)
             assertTrue(aiRepo.getApprovedMemories().any { it.content.contains("Dr. Ahmed") })

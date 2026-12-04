@@ -20,6 +20,7 @@ import com.example.core.integrations.OAuthCredentialBundle
 import com.example.core.knowledge.KnowledgeDocumentExtractor
 import com.example.core.security.KeystoreCryptoManager
 import com.example.core.security.SecurityCenterManager
+import com.example.core.security.SecurityCenterSnapshot
 import com.example.core.security.SecurityScope
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -81,7 +82,8 @@ data class KnowledgeSettingsUiState(
     val hasGoogleCseCredentials: Boolean = false,
     val backupMessage: String? = null,
     val conversations: List<ConversationEntity> = emptyList(),
-    val localStorageLabel: String = "Calculating..."
+    val localStorageLabel: String = "Calculating...",
+    val isCodeAUnlocked: Boolean = false
 )
 
 class KnowledgeAndSettingsViewModel(
@@ -161,19 +163,27 @@ class KnowledgeAndSettingsViewModel(
         )
     }
 
+    private val securitySnapshotFlow = securityCenterManager?.snapshot
+        ?: MutableStateFlow(SecurityCenterSnapshot())
+
     val uiState: StateFlow<KnowledgeSettingsUiState> = combine(
         baseData,
         _researchState,
         _keyVersion,
         _backupMessage,
         docAiFlow,
-        integrationFlow
+        integrationFlow,
+        securitySnapshotFlow
     ) { array ->
         val base = array[0] as BaseData
         val resState = array[1] as ResearchUiState
         val backupMsg = array[3] as String?
         val docAi = array[4] as DocAiBundle
         val integ = array[5] as IntegrationBundle
+        val secSnap = array[6] as SecurityCenterSnapshot
+        val codeAUnlocked = secSnap.codeAConfigured &&
+            secSnap.codeASessionUnlocked &&
+            (securityCenterManager?.isScopeUnlockedInSession(SecurityScope.CODE_A) == true)
         KnowledgeSettingsUiState(
             preferences = base.prefs,
             memories = base.memories,
@@ -198,7 +208,8 @@ class KnowledgeAndSettingsViewModel(
                 keystoreCrypto.hasSecret(KeystoreCryptoManager.SLOT_GOOGLE_CSE_CX),
             backupMessage = backupMsg,
             conversations = integ.conversations,
-            localStorageLabel = integ.localStorageLabel
+            localStorageLabel = integ.localStorageLabel,
+            isCodeAUnlocked = codeAUnlocked
         )
     }.stateIn(
         scope = viewModelScope,
@@ -214,6 +225,7 @@ class KnowledgeAndSettingsViewModel(
         category: MemoryCategory,
         isSensitive: Boolean = false
     ) {
+        if (!requireCodeAUnlocked("saving personal memories")) return
         if (title.isBlank() || content.isBlank()) return
         viewModelScope.launch {
             aiMemoryRepo.saveMemory(
@@ -230,10 +242,12 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun deleteMemory(id: Long) {
+        if (!requireCodeAUnlocked("deleting personal memories")) return
         viewModelScope.launch { aiMemoryRepo.deleteMemory(id) }
     }
 
     fun approveMemory(memory: MemoryEntity) {
+        if (!requireCodeAUnlocked("approving personal memories")) return
         viewModelScope.launch {
             aiMemoryRepo.saveMemory(memory.copy(userApproved = true))
         }
@@ -543,6 +557,12 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun uploadPdaBackupToDrive(integration: ExternalIntegrationEntity) {
+        if (!canExportFullBackup()) {
+            val msg = "Locked: Unlock both Owner Code A and Code B in Security Center before uploading a full backup."
+            _backupMessage.value = msg
+            _integrationMessage.value = msg
+            return
+        }
         val svc = externalConnector ?: return
         viewModelScope.launch {
             _driveLoading.value = true
@@ -567,6 +587,12 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun restorePdaBackupFromDrive(integration: ExternalIntegrationEntity, file: DriveFileEntry) {
+        if (!canExportFullBackup()) {
+            val msg = "Locked: Unlock both Owner Code A and Code B in Security Center before restoring a full backup."
+            _backupMessage.value = msg
+            _integrationMessage.value = msg
+            return
+        }
         val svc = externalConnector ?: return
         viewModelScope.launch {
             _driveLoading.value = true
@@ -589,6 +615,10 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun backupToConnectedDrive() {
+        if (!canExportFullBackup()) {
+            _backupMessage.value = "Locked: Unlock both Owner Code A and Code B in Security Center before backing up to Drive."
+            return
+        }
         val drive = uiState.value.integrations.firstOrNull {
             it.integrationType == IntegrationKind.GOOGLE_DRIVE.name && it.isConnected
         }
@@ -724,11 +754,31 @@ class KnowledgeAndSettingsViewModel(
         viewModelScope.launch { preferencesRepo.updateVoiceCommandRoutingEnabled(enabled) }
     }
 
+    private fun requireCodeAUnlocked(actionLabel: String): Boolean {
+        val scm = securityCenterManager ?: run {
+            _backupMessage.value = "Locked: Unlock Owner Code A in Security Center before $actionLabel."
+            return false
+        }
+        if (!scm.isScopeUnlockedInSession(SecurityScope.CODE_A)) {
+            _backupMessage.value = "Locked: Unlock Owner Code A in Security Center before $actionLabel."
+            return false
+        }
+        return true
+    }
+
     private fun requireCodeBUnlocked(
         actionLabel: String,
         targetIntegrationBanner: Boolean = false
     ): Boolean {
-        val scm = securityCenterManager ?: return true
+        val scm = securityCenterManager ?: run {
+            val message = "Locked: Unlock Owner Code B in Security Center before $actionLabel."
+            if (targetIntegrationBanner) {
+                _integrationMessage.value = message
+            } else {
+                _backupMessage.value = message
+            }
+            return false
+        }
         if (!scm.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
             val message = "Locked: Unlock Owner Code B in Security Center before $actionLabel."
             if (targetIntegrationBanner) {
@@ -763,15 +813,17 @@ class KnowledgeAndSettingsViewModel(
     }
 
     fun updateMemoryEnabled(enabled: Boolean) {
+        if (!requireCodeBUnlocked("changing persistent memory settings")) return
         viewModelScope.launch { preferencesRepo.updateMemoryEnabled(enabled) }
     }
 
     fun updatePrivacySettings(autoSuggest: Boolean, saveHistory: Boolean) {
+        if (!requireCodeBUnlocked("changing privacy settings")) return
         viewModelScope.launch { preferencesRepo.updatePrivacySettings(autoSuggest, saveHistory) }
     }
 
     fun clearAllMemories() {
-        if (!requireCodeBUnlocked("clearing all memories")) return
+        if (!requireCodeAUnlocked("clearing all memories")) return
         viewModelScope.launch {
             aiMemoryRepo.clearMemories()
             _backupMessage.value = "Cleared all stored personal memories."
@@ -863,10 +915,26 @@ class KnowledgeAndSettingsViewModel(
         }
     }
 
-    suspend fun exportBackupJson(): String = backupRepo.exportBackupJson()
+    fun canExportFullBackup(): Boolean {
+        val scm = securityCenterManager ?: return false
+        return scm.isScopeUnlockedInSession(SecurityScope.CODE_A) &&
+            scm.isScopeUnlockedInSession(SecurityScope.CODE_B)
+    }
+
+    suspend fun exportBackupJson(): String {
+        if (!canExportFullBackup()) {
+            val msg = "Locked: Unlock both Owner Code A and Code B in Security Center before exporting a full backup."
+            _backupMessage.value = msg
+            throw SecurityException(msg)
+        }
+        return backupRepo.exportBackupJson()
+    }
 
     fun restoreFromJson(rawJson: String) {
-        if (!requireCodeBUnlocked("restoring a backup")) return
+        if (!canExportFullBackup()) {
+            _backupMessage.value = "Locked: Unlock both Owner Code A and Code B in Security Center before restoring a full backup."
+            return
+        }
         viewModelScope.launch {
             val result = backupRepo.restoreFromJson(rawJson)
             _backupMessage.value = result.fold(

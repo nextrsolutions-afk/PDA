@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -188,17 +189,24 @@ class DeviceIntegrationManager(private val context: Context) {
     }
 
     fun openDeviceSettings(settingType: String): Result<String> {
+        val useNotificationSettings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         val action = when (settingType.lowercase()) {
             "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
-            "notifications" -> Settings.ACTION_APP_NOTIFICATION_SETTINGS
+            "notifications" -> if (useNotificationSettings) {
+                Settings.ACTION_APP_NOTIFICATION_SETTINGS
+            } else {
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            }
             "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
             "date", "time" -> Settings.ACTION_DATE_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
         val intent = Intent(action).apply {
-            if (action == Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
+            if (useNotificationSettings && action == Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else if (action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                data = Uri.fromParts("package", context.packageName, null)
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
