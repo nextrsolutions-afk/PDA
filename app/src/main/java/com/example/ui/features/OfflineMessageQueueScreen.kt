@@ -255,7 +255,13 @@ fun OfflineMessageQueueScreen(
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
                                         Icon(Icons.Rounded.Send, contentDescription = null)
-                                        Text(" Dispatch Now")
+                                        Text(
+                                            if (statusEnum == QueuedMessageStatus.DELIVERY_UNCERTAIN || statusEnum == QueuedMessageStatus.FAILED) {
+                                                " Retry Send"
+                                            } else {
+                                                " Dispatch Now"
+                                            }
+                                        )
                                     }
                                 }
                                 IconButton(
@@ -342,6 +348,8 @@ private fun statusColorsFor(status: QueuedMessageStatus) = when (status) {
         LocalPdaColors.current.successContainer to LocalPdaColors.current.success
     QueuedMessageStatus.FAILED, QueuedMessageStatus.EXPIRED ->
         MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.error
+    QueuedMessageStatus.DELIVERY_UNCERTAIN ->
+        LocalPdaColors.current.warningContainer to MaterialTheme.colorScheme.error
     QueuedMessageStatus.WAITING_FOR_APPROVAL, QueuedMessageStatus.WAITING_FOR_AUTHENTICATION, QueuedMessageStatus.WAITING_FOR_INTERNET ->
         LocalPdaColors.current.warningContainer to MaterialTheme.colorScheme.onSurface
     QueuedMessageStatus.PROCESSING, QueuedMessageStatus.PENDING, QueuedMessageStatus.SCHEDULED ->

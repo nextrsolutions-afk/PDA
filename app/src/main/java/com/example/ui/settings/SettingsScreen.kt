@@ -141,7 +141,30 @@ fun SettingsScreen(
         if (uri != null) {
             scope.launch {
                 runCatching {
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    val maxBytes = com.example.data.repository.BackupRepository.MAX_BACKUP_JSON_BYTES
+                    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                            if (idx >= 0 && !c.isNull(idx) && c.getLong(idx) > maxBytes) {
+                                error("Backup file exceeds maximum safe size (${maxBytes / (1024L * 1024L)} MB).")
+                            }
+                        }
+                    }
+                    val raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0L
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                error("Backup file exceeds maximum safe size (${maxBytes / (1024L * 1024L)} MB).")
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }
                     if (raw.isNullOrBlank()) {
                         viewModel.setBackupMessage("Selected file was empty.")
                     } else {

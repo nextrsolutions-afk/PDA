@@ -56,6 +56,7 @@ class KeystoreCryptoManager(context: Context) {
     }
 
     fun saveSecret(slot: String, plaintext: String): Boolean {
+        if (slot.isBlank()) return false
         if (plaintext.isBlank()) {
             clearSecret(slot)
             return true
@@ -63,9 +64,10 @@ class KeystoreCryptoManager(context: Context) {
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+            cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))
             val iv = cipher.iv
-            val encrypted = cipher.doFinal(plaintext.trim().toByteArray(Charsets.UTF_8))
-            val combined = Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)
+            val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            val combined = "$FORMAT_V2_PREFIX${Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)}"
             prefs.edit().putString(slot, combined).commit()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to encrypt secret for slot=$slot", e)
@@ -77,12 +79,17 @@ class KeystoreCryptoManager(context: Context) {
         if (slot.isBlank()) return null
         val encoded = prefs.getString(slot, null) ?: return null
         return try {
-            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+            val isV2 = encoded.startsWith(FORMAT_V2_PREFIX)
+            val payload = if (isV2) encoded.removePrefix(FORMAT_V2_PREFIX) else encoded
+            val bytes = Base64.decode(payload, Base64.NO_WRAP)
             if (bytes.size <= GCM_IV_LENGTH) return null
             val iv = bytes.copyOfRange(0, GCM_IV_LENGTH)
             val cipherText = bytes.copyOfRange(GCM_IV_LENGTH, bytes.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(128, iv))
+            if (isV2) {
+                cipher.updateAAD(slot.toByteArray(Charsets.UTF_8))
+            }
             String(cipher.doFinal(cipherText), Charsets.UTF_8)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to decrypt secret for slot=$slot", e)
@@ -109,6 +116,7 @@ class KeystoreCryptoManager(context: Context) {
         private const val KEY_ALIAS = "pda_local_secrets_aes_key"
         private const val PREFS_NAME = "pda_encrypted_secrets"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val FORMAT_V2_PREFIX = "v2:"
         private const val GCM_IV_LENGTH = 12
         private val robolectricFallbackKeys = ConcurrentHashMap<String, SecretKey>()
 

@@ -50,7 +50,13 @@ class LifeModulesRepository(private val dao: LifeModulesDao) {
     suspend fun deleteSavingsGoal(id: Long) = dao.deleteSavingsGoalById(id)
 
     // Learning
-    suspend fun saveSubject(subject: LearningSubjectEntity): Long = dao.insertSubject(subject)
+    suspend fun saveSubject(subject: LearningSubjectEntity): Long =
+        if (subject.id > 0L && dao.getSubjectById(subject.id) != null) {
+            dao.updateSubject(subject)
+            subject.id
+        } else {
+            dao.insertSubject(subject)
+        }
     suspend fun deleteSubject(id: Long) = dao.deleteSubjectById(id)
     suspend fun addLearningSession(session: LearningSessionEntity): Long = dao.insertSession(session)
     suspend fun deleteLearningSession(id: Long) = dao.deleteSessionById(id)
@@ -64,7 +70,15 @@ class LifeModulesRepository(private val dao: LifeModulesDao) {
     suspend fun deletePracticeItem(id: Long) = dao.deletePracticeItemById(id)
 
     // Projects
-    suspend fun saveProject(project: ProjectEntity): Long = dao.insertProject(project)
+    suspend fun getProjectById(id: Long): ProjectEntity? = dao.getProjectById(id)
+
+    suspend fun saveProject(project: ProjectEntity): Long =
+        if (project.id > 0L && dao.getProjectById(project.id) != null) {
+            dao.updateProject(project)
+            project.id
+        } else {
+            dao.insertProject(project)
+        }
     suspend fun updateProject(project: ProjectEntity) = dao.updateProject(project)
     suspend fun deleteProject(id: Long) = dao.deleteProjectById(id)
     suspend fun addProjectMilestone(projectId: Long, title: String) {

@@ -54,8 +54,17 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     // Personal Memory (strictly separate from chat history)
     suspend fun getApprovedMemories(): List<MemoryEntity> = dao.getApprovedMemoriesSync()
 
-    suspend fun saveMemory(memory: MemoryEntity): Long =
-        dao.insertMemory(memory.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun getMemoryById(id: Long): MemoryEntity? = dao.getMemoryById(id)
+
+    suspend fun saveMemory(memory: MemoryEntity): Long {
+        val updated = memory.copy(updatedAtMillis = System.currentTimeMillis())
+        return if (memory.id > 0L && dao.getMemoryById(memory.id) != null) {
+            dao.updateMemory(updated)
+            memory.id
+        } else {
+            dao.insertMemory(updated)
+        }
+    }
 
     suspend fun deleteMemory(id: Long) = dao.deleteMemoryById(id)
 
@@ -318,7 +327,13 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     // Automation Rules & Logs
     suspend fun getAutomationRulesSync(): List<AutomationRuleEntity> = dao.getAutomationRulesSync()
     suspend fun getAutomationRuleById(id: Long): AutomationRuleEntity? = dao.getAutomationRuleById(id)
-    suspend fun saveAutomationRule(rule: AutomationRuleEntity): Long = dao.insertAutomationRule(rule)
+    suspend fun saveAutomationRule(rule: AutomationRuleEntity): Long =
+        if (rule.id > 0L && dao.getAutomationRuleById(rule.id) != null) {
+            dao.updateAutomationRule(rule)
+            rule.id
+        } else {
+            dao.insertAutomationRule(rule)
+        }
     suspend fun updateAutomationRule(rule: AutomationRuleEntity) = dao.updateAutomationRule(rule)
     suspend fun deleteAutomationRule(id: Long) = dao.deleteAutomationRuleById(id)
     suspend fun disableAllAutomationRules() = dao.disableAllAutomationRules()
@@ -374,8 +389,25 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     suspend fun getDynamicPagesSync(): List<DynamicPageEntity> = dao.getDynamicPagesSync()
     suspend fun getDynamicPageById(id: Long): DynamicPageEntity? = dao.getDynamicPageById(id)
     suspend fun getDynamicPageBySlug(slug: String): DynamicPageEntity? = dao.getDynamicPageBySlug(slug)
-    suspend fun saveDynamicPage(page: DynamicPageEntity): Long =
-        dao.insertDynamicPage(page.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun saveDynamicPage(page: DynamicPageEntity): Long {
+        val now = System.currentTimeMillis()
+        if (page.id > 0L && dao.getDynamicPageById(page.id) != null) {
+            dao.updateDynamicPage(page.copy(updatedAtMillis = now))
+            return page.id
+        }
+        val existingBySlug = dao.getDynamicPageBySlug(page.slug)
+        if (existingBySlug != null) {
+            dao.updateDynamicPage(
+                page.copy(
+                    id = existingBySlug.id,
+                    createdAtMillis = existingBySlug.createdAtMillis,
+                    updatedAtMillis = now
+                )
+            )
+            return existingBySlug.id
+        }
+        return dao.insertDynamicPage(page.copy(updatedAtMillis = now))
+    }
     suspend fun updateDynamicPage(page: DynamicPageEntity) =
         dao.updateDynamicPage(page.copy(updatedAtMillis = System.currentTimeMillis()))
     suspend fun deleteDynamicPage(id: Long) = dao.deleteDynamicPageById(id)

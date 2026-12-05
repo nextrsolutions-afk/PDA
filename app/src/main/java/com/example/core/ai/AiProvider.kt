@@ -2,7 +2,9 @@ package com.example.core.ai
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import android.content.Context
 import android.util.Log
+import com.example.core.offline.OfflineCapabilityInspector
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.entity.AiAuthMethod
 import com.example.data.local.entity.AiProviderConfigEntity
@@ -615,14 +617,15 @@ class AiRouter(
     private val localInferenceGateway: LocalInferenceGateway? = null,
     private val adapters: List<AiProviderAdapter> = buildList {
         add(firebaseAdapter)
-        add(GeminiRestAdapter())
-        add(OpenAiCompatibleAdapter())
-        add(AnthropicClaudeAdapter())
-        add(CustomRestAdapter())
+        add(GeminiRestAdapter(PdaHttpClients.sharedClient))
+        add(OpenAiCompatibleAdapter(PdaHttpClients.sharedClient))
+        add(AnthropicClaudeAdapter(PdaHttpClients.sharedClient))
+        add(CustomRestAdapter(PdaHttpClients.sharedClient))
         if (localInferenceGateway != null) {
             add(LocalLlmAiAdapter(localInferenceGateway))
         }
-    }
+    },
+    private val appContext: Context? = null
 ) : AiProvider {
 
     override val providerName: String = "PDA Multi-AI Router"
@@ -671,11 +674,13 @@ class AiRouter(
         }
         cloudRemaining.forEach { ordered[it.id] = it }
 
-        // 4. Local LLM as final fallback only when enabled AND a compatible model is installed
+        // 4. Local LLM as final fallback only when enabled AND a compatible verified/trusted model is installed
         val localReady = prefs.localAiEnabled && (localInferenceGateway?.isReadyForFallback() == true)
+        val offlineOrBlocked = !prefs.isExternalAiPermitted() ||
+            (appContext != null && !OfflineCapabilityInspector.isInternetAvailable(appContext))
         val configuredLocal = allProviders.filter { it.providerType == AiProviderKind.LOCAL_LLM.name }
-        val baseList = if (!prefs.isExternalAiPermitted()) {
-            // In offline / Local Private mode, exclude all cloud providers and allow only Local LLM if ready
+        val baseList = if (offlineOrBlocked) {
+            // In offline / no-network / Local Private mode, exclude all cloud providers
             emptyList()
         } else {
             ordered.values.toList()
@@ -702,17 +707,28 @@ class AiRouter(
         return (baseList + localNode).distinctBy { it.id }
     }
 
+    suspend fun hasLocalFallbackReady(): Boolean {
+        val prefs = preferencesRepo.preferencesFlow.first()
+        return prefs.localAiEnabled && (localInferenceGateway?.isReadyForFallback() == true)
+    }
+
     suspend fun getActiveProviderLabel(
         taskKind: AiTaskKind = AiTaskKind.CHAT,
         preferredProviderId: Long? = null
     ): String {
         val prefs = preferencesRepo.preferencesFlow.first()
         val chain = resolveProviderChain(taskKind, preferredProviderId)
-        if (!prefs.isExternalAiPermitted()) {
+        val offlineOrBlocked = !prefs.isExternalAiPermitted() ||
+            (appContext != null && !OfflineCapabilityInspector.isInternetAvailable(appContext))
+        if (offlineOrBlocked) {
             val local = chain.firstOrNull { it.providerType == AiProviderKind.LOCAL_LLM.name }
             if (local != null) return "${local.name} (${local.modelName})"
-            return if (prefs.offlineModeEnabled) "Offline System (External AI Paused)"
-            else "Local Private Mode (AI Off)"
+            return if (prefs.offlineModeEnabled || !prefs.isExternalAiPermitted()) {
+                if (prefs.offlineModeEnabled) "Offline System (External AI Paused)"
+                else "Local Private Mode (AI Off)"
+            } else {
+                "Offline System (No Internet)"
+            }
         }
         val p = chain.firstOrNull() ?: return "No Enabled AI Provider"
         return "${p.name} (${p.modelName})"

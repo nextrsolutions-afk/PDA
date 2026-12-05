@@ -135,17 +135,28 @@ class ReminderScheduler(private val context: Context) {
         fun computeDelayMillis(triggerAtMillis: Long, nowMillis: Long): Long =
             (triggerAtMillis - nowMillis).coerceAtLeast(0L)
 
-        fun computeNextRecurrenceMillis(triggerAtMillis: Long, recurrence: RecurrenceType): Long? =
-            when (recurrence) {
+        fun computeNextRecurrenceMillis(
+            triggerAtMillis: Long,
+            recurrence: RecurrenceType,
+            anchorTriggerAtMillis: Long = triggerAtMillis,
+            zone: ZoneId = ZoneId.systemDefault()
+        ): Long? {
+            if (recurrence == RecurrenceType.NONE) return null
+            val currentZoned = Instant.ofEpochMilli(triggerAtMillis).atZone(zone)
+            val effectiveAnchor = anchorTriggerAtMillis.takeIf { it > 0L } ?: triggerAtMillis
+            val anchorZoned = Instant.ofEpochMilli(effectiveAnchor).atZone(zone)
+            return when (recurrence) {
                 RecurrenceType.NONE -> null
-                RecurrenceType.DAILY -> triggerAtMillis + TimeUnit.DAYS.toMillis(1)
-                RecurrenceType.WEEKLY -> triggerAtMillis + TimeUnit.DAYS.toMillis(7)
-                RecurrenceType.MONTHLY -> Instant.ofEpochMilli(triggerAtMillis)
-                    .atZone(ZoneId.systemDefault())
-                    .plusMonths(1)
-                    .toInstant()
-                    .toEpochMilli()
+                RecurrenceType.DAILY -> currentZoned.plusDays(1).toInstant().toEpochMilli()
+                RecurrenceType.WEEKLY -> currentZoned.plusWeeks(1).toInstant().toEpochMilli()
+                RecurrenceType.MONTHLY -> {
+                    val anchorDay = anchorZoned.dayOfMonth
+                    val nextMonth = currentZoned.plusMonths(1)
+                    val clampedDay = minOf(anchorDay, nextMonth.toLocalDate().lengthOfMonth())
+                    nextMonth.withDayOfMonth(clampedDay).toInstant().toEpochMilli()
+                }
             }
+        }
 
         private fun uniqueWorkName(id: Long) = "pda_reminder_$id"
         private fun workTag(id: Long) = "pda_reminder_tag_$id"
@@ -172,12 +183,28 @@ class ReminderWorker(
 
         val recurrence = runCatching { RecurrenceType.valueOf(reminder.recurrence) }
             .getOrDefault(RecurrenceType.NONE)
-        val nextTrigger = ReminderScheduler.computeNextRecurrenceMillis(reminder.triggerAtMillis, recurrence)
+        val anchor = reminder.anchorTriggerAtMillis.takeIf { it > 0L } ?: reminder.triggerAtMillis
+        var nextTrigger = ReminderScheduler.computeNextRecurrenceMillis(
+            triggerAtMillis = reminder.triggerAtMillis,
+            recurrence = recurrence,
+            anchorTriggerAtMillis = anchor
+        )
+        val now = System.currentTimeMillis()
+        var iterations = 0
+        while (nextTrigger != null && nextTrigger <= now && iterations < 366) {
+            nextTrigger = ReminderScheduler.computeNextRecurrenceMillis(
+                triggerAtMillis = nextTrigger,
+                recurrence = recurrence,
+                anchorTriggerAtMillis = anchor
+            )
+            iterations++
+        }
         if (nextTrigger != null) {
             val updated = reminder.copy(
                 triggerAtMillis = nextTrigger,
                 status = ReminderStatus.SCHEDULED.name,
-                snoozedUntilMillis = null
+                snoozedUntilMillis = null,
+                anchorTriggerAtMillis = anchor
             )
             dao.updateReminder(updated)
             ReminderScheduler(applicationContext).scheduleReminder(updated)
@@ -199,10 +226,12 @@ class ReminderActionReceiver : BroadcastReceiver() {
                 when (intent.action) {
                     ReminderNotificationHelper.ACTION_SNOOZE_15M -> {
                         val snoozeAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(15)
+                        val anchor = reminder.anchorTriggerAtMillis.takeIf { it > 0L } ?: reminder.triggerAtMillis
                         val updated = reminder.copy(
                             triggerAtMillis = snoozeAt,
                             snoozedUntilMillis = snoozeAt,
-                            status = ReminderStatus.SNOOZED.name
+                            status = ReminderStatus.SNOOZED.name,
+                            anchorTriggerAtMillis = anchor
                         )
                         dao.updateReminder(updated)
                         ReminderScheduler(context).scheduleReminder(updated)

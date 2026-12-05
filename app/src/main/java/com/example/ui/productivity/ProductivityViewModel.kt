@@ -138,6 +138,8 @@ class ProductivityViewModel(
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = if (id > 0L) repo.getTaskById(id) else null
             repo.saveTask(
                 TaskEntity(
                     id = id,
@@ -146,8 +148,12 @@ class ProductivityViewModel(
                     priority = priority.name,
                     category = category.ifBlank { "Personal" },
                     dueDateEpochDay = dueDateEpochDay,
+                    dueMinuteOfDay = existing?.dueMinuteOfDay,
                     recurrence = recurrence.name,
-                    projectId = projectId
+                    isCompleted = existing?.isCompleted ?: false,
+                    projectId = projectId ?: existing?.projectId,
+                    createdAtMillis = existing?.createdAtMillis ?: now,
+                    updatedAtMillis = now
                 )
             )
         }
@@ -184,6 +190,9 @@ class ProductivityViewModel(
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = if (id > 0L) repo.getGoalById(id) else null
+            val clamped = progressPercent.coerceIn(0, 100)
             repo.saveGoal(
                 GoalEntity(
                     id = id,
@@ -191,8 +200,10 @@ class ProductivityViewModel(
                     description = description.trim(),
                     category = category.ifBlank { "Personal" },
                     targetDateEpochDay = targetDateEpochDay,
-                    progressPercent = progressPercent.coerceIn(0, 100),
-                    isCompleted = progressPercent >= 100
+                    progressPercent = clamped,
+                    isCompleted = clamped >= 100,
+                    progressNotes = existing?.progressNotes.orEmpty(),
+                    createdAtMillis = existing?.createdAtMillis ?: now
                 )
             )
         }
@@ -355,6 +366,8 @@ class ProductivityViewModel(
     ) {
         if (title.isBlank() && content.isBlank()) return
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = if (id > 0L) repo.getNoteById(id) else null
             repo.saveNote(
                 NoteEntity(
                     id = id,
@@ -362,8 +375,11 @@ class ProductivityViewModel(
                     content = content.trim(),
                     category = category.ifBlank { "General" },
                     isPinned = isPinned,
+                    isArchived = existing?.isArchived ?: false,
                     attachmentUri = attachmentUri.orEmpty(),
-                    attachmentLabel = attachmentLabel
+                    attachmentLabel = attachmentLabel,
+                    createdAtMillis = existing?.createdAtMillis ?: now,
+                    updatedAtMillis = now
                 )
             )
         }

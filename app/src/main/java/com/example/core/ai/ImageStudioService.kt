@@ -70,7 +70,7 @@ class ImageStudioService(
     private val keystoreCrypto: KeystoreCryptoManager
 ) {
     private val appContext = context.applicationContext
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = PdaHttpClients.sharedClient.newBuilder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()

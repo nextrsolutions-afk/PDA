@@ -228,14 +228,18 @@ class KnowledgeAndSettingsViewModel(
         if (!requireCodeAUnlocked("saving personal memories")) return
         if (title.isBlank() || content.isBlank()) return
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = if (id > 0L) aiMemoryRepo.getMemoryById(id) else null
             aiMemoryRepo.saveMemory(
                 MemoryEntity(
                     id = id,
                     title = title.trim(),
                     content = content.trim(),
                     category = category.name,
-                    userApproved = true,
-                    isSensitive = isSensitive
+                    userApproved = existing?.userApproved ?: true,
+                    isSensitive = isSensitive,
+                    createdAtMillis = existing?.createdAtMillis ?: now,
+                    updatedAtMillis = now
                 )
             )
         }
@@ -317,7 +321,7 @@ class KnowledgeAndSettingsViewModel(
                 )
                 _docAiText.value = reply
                 if (question.startsWith("Provide a concise bulleted summary")) {
-                    aiMemoryRepo.saveKnowledgeDocument(doc.copy(summaryText = reply.take(500)))
+                    aiMemoryRepo.updateKnowledgeDocument(doc.copy(summaryText = reply.take(500)))
                 }
             } catch (e: Exception) {
                 _docAiError.value = e.localizedMessage ?: "Failed to analyze document."

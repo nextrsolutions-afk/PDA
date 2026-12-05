@@ -334,6 +334,22 @@ fun OfflineSystemScreen(
                     },
                     switchTestTag = "local_ai_toggle_switch"
                 )
+                PdaSwitchRow(
+                    title = "Allow Unverified Local Models",
+                    subtitle = "When OFF, only models with matching publisher SHA-256 run automatically. Turn ON only if you trust a manually imported/downloaded model.",
+                    checked = prefs.allowUnverifiedLocalAi,
+                    onCheckedChange = { allowed ->
+                        scope.launch {
+                            container.localLlmManager.setAllowUnverifiedLocalAi(allowed)
+                            modelActionMessage = if (allowed) {
+                                "Unverified local models allowed by owner."
+                            } else {
+                                "Strict SHA-256 verification required for local execution."
+                            }
+                        }
+                    },
+                    switchTestTag = "local_ai_allow_unverified_switch"
+                )
 
                 if (llmSnapshot.runtimeState == LocalLlmRuntimeState.DOWNLOADING) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -526,7 +542,8 @@ fun OfflineSystemScreen(
                         }
                         Text(spec.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            "Requires ${spec.minRamMb} MB RAM & ${spec.minStorageMb} MB free storage",
+                            "Requires ${spec.minRamMb} MB RAM & ${spec.minStorageMb} MB free storage" +
+                                if (spec.expectedSha256.isBlank()) " • Expected publisher SHA-256 not bundled (supply below or verify manually)" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

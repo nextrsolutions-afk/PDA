@@ -27,7 +27,15 @@ class ProductivityRepository(private val dao: ProductivityDao) {
     val reminders: Flow<List<ReminderEntity>> = dao.observeReminders()
 
     // Tasks
-    suspend fun saveTask(task: TaskEntity): Long = dao.insertTask(task)
+    suspend fun getTaskById(id: Long): TaskEntity? = dao.getTaskById(id)
+
+    suspend fun saveTask(task: TaskEntity): Long =
+        if (task.id > 0L && dao.getTaskById(task.id) != null) {
+            dao.updateTask(task)
+            task.id
+        } else {
+            dao.insertTask(task)
+        }
 
     suspend fun toggleTaskComplete(task: TaskEntity) {
         val nowCompleted = !task.isCompleted
@@ -74,7 +82,15 @@ class ProductivityRepository(private val dao: ProductivityDao) {
     suspend fun deleteSubtask(subtaskId: Long) = dao.deleteSubtaskById(subtaskId)
 
     // Goals
-    suspend fun saveGoal(goal: GoalEntity): Long = dao.insertGoal(goal)
+    suspend fun getGoalById(id: Long): GoalEntity? = dao.getGoalById(id)
+
+    suspend fun saveGoal(goal: GoalEntity): Long =
+        if (goal.id > 0L && dao.getGoalById(goal.id) != null) {
+            dao.updateGoal(goal)
+            goal.id
+        } else {
+            dao.insertGoal(goal)
+        }
 
     suspend fun updateGoalProgress(goal: GoalEntity, newPercent: Int, note: String = goal.progressNotes) {
         val clamped = newPercent.coerceIn(0, 100)
@@ -101,7 +117,13 @@ class ProductivityRepository(private val dao: ProductivityDao) {
     suspend fun deleteGoalMilestone(id: Long) = dao.deleteGoalMilestoneById(id)
 
     // Habits
-    suspend fun saveHabit(habit: HabitEntity): Long = dao.insertHabit(habit)
+    suspend fun saveHabit(habit: HabitEntity): Long =
+        if (habit.id > 0L && dao.getHabitById(habit.id) != null) {
+            dao.updateHabit(habit)
+            habit.id
+        } else {
+            dao.insertHabit(habit)
+        }
 
     suspend fun deleteHabit(habit: HabitEntity) = dao.deleteHabit(habit)
 
@@ -119,8 +141,17 @@ class ProductivityRepository(private val dao: ProductivityDao) {
     suspend fun deletePlannerEvent(eventId: Long) = dao.deletePlannerEventById(eventId)
 
     // Notes
-    suspend fun saveNote(note: NoteEntity): Long =
-        dao.insertNote(note.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun getNoteById(id: Long): NoteEntity? = dao.getNoteById(id)
+
+    suspend fun saveNote(note: NoteEntity): Long {
+        val updated = note.copy(updatedAtMillis = System.currentTimeMillis())
+        return if (note.id > 0L && dao.getNoteById(note.id) != null) {
+            dao.updateNote(updated)
+            note.id
+        } else {
+            dao.insertNote(updated)
+        }
+    }
 
     suspend fun toggleNotePin(note: NoteEntity) =
         dao.updateNote(note.copy(isPinned = !note.isPinned, updatedAtMillis = System.currentTimeMillis()))
@@ -131,17 +162,31 @@ class ProductivityRepository(private val dao: ProductivityDao) {
     suspend fun deleteNote(noteId: Long) = dao.deleteNoteById(noteId)
 
     // Reminders
-    suspend fun saveReminder(reminder: ReminderEntity): Long = dao.insertReminder(reminder)
+    suspend fun saveReminder(reminder: ReminderEntity): Long {
+        val normalized = if (reminder.anchorTriggerAtMillis <= 0L) {
+            reminder.copy(anchorTriggerAtMillis = reminder.triggerAtMillis)
+        } else {
+            reminder
+        }
+        return if (normalized.id > 0L && dao.getReminderById(normalized.id) != null) {
+            dao.updateReminder(normalized)
+            normalized.id
+        } else {
+            dao.insertReminder(normalized)
+        }
+    }
 
     suspend fun getReminderById(id: Long): ReminderEntity? = dao.getReminderById(id)
 
     suspend fun updateReminderStatus(id: Long, status: ReminderStatus, snoozedUntilMillis: Long? = null) {
         val current = dao.getReminderById(id) ?: return
+        val anchor = current.anchorTriggerAtMillis.takeIf { it > 0L } ?: current.triggerAtMillis
         dao.updateReminder(
             current.copy(
                 status = status.name,
                 triggerAtMillis = snoozedUntilMillis ?: current.triggerAtMillis,
-                snoozedUntilMillis = snoozedUntilMillis
+                snoozedUntilMillis = snoozedUntilMillis,
+                anchorTriggerAtMillis = anchor
             )
         )
     }

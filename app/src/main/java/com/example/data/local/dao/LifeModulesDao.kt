@@ -63,6 +63,9 @@ interface LifeModulesDao {
     @Query("SELECT * FROM learning_subjects")
     suspend fun getAllSubjectsSync(): List<LearningSubjectEntity>
 
+    @Query("SELECT * FROM learning_subjects WHERE id = :id LIMIT 1")
+    suspend fun getSubjectById(id: Long): LearningSubjectEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSubject(subject: LearningSubjectEntity): Long
 
@@ -90,6 +93,9 @@ interface LifeModulesDao {
 
     @Query("SELECT * FROM projects")
     suspend fun getAllProjectsSync(): List<ProjectEntity>
+
+    @Query("SELECT * FROM projects WHERE id = :id LIMIT 1")
+    suspend fun getProjectById(id: Long): ProjectEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProject(project: ProjectEntity): Long

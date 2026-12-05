@@ -320,6 +320,7 @@ class LifeModulesViewModel(
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
+            val existing = if (id > 0L) lifeRepo.getProjectById(id) else null
             lifeRepo.saveProject(
                 ProjectEntity(
                     id = id,
@@ -327,7 +328,8 @@ class LifeModulesViewModel(
                     description = description.trim(),
                     status = status.name,
                     deadlineEpochDay = deadlineEpochDay,
-                    notes = notes.trim()
+                    notes = notes.trim(),
+                    createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis()
                 )
             )
         }

@@ -26,6 +26,9 @@ interface ProductivityDao {
     @Query("SELECT * FROM tasks")
     suspend fun getAllTasksSync(): List<TaskEntity>
 
+    @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
+    suspend fun getTaskById(id: Long): TaskEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: TaskEntity): Long
 
@@ -64,6 +67,9 @@ interface ProductivityDao {
     @Query("SELECT * FROM goals")
     suspend fun getAllGoalsSync(): List<GoalEntity>
 
+    @Query("SELECT * FROM goals WHERE id = :id LIMIT 1")
+    suspend fun getGoalById(id: Long): GoalEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGoal(goal: GoalEntity): Long
 
@@ -95,8 +101,14 @@ interface ProductivityDao {
     @Query("SELECT * FROM habits")
     suspend fun getAllHabitsSync(): List<HabitEntity>
 
+    @Query("SELECT * FROM habits WHERE id = :id LIMIT 1")
+    suspend fun getHabitById(id: Long): HabitEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHabit(habit: HabitEntity): Long
+
+    @Update
+    suspend fun updateHabit(habit: HabitEntity)
 
     @Delete
     suspend fun deleteHabit(habit: HabitEntity)
@@ -135,6 +147,9 @@ interface ProductivityDao {
 
     @Query("SELECT * FROM notes")
     suspend fun getAllNotesSync(): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE id = :id LIMIT 1")
+    suspend fun getNoteById(id: Long): NoteEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity): Long

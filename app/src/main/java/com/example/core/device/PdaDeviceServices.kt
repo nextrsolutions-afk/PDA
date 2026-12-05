@@ -364,21 +364,15 @@ class PdaScreenCaptureService : Service() {
                         } else {
                             summary = "RGBA_8888 frame ${w}x${h} captured without pixel plane"
                         }
-                        ScreenCaptureBus.update(
-                            active = true,
-                            message = "Screen frame ready (${w}x${h}) — Tap Stop to release",
+                        completeSingleShotCapture(
+                            message = "Screen frame ready (${w}x${h})",
                             frameSummary = summary,
                             capturedFilePath = savedPath.ifBlank { null }
                         )
                     } catch (e: Exception) {
-                        ScreenCaptureBus.update(
-                            active = true,
-                            message = "Capture frame error: ${e.localizedMessage ?: "unable to decode"}",
-                            frameSummary = null
-                        )
+                        tearDown("Capture frame error: ${e.localizedMessage ?: "unable to decode"}")
                     } finally {
                         img.close()
-                        r.setOnImageAvailableListener(null, null)
                     }
                 }
             }, mainHandler)
@@ -392,7 +386,7 @@ class PdaScreenCaptureService : Service() {
                 null,
                 mainHandler
             )
-            ScreenCaptureBus.update(true, "MediaProjection active (${width}x${height})")
+            ScreenCaptureBus.update(true, "MediaProjection capturing single frame (${width}x${height})")
         }.onFailure {
             tearDown(it.localizedMessage ?: "Screen capture failed")
         }
@@ -415,10 +409,26 @@ class PdaScreenCaptureService : Service() {
         runCatching { proj?.stop() }
     }
 
+    private fun completeSingleShotCapture(
+        message: String,
+        frameSummary: String?,
+        capturedFilePath: String?
+    ) {
+        if (!isTearingDown.compareAndSet(false, true)) return
+        releaseResourcesOnly()
+        ScreenCaptureBus.update(
+            active = false,
+            message = message,
+            frameSummary = frameSummary,
+            capturedFilePath = capturedFilePath
+        )
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     private fun tearDown(message: String) {
         if (!isTearingDown.compareAndSet(false, true)) return
         releaseResourcesOnly()
-        ScreenCaptureBus.clearCapturedFrame()
         ScreenCaptureBus.update(false, message)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -427,7 +437,6 @@ class PdaScreenCaptureService : Service() {
     override fun onDestroy() {
         isTearingDown.set(true)
         releaseResourcesOnly()
-        ScreenCaptureBus.clearCapturedFrame()
         if (ScreenCaptureBus.isCapturing.value) {
             ScreenCaptureBus.update(false, "Stopped")
         }

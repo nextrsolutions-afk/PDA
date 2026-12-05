@@ -166,5 +166,6 @@ data class ReminderEntity(
     val recurrence: String = RecurrenceType.NONE.name,
     val status: String = ReminderStatus.SCHEDULED.name,
     val snoozedUntilMillis: Long? = null,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val anchorTriggerAtMillis: Long = 0L
 )

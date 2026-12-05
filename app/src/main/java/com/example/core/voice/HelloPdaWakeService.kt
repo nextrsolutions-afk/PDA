@@ -130,11 +130,12 @@ class HelloPdaWakeService : Service() {
             preferredLocaleTag = prefs?.language?.localeTag ?: "en-US"
             preferOfflineSpeech = prefs?.offlineModeEnabled == true
             mainHandler.post {
+                if (!shouldKeepListening) return@post
                 HelloPdaBus.updateRunning(true, "Listening for \"Hey PDA\" / \"Hello PDA\" ($preferredLocaleTag)")
                 startRecognitionCycle()
             }
         }
-        return START_REDELIVER_INTENT
+        return START_NOT_STICKY
     }
 
     private var consecutiveErrors = 0
@@ -237,11 +238,12 @@ class HelloPdaWakeService : Service() {
         shouldKeepListening = false
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
+            runCatching { speechRecognizer?.cancel() }
             runCatching { speechRecognizer?.destroy() }
             speechRecognizer = null
         }
         HelloPdaBus.updateRunning(false, "Stopped")
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -249,6 +251,7 @@ class HelloPdaWakeService : Service() {
         shouldKeepListening = false
         mainHandler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
+        runCatching { speechRecognizer?.cancel() }
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
         HelloPdaBus.updateRunning(false, "Stopped")

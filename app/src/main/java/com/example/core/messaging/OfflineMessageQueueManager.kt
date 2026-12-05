@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.telephony.SmsManager
 import android.util.Base64
@@ -279,14 +280,39 @@ class OfflineMessageQueueManager(
         }
 
         val msg = aiMemoryRepo.getQueuedMessageById(messageId) ?: initial
+        if (msg.body.isBlank() || (channel != QueuedMessageChannel.TELEGRAM && msg.recipient.isBlank())) {
+            val invalidMsg = msg.copy(
+                status = QueuedMessageStatus.FAILED.name,
+                retryCount = msg.maxRetries,
+                externalMessageId = "",
+                lastError = "Recipient and message body must not be blank."
+            )
+            aiMemoryRepo.updateQueuedMessage(invalidMsg)
+            return QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Recipient and message body must not be blank.")
+        }
         val outcome = dispatchToChannel(msg, channel)
 
-        val nextRetries = if (outcome.status == QueuedMessageStatus.FAILED) msg.retryCount + 1 else msg.retryCount
+        val currentAfterDispatch = aiMemoryRepo.getQueuedMessageById(messageId) ?: msg
+        val alreadyTerminalByCallback = currentAfterDispatch.status == QueuedMessageStatus.SENT.name ||
+            currentAfterDispatch.status == QueuedMessageStatus.DELIVERED.name ||
+            currentAfterDispatch.status == QueuedMessageStatus.CANCELLED.name
+        if (alreadyTerminalByCallback) {
+            val resolvedStatus = runCatching { QueuedMessageStatus.valueOf(currentAfterDispatch.status) }
+                .getOrDefault(QueuedMessageStatus.SENT)
+            return QueueDispatchOutcome(resolvedStatus, outcome.message, currentAfterDispatch.externalMessageId)
+        }
+
+        val nextRetries = if (outcome.status == QueuedMessageStatus.FAILED) currentAfterDispatch.retryCount + 1 else currentAfterDispatch.retryCount
+        val nextExternalId = if (outcome.status == QueuedMessageStatus.FAILED) {
+            ""
+        } else {
+            outcome.externalId.ifBlank { currentAfterDispatch.externalMessageId }
+        }
         aiMemoryRepo.updateQueuedMessage(
-            msg.copy(
+            currentAfterDispatch.copy(
                 status = outcome.status.name,
                 retryCount = nextRetries,
-                externalMessageId = outcome.externalId.ifBlank { msg.externalMessageId },
+                externalMessageId = nextExternalId,
                 lastError = if (outcome.status == QueuedMessageStatus.SENT ||
                     outcome.status == QueuedMessageStatus.DELIVERED ||
                     outcome.status == QueuedMessageStatus.PROCESSING
@@ -296,19 +322,38 @@ class OfflineMessageQueueManager(
         aiMemoryRepo.logPrivacyAccess(
             category = "MESSAGE_QUEUE",
             actor = channel.label,
-            detail = "${outcome.status.label} to ${msg.recipient}: ${outcome.message}",
+            detail = "${outcome.status.label} to ${currentAfterDispatch.recipient}: ${outcome.message}",
             allowed = outcome.status != QueuedMessageStatus.FAILED && outcome.status != QueuedMessageStatus.WAITING_FOR_AUTHENTICATION
         )
         if (outcome.status != QueuedMessageStatus.PROCESSING) {
-            notifyOutcome(msg, outcome.status, outcome.message)
+            notifyOutcome(currentAfterDispatch, outcome.status, outcome.message)
         }
         return outcome
     }
 
-    suspend fun handleSmsSentCallback(queueId: Long, resultCode: Int) {
+    suspend fun handleSmsSentCallback(
+        queueId: Long,
+        resultCode: Int,
+        partIndex: Int = 0,
+        partCount: Int = 1
+    ) {
         val msg = aiMemoryRepo.getQueuedMessageById(queueId) ?: return
         if (msg.status == QueuedMessageStatus.DELIVERED.name || msg.status == QueuedMessageStatus.CANCELLED.name) return
+        val totalParts = partCount.coerceAtLeast(1)
+        val partKey = "sent_${msg.id}_${msg.idempotencyKey}"
         if (resultCode == Activity.RESULT_OK) {
+            if (totalParts > 1) {
+                val ackCount = recordPartAck(partKey, partIndex)
+                if (ackCount < totalParts) {
+                    aiMemoryRepo.updateQueuedMessage(
+                        msg.copy(
+                            lastError = "Carrier accepted SMS part $ackCount/$totalParts."
+                        )
+                    )
+                    return
+                }
+                clearPartAck(partKey)
+            }
             aiMemoryRepo.updateQueuedMessage(
                 msg.copy(
                     status = QueuedMessageStatus.SENT.name,
@@ -318,31 +363,45 @@ class OfflineMessageQueueManager(
             )
             notifyOutcome(msg, QueuedMessageStatus.SENT, "Carrier accepted SMS (awaiting delivery report).")
         } else {
+            clearPartAck(partKey)
             val errDetail = when (resultCode) {
                 SmsManager.RESULT_ERROR_NO_SERVICE -> "Carrier reports No Service."
                 SmsManager.RESULT_ERROR_RADIO_OFF -> "Cellular radio is off."
                 SmsManager.RESULT_ERROR_NULL_PDU -> "SMS PDU failure."
                 else -> "Carrier rejected SMS (code $resultCode)."
             }
+            val partNote = if (totalParts > 1) " (part ${partIndex + 1}/$totalParts)" else ""
             val nextRetries = msg.retryCount + 1
             val failed = msg.copy(
                 status = QueuedMessageStatus.FAILED.name,
                 retryCount = nextRetries,
                 externalMessageId = "",
-                lastError = errDetail
+                lastError = errDetail + partNote
             )
             aiMemoryRepo.updateQueuedMessage(failed)
             if (nextRetries < failed.maxRetries && failed.preApproved && !failed.requiresFinalConfirmation) {
                 scheduleProcessing(failed, extraDelayMillis = computeBackoffMillis(nextRetries))
             }
-            notifyOutcome(failed, QueuedMessageStatus.FAILED, errDetail)
+            notifyOutcome(failed, QueuedMessageStatus.FAILED, errDetail + partNote)
         }
     }
 
-    suspend fun handleSmsDeliveredCallback(queueId: Long, resultCode: Int) {
+    suspend fun handleSmsDeliveredCallback(
+        queueId: Long,
+        resultCode: Int,
+        partIndex: Int = 0,
+        partCount: Int = 1
+    ) {
         val msg = aiMemoryRepo.getQueuedMessageById(queueId) ?: return
         if (msg.status == QueuedMessageStatus.CANCELLED.name) return
+        val totalParts = partCount.coerceAtLeast(1)
+        val partKey = "deliv_${msg.id}_${msg.idempotencyKey}"
         if (resultCode == Activity.RESULT_OK) {
+            if (totalParts > 1) {
+                val ackCount = recordPartAck(partKey, partIndex)
+                if (ackCount < totalParts) return
+                clearPartAck(partKey)
+            }
             aiMemoryRepo.updateQueuedMessage(
                 msg.copy(
                     status = QueuedMessageStatus.DELIVERED.name,
@@ -352,12 +411,26 @@ class OfflineMessageQueueManager(
             )
             notifyOutcome(msg, QueuedMessageStatus.DELIVERED, "Carrier confirmed SMS delivered to recipient.")
         } else {
+            clearPartAck(partKey)
             aiMemoryRepo.updateQueuedMessage(
                 msg.copy(
                     lastError = "Carrier delivery confirmation failed (code $resultCode); message remains SENT."
                 )
             )
         }
+    }
+
+    private fun recordPartAck(key: String, partIndex: Int): Int = synchronized(partAckLock) {
+        val prefs = appContext.getSharedPreferences(PREFS_MULTIPART_SMS, Context.MODE_PRIVATE)
+        val updated = (prefs.getStringSet(key, emptySet()) ?: emptySet()).toMutableSet()
+        updated.add(partIndex.toString())
+        prefs.edit().putStringSet(key, updated).commit()
+        updated.size
+    }
+
+    private fun clearPartAck(key: String) = synchronized(partAckLock) {
+        val prefs = appContext.getSharedPreferences(PREFS_MULTIPART_SMS, Context.MODE_PRIVATE)
+        prefs.edit().remove(key).commit()
     }
 
     private suspend fun dispatchToChannel(
@@ -372,7 +445,10 @@ class OfflineMessageQueueManager(
         }
     }
 
-    private fun dispatchSms(msg: QueuedMessageEntity): QueueDispatchOutcome {
+    private suspend fun dispatchSms(msg: QueuedMessageEntity): QueueDispatchOutcome {
+        if (msg.recipient.isBlank() || msg.body.isBlank()) {
+            return QueueDispatchOutcome(QueuedMessageStatus.FAILED, "SMS recipient and body are required.")
+        }
         val hasSmsPerm = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.SEND_SMS
@@ -391,42 +467,57 @@ class OfflineMessageQueueManager(
                 SmsManager.getDefault()
             } ?: error("SmsManager unavailable on this device.")
 
-            val baseReqCode = (msg.id % 50_000L).toInt().coerceAtLeast(1)
-            val sentPi = PendingIntent.getBroadcast(
-                appContext,
-                baseReqCode,
-                Intent(appContext, SmsStatusReceiver::class.java).apply {
-                    action = SmsStatusReceiver.ACTION_SMS_SENT
+            val parts = smsManager.divideMessage(msg.body)
+            val partCount = parts.size.coerceAtLeast(1)
+            val baseReqCode = ((msg.id.toInt() and 0xFFFF) * 100).coerceAtLeast(100)
+
+            fun buildPartPendingIntent(action: String, partIdx: Int, reqOffset: Int): PendingIntent {
+                val intent = Intent(appContext, SmsStatusReceiver::class.java).apply {
+                    this.action = action
+                    data = Uri.parse("pda://sms/$action/${msg.id}/$partIdx")
                     putExtra(EXTRA_QUEUE_ID, msg.id)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val deliveredPi = PendingIntent.getBroadcast(
-                appContext,
-                baseReqCode + 100_000,
-                Intent(appContext, SmsStatusReceiver::class.java).apply {
-                    action = SmsStatusReceiver.ACTION_SMS_DELIVERED
-                    putExtra(EXTRA_QUEUE_ID, msg.id)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    putExtra(EXTRA_PART_INDEX, partIdx)
+                    putExtra(EXTRA_PART_COUNT, partCount)
+                }
+                return PendingIntent.getBroadcast(
+                    appContext,
+                    baseReqCode + reqOffset + partIdx,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            // Persist SMS handoff marker BEFORE invoking telephony IPC so crash mid-handoff cannot silently resend
+            val submittedId = "sms_submitted:${msg.idempotencyKey}"
+            aiMemoryRepo.updateQueuedMessage(
+                msg.copy(
+                    externalMessageId = submittedId,
+                    lastError = ""
+                )
             )
 
-            val parts = smsManager.divideMessage(msg.body)
-            if (parts.size > 1) {
-                val sentList = ArrayList<PendingIntent?>(parts.size).apply {
-                    repeat(parts.size) { idx -> add(if (idx == parts.lastIndex) sentPi else null) }
+            try {
+                if (partCount > 1) {
+                    val sentList = ArrayList<PendingIntent>(partCount)
+                    val deliveredList = ArrayList<PendingIntent>(partCount)
+                    for (idx in 0 until partCount) {
+                        sentList.add(buildPartPendingIntent(SmsStatusReceiver.ACTION_SMS_SENT, idx, 0))
+                        deliveredList.add(buildPartPendingIntent(SmsStatusReceiver.ACTION_SMS_DELIVERED, idx, 10_000_000))
+                    }
+                    smsManager.sendMultipartTextMessage(msg.recipient, null, parts, sentList, deliveredList)
+                } else {
+                    val sentPi = buildPartPendingIntent(SmsStatusReceiver.ACTION_SMS_SENT, 0, 0)
+                    val deliveredPi = buildPartPendingIntent(SmsStatusReceiver.ACTION_SMS_DELIVERED, 0, 10_000_000)
+                    smsManager.sendTextMessage(msg.recipient, null, msg.body, sentPi, deliveredPi)
                 }
-                val deliveredList = ArrayList<PendingIntent?>(parts.size).apply {
-                    repeat(parts.size) { idx -> add(if (idx == parts.lastIndex) deliveredPi else null) }
-                }
-                smsManager.sendMultipartTextMessage(msg.recipient, null, parts, sentList, deliveredList)
-            } else {
-                smsManager.sendTextMessage(msg.recipient, null, msg.body, sentPi, deliveredPi)
+            } catch (sendError: Throwable) {
+                aiMemoryRepo.updateQueuedMessage(msg.copy(externalMessageId = ""))
+                throw sendError
             }
             QueueDispatchOutcome(
                 status = QueuedMessageStatus.PROCESSING,
-                message = "Submitted SMS to carrier; awaiting sent & delivery callbacks.",
-                externalId = "sms_pending:${msg.idempotencyKey}"
+                message = "Submitted SMS ($partCount part${if (partCount == 1) "" else "s"}) to carrier; awaiting sent & delivery callbacks.",
+                externalId = submittedId
             )
         }.getOrElse { e ->
             QueueDispatchOutcome(QueuedMessageStatus.FAILED, e.localizedMessage ?: "SMS dispatch failed.")
@@ -434,6 +525,9 @@ class OfflineMessageQueueManager(
     }
 
     private suspend fun dispatchTelegram(msg: QueuedMessageEntity): QueueDispatchOutcome {
+        if (msg.body.isBlank()) {
+            return QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Telegram message body must not be blank.")
+        }
         val integrations = aiMemoryRepo.getExternalIntegrationsSync()
         val tg = integrations.firstOrNull {
             it.integrationType == IntegrationKind.TELEGRAM_BOT.name && it.enabled
@@ -475,11 +569,21 @@ class OfflineMessageQueueManager(
             } else if (code == 401 || code == 403) {
                 QueueDispatchOutcome(QueuedMessageStatus.WAITING_FOR_AUTHENTICATION, "Telegram Bot token unauthorized (HTTP $code).")
             } else {
-                QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Telegram HTTP $code: ${respBody.take(120)}")
+                QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Telegram HTTP $code: ${redactSecret(respBody.take(120), token)}")
             }
         }.getOrElse { e ->
-            QueueDispatchOutcome(QueuedMessageStatus.FAILED, e.localizedMessage ?: "Telegram send failed.")
+            QueueDispatchOutcome(QueuedMessageStatus.FAILED, redactSecret(e.localizedMessage, token, "Telegram send failed."))
         }
+    }
+
+    private fun redactSecret(text: String?, secret: String, fallback: String = ""): String {
+        val raw = text?.takeIf { it.isNotBlank() } ?: return fallback
+        var sanitized = raw
+        if (secret.isNotBlank()) {
+            sanitized = sanitized.replace(secret, "[REDACTED]")
+        }
+        sanitized = sanitized.replace(Regex("/bot[0-9A-Za-z:_-]+"), "/bot[REDACTED]")
+        return sanitized
     }
 
     private suspend fun dispatchWhatsAppCloud(msg: QueuedMessageEntity): QueueDispatchOutcome {
@@ -564,7 +668,12 @@ class OfflineMessageQueueManager(
                 return QueueDispatchOutcome(QueuedMessageStatus.FAILED, it.message ?: "Invalid Gmail API URL.")
             }
             val sendEndpoint = if (gmailBase.endsWith("/messages/send")) gmailBase else "$gmailBase/users/me/messages/send"
-            val mime = "To: ${msg.recipient}\r\nSubject: ${msg.subject.ifBlank { "PDA Message" }}\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\n\r\n${msg.body}"
+            val safeTo = sanitizeMimeHeaderValue(msg.recipient)
+            val safeSubject = sanitizeMimeHeaderValue(msg.subject).ifBlank { "PDA Message" }
+            if (safeTo.isBlank()) {
+                return QueueDispatchOutcome(QueuedMessageStatus.FAILED, "Email recipient is blank or invalid.")
+            }
+            val mime = "To: $safeTo\r\nSubject: $safeSubject\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\n\r\n${msg.body}"
             val raw = Base64.encodeToString(mime.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
             val payload = JsonObject(mapOf("raw" to JsonPrimitive(raw))).toString()
             return runCatching {
@@ -746,7 +855,14 @@ class OfflineMessageQueueManager(
 
     companion object {
         const val EXTRA_QUEUE_ID = "extra_queue_id"
+        const val EXTRA_PART_INDEX = "extra_sms_part_index"
+        const val EXTRA_PART_COUNT = "extra_sms_part_count"
         private const val TAG_QUEUE_WORK = "pda_offline_message_queue"
+        private const val PREFS_MULTIPART_SMS = "pda_sms_multipart_state"
+        private val partAckLock = Any()
+
+        fun sanitizeMimeHeaderValue(value: String): String =
+            value.replace("\r", "").replace("\n", "").trim()
 
         private val TERMINAL_OR_ACTIVE_STATUSES = setOf(
             QueuedMessageStatus.SENT.name,
@@ -769,7 +885,8 @@ class OfflineMessageQueueManager(
             QueuedMessageStatus.PENDING.name,
             QueuedMessageStatus.WAITING_FOR_INTERNET.name,
             QueuedMessageStatus.WAITING_FOR_AUTHENTICATION.name,
-            QueuedMessageStatus.FAILED.name
+            QueuedMessageStatus.FAILED.name,
+            QueuedMessageStatus.DELIVERY_UNCERTAIN.name
         )
 
         private fun workName(id: Long) = "pda_queued_msg_$id"
@@ -800,7 +917,15 @@ class OfflineMessageQueueManager(
             internetAvailable: Boolean
         ): QueuedMessageEntity {
             val channel = parseChannel(msg.channel)
-            if (msg.externalMessageId.isNotBlank() && !msg.externalMessageId.startsWith("sms_pending:")) {
+            if (msg.externalMessageId.startsWith("sms_submitted:") ||
+                msg.externalMessageId.startsWith("sms_pending:")
+            ) {
+                return msg.copy(
+                    status = QueuedMessageStatus.DELIVERY_UNCERTAIN.name,
+                    lastError = "Interrupted after SMS handoff to carrier; verify delivery manually before retrying to prevent duplicate SMS."
+                )
+            }
+            if (msg.externalMessageId.isNotBlank()) {
                 return msg.copy(
                     status = QueuedMessageStatus.SENT.name,
                     lastError = "Recovered sent record after process restart."

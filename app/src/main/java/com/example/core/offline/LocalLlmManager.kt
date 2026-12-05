@@ -103,9 +103,10 @@ class LocalLlmManager(
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inferenceDispatcher = Executors.newSingleThreadExecutor { runnable ->
+    private val inferenceExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "pda-litertlm-worker").apply { isDaemon = true }
-    }.asCoroutineDispatcher()
+    }
+    private val inferenceDispatcher = inferenceExecutor.asCoroutineDispatcher()
     private val runtimeMutex = Mutex()
     private val stateMutex = Mutex()
     private val httpClient = customHttpClient ?: OkHttpClient.Builder()
@@ -122,6 +123,7 @@ class LocalLlmManager(
 
     private var activeEngine: Engine? = null
     private var loadedModelPath: String? = null
+    private var loadedMaxTokens: Int = 0
     @Volatile
     private var activeConversation: Conversation? = null
     @Volatile
@@ -170,8 +172,10 @@ class LocalLlmManager(
         activeConversation = null
         activeEngine = null
         loadedModelPath = null
+        loadedMaxTokens = 0
         @Suppress("OPT_IN_USAGE")
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        runCatching { inferenceExecutor.shutdownNow() }
     }
 
     private suspend fun getSelectedModelOrFirst(): LocalModelEntity? {
@@ -237,6 +241,19 @@ class LocalLlmManager(
         }
     }
 
+    suspend fun setAllowUnverifiedLocalAi(allowed: Boolean) {
+        preferencesRepo.updateAllowUnverifiedLocalAi(allowed)
+        refreshStateFromDisk()
+    }
+
+    private fun isModelTrusted(model: LocalModelEntity, allowUnverified: Boolean): Boolean {
+        return when (model.status) {
+            "VERIFIED" -> true
+            "LOCAL_HASH_ONLY" -> allowUnverified
+            else -> false
+        }
+    }
+
     override suspend fun isReadyForFallback(): Boolean {
         val prefs = preferencesRepo.preferencesFlow.first()
         if (!prefs.localAiEnabled) return false
@@ -246,7 +263,8 @@ class LocalLlmManager(
         val f = File(selected.localFilePath)
         return f.exists() && f.length() > 0L &&
             selected.format.equals("LITERTLM", ignoreCase = true) &&
-            f.name.lowercase().endsWith(".litertlm")
+            f.name.lowercase().endsWith(".litertlm") &&
+            isModelTrusted(selected, prefs.allowUnverifiedLocalAi)
     }
 
     override suspend fun selectedModelLabel(): String {
@@ -287,6 +305,16 @@ class LocalLlmManager(
         val f = File(selected.localFilePath)
         if (!f.exists() || !f.name.lowercase().endsWith(".litertlm")) {
             return ProviderConnectivityResult(false, message = "Model file missing or unsupported format (${selected.fileName}).")
+        }
+        if (!isModelTrusted(selected, prefs.allowUnverifiedLocalAi)) {
+            return ProviderConnectivityResult(
+                false,
+                message = if (selected.status == "FAILED_CHECKSUM") {
+                    "Model failed SHA-256 verification and is blocked."
+                } else {
+                    "Model source is unverified (no publisher SHA-256). Supply expected SHA-256 or allow unverified local models first."
+                }
+            )
         }
         val started = System.currentTimeMillis()
         val res = generateText(
@@ -370,53 +398,71 @@ class LocalLlmManager(
         }
 
         val modelFile = File(selected.localFilePath)
-        if (!modelFile.exists() || !modelFile.name.lowercase().endsWith(".litertlm")) {
+        if (!modelFile.exists() || modelFile.length() <= 0L || !modelFile.name.lowercase().endsWith(".litertlm")) {
             throw IllegalStateException("Model file missing or not a .litertlm package (${selected.localFilePath}).")
+        }
+        if (!isModelTrusted(selected, prefs.allowUnverifiedLocalAi)) {
+            throw SecurityException(
+                if (selected.status == "FAILED_CHECKSUM") {
+                    "Selected local model failed SHA-256 verification and cannot be loaded."
+                } else {
+                    "Selected local model is unverified (status=${selected.status}). Supply expected SHA-256 or enable unverified local models in Offline System."
+                }
+            )
         }
 
         val promptText = buildConversationPrompt(history, userMessage)
-        var conversation: Conversation? = null
         val totalReply = StringBuilder()
         try {
             runtimeMutex.withLock {
-                if (!preferencesRepo.preferencesFlow.first().localAiEnabled) {
-                    throw CancellationException("Local AI was disabled before inference started.")
-                }
-                val engine = ensureEngineLoadedLocked(modelFile, selected.displayName, maxTokens)
-                _snapshot.update {
-                    it.copy(
-                        runtimeState = LocalLlmRuntimeState.GENERATING,
-                        activeModelName = selected.displayName,
-                        activeModelPath = modelFile.absolutePath,
-                        statusDetail = "Generating locally with ${selected.displayName}...",
-                        lastError = null
+                var conversation: Conversation? = null
+                try {
+                    if (!preferencesRepo.preferencesFlow.first().localAiEnabled) {
+                        throw CancellationException("Local AI was disabled before inference started.")
+                    }
+                    val engine = ensureEngineLoadedLocked(modelFile, selected.displayName, maxTokens)
+                    _snapshot.update {
+                        it.copy(
+                            runtimeState = LocalLlmRuntimeState.GENERATING,
+                            activeModelName = selected.displayName,
+                            activeModelPath = modelFile.absolutePath,
+                            statusDetail = "Generating locally with ${selected.displayName}...",
+                            lastError = null
+                        )
+                    }
+                    val convConfig = ConversationConfig(
+                        systemInstruction = Contents.of(systemInstructionText.ifBlank { "You are a concise, accurate offline assistant." }),
+                        samplerConfig = SamplerConfig(
+                            topK = 40,
+                            topP = 0.95,
+                            temperature = temperature.toDouble().coerceIn(0.05, 1.5),
+                            seed = 0
+                        )
                     )
-                }
-                val convConfig = ConversationConfig(
-                    systemInstruction = Contents.of(systemInstructionText.ifBlank { "You are a concise, accurate offline assistant." }),
-                    samplerConfig = SamplerConfig(
-                        topK = 40,
-                        topP = 0.95,
-                        temperature = temperature.toDouble().coerceIn(0.05, 1.5),
-                        seed = 0
-                    )
-                )
-                conversation = withContext(inferenceDispatcher) {
-                    engine.createConversation(convConfig)
-                }
-                activeConversation = conversation
-            }
+                    conversation = withContext(inferenceDispatcher) {
+                        engine.createConversation(convConfig)
+                    }
+                    activeConversation = conversation
 
-            val conv = conversation ?: throw IllegalStateException("Failed to create LiteRT-LM conversation.")
-            withContext(inferenceDispatcher) {
-                conv.sendMessageAsync(promptText)
-            }.collect { msg ->
-                val text = msg.contents.contents
-                    .filterIsInstance<Content.Text>()
-                    .joinToString("") { it.text }
-                if (text.isNotEmpty()) {
-                    totalReply.append(text)
-                    onPartialText(text)
+                    val conv = conversation ?: throw IllegalStateException("Failed to create LiteRT-LM conversation.")
+                    withContext(inferenceDispatcher) {
+                        conv.sendMessageAsync(promptText)
+                    }.collect { msg ->
+                        val text = msg.contents.contents
+                            .filterIsInstance<Content.Text>()
+                            .joinToString("") { it.text }
+                        if (text.isNotEmpty()) {
+                            totalReply.append(text)
+                            onPartialText(text)
+                        }
+                    }
+                } finally {
+                    activeConversation = null
+                    conversation?.let { conv ->
+                        withContext(inferenceDispatcher) {
+                            runCatching { conv.close() }
+                        }
+                    }
                 }
             }
             val stillEnabled = preferencesRepo.preferencesFlow.first().localAiEnabled
@@ -430,7 +476,7 @@ class LocalLlmManager(
                 throw IllegalStateException("Local LiteRT-LM model produced no output.")
             }
         } catch (ce: CancellationException) {
-            runCatching { conversation?.cancelProcess() }
+            runCatching { activeConversation?.cancelProcess() }
             throw ce
         } catch (t: Throwable) {
             val detail = "LiteRT-LM error: ${t.localizedMessage ?: t::class.java.simpleName}"
@@ -442,13 +488,6 @@ class LocalLlmManager(
                 )
             }
             throw IllegalStateException(detail, t)
-        } finally {
-            activeConversation = null
-            conversation?.let { conv ->
-                withContext(inferenceDispatcher) {
-                    runCatching { conv.close() }
-                }
-            }
         }
     }
 
@@ -465,6 +504,7 @@ class LocalLlmManager(
                 runCatching { activeEngine?.close() }
                 activeEngine = null
                 loadedModelPath = null
+                loadedMaxTokens = 0
             }
         }
         stateMutex.withLock {
@@ -497,8 +537,13 @@ class LocalLlmManager(
         displayName: String,
         maxTokens: Int
     ): Engine {
+        val requestedMaxTokens = maxTokens.coerceIn(256, 2048)
         val current = activeEngine
-        if (current != null && loadedModelPath == modelFile.absolutePath && current.isInitialized()) {
+        if (current != null &&
+            loadedModelPath == modelFile.absolutePath &&
+            current.isInitialized() &&
+            requestedMaxTokens <= loadedMaxTokens
+        ) {
             return current
         }
         if (current != null) {
@@ -507,6 +552,7 @@ class LocalLlmManager(
             }
             activeEngine = null
             loadedModelPath = null
+            loadedMaxTokens = 0
         }
 
         _snapshot.update {
@@ -522,13 +568,14 @@ class LocalLlmManager(
             val config = EngineConfig(
                 modelPath = modelFile.absolutePath,
                 backend = Backend.CPU(),
-                maxNumTokens = maxTokens.coerceIn(256, 2048),
+                maxNumTokens = requestedMaxTokens,
                 cacheDir = cacheDir.absolutePath
             )
             val engine = Engine(config)
             engine.initialize()
             activeEngine = engine
             loadedModelPath = modelFile.absolutePath
+            loadedMaxTokens = requestedMaxTokens
             engine
         }
     }
@@ -614,10 +661,31 @@ class LocalLlmManager(
                 if (!response.isSuccessful) {
                     throw IllegalStateException("Download failed with HTTP ${response.code}.")
                 }
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if ("text/html" in contentType || "application/xhtml" in contentType) {
+                    partFile.delete()
+                    throw IllegalStateException("Server returned HTML ($contentType) instead of a .litertlm binary model.")
+                }
                 val isResumed = response.code == 206 && existingBytes > 0L
+                var contentRangeTotal = -1L
+                if (isResumed) {
+                    val contentRange = response.header("Content-Range").orEmpty()
+                    val match = Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)", RegexOption.IGNORE_CASE)
+                        .find(contentRange)
+                    val rangeStart = match?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    if (rangeStart == null || rangeStart != existingBytes) {
+                        partFile.delete()
+                        throw IllegalStateException("Server returned mismatched Content-Range ('$contentRange') for offset $existingBytes.")
+                    }
+                    contentRangeTotal = match.groupValues.getOrNull(3)?.toLongOrNull() ?: -1L
+                }
                 val body = response.body ?: throw IllegalStateException("Empty download response.")
                 val contentLength = body.contentLength()
-                val totalBytes = if (isResumed && contentLength > 0L) existingBytes + contentLength else contentLength
+                val totalBytes = when {
+                    contentRangeTotal > 0L -> contentRangeTotal
+                    isResumed && contentLength > 0L -> existingBytes + contentLength
+                    else -> contentLength
+                }
                 var downloaded = if (isResumed) existingBytes else 0L
 
                 body.byteStream().use { input ->
@@ -647,6 +715,10 @@ class LocalLlmManager(
                     }
                 }
                 activeDownloadCall = null
+                if (!partFile.exists() || partFile.length() <= 0L) {
+                    partFile.delete()
+                    throw IllegalStateException("Downloaded model file is empty.")
+                }
 
                 val computedSha = computeFileSha256(partFile)
                 val cleanExpected = expectedSha256.trim()
@@ -921,7 +993,7 @@ class LocalLlmManager(
             if (lower.endsWith(".gguf")) {
                 return Result.failure(
                     UnsupportedOperationException(
-                        "\"$clean\" is a GGUF file. This app uses Android LiteRT-LM and only executes verified .litertlm models."
+                        "\"$clean\" is a GGUF file. This app uses Android LiteRT-LM and supports .litertlm packages (publisher SHA-256 verified or explicitly approved by owner)."
                     )
                 )
             }

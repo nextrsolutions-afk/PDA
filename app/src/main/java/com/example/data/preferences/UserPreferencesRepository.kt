@@ -157,6 +157,7 @@ data class UserPreferences(
     val helloPdaBackgroundEnabled: Boolean = false,
     val voiceCommandRoutingEnabled: Boolean = true,
     val localAiEnabled: Boolean = false,
+    val allowUnverifiedLocalAi: Boolean = false,
     val selectedLocalAiModelId: String = "",
     val focusBlockingFeatureEnabled: Boolean = false,
     val focusBlockedPackagesCsv: String = "com.instagram.android,com.zhiliaoapp.musically,com.google.android.youtube",
@@ -238,6 +239,7 @@ class UserPreferencesRepository(
         val HELLO_PDA_BG_ENABLED = booleanPreferencesKey("hello_pda_bg_enabled")
         val VOICE_COMMAND_ROUTING = booleanPreferencesKey("voice_command_routing")
         val LOCAL_AI_ENABLED = booleanPreferencesKey("local_ai_enabled")
+        val ALLOW_UNVERIFIED_LOCAL_AI = booleanPreferencesKey("allow_unverified_local_ai")
         val SELECTED_LOCAL_MODEL_ID = stringPreferencesKey("selected_local_model_id")
         val FOCUS_BLOCKING_FEATURE = booleanPreferencesKey("focus_blocking_feature")
         val FOCUS_BLOCKED_PACKAGES = stringPreferencesKey("focus_blocked_packages")
@@ -309,6 +311,7 @@ class UserPreferencesRepository(
             helloPdaBackgroundEnabled = prefs[Keys.HELLO_PDA_BG_ENABLED] ?: false,
             voiceCommandRoutingEnabled = prefs[Keys.VOICE_COMMAND_ROUTING] ?: true,
             localAiEnabled = prefs[Keys.LOCAL_AI_ENABLED] ?: false,
+            allowUnverifiedLocalAi = prefs[Keys.ALLOW_UNVERIFIED_LOCAL_AI] ?: false,
             selectedLocalAiModelId = prefs[Keys.SELECTED_LOCAL_MODEL_ID] ?: "",
             focusBlockingFeatureEnabled = prefs[Keys.FOCUS_BLOCKING_FEATURE] ?: false,
             focusBlockedPackagesCsv = prefs[Keys.FOCUS_BLOCKED_PACKAGES]
@@ -374,6 +377,10 @@ class UserPreferencesRepository(
 
     suspend fun updateLocalAiEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.LOCAL_AI_ENABLED] = enabled }
+    }
+
+    suspend fun updateAllowUnverifiedLocalAi(allowed: Boolean) {
+        dataStore.edit { it[Keys.ALLOW_UNVERIFIED_LOCAL_AI] = allowed }
     }
 
     suspend fun updateSelectedLocalAiModelId(modelId: String) {

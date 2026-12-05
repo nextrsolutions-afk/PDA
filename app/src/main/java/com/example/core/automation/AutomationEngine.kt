@@ -19,10 +19,13 @@ import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
 import com.example.core.ai.AiProvider
+import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
 import com.example.core.ai.AssistantReplyParser
+import com.example.core.ai.PrivacyBlockedException
 import com.example.core.notifications.ReminderNotificationHelper
 import com.example.core.notifications.ReminderScheduler
+import com.example.core.offline.LocalLlmManager
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AutomationActionType
 import com.example.data.local.entity.AutomationConditionType
@@ -337,10 +340,11 @@ class AutomationEngine(
                     AutomationExecutionOutcome("SUCCESS", "Saved local daily report note.")
                 }
                 AutomationActionType.RUN_AI_DAILY_PLAN -> {
-                    if (!prefs.isExternalAiPermitted()) {
+                    val localReady = (aiProvider as? AiRouter)?.hasLocalFallbackReady() == true
+                    if (!prefs.isExternalAiPermitted() && !localReady) {
                         AutomationExecutionOutcome(
-                            "FAILED",
-                            "External AI is blocked by Privacy Mode (${prefs.privacyMode.label})."
+                            "BLOCKED",
+                            "External AI is blocked by Privacy Mode (${prefs.privacyMode.label}) and no local model is ready."
                         )
                     } else {
                         val prompt = "Create a concise 3-bullet action plan for today based on ${tasks.count { !it.isCompleted }} open tasks and ${goals.count { !it.isCompleted }} active goals."
@@ -363,7 +367,8 @@ class AutomationEngine(
                 }
             }
         }.getOrElse { e ->
-            AutomationExecutionOutcome("FAILED", e.message ?: "Automation execution error.")
+            val status = if (e is PrivacyBlockedException || e is SecurityException) "BLOCKED" else "FAILED"
+            AutomationExecutionOutcome(status, e.message ?: "Automation execution error.")
         }
 
         // If MONTHLY and enabled, queue next month's one-time run
@@ -503,7 +508,8 @@ class AutomationEngine(
 
         fun computeNextTriggerMillis(rule: AutomationRuleEntity, nowMillis: Long): Long {
             val zone = ZoneId.systemDefault()
-            val nowDt = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMillis), zone)
+            val nowZoned = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone)
+            val nowDt = nowZoned.toLocalDateTime()
             val targetTime = LocalTime.of(rule.hourOfDay.coerceIn(0, 23), rule.minuteOfDay.coerceIn(0, 59))
             val trigger = runCatching { AutomationTriggerType.valueOf(rule.triggerType) }
                 .getOrDefault(AutomationTriggerType.DAILY)
@@ -511,12 +517,12 @@ class AutomationEngine(
             val candidate: LocalDateTime = when (trigger) {
                 AutomationTriggerType.DAILY, AutomationTriggerType.ONE_TIME -> {
                     val todayCandidate = LocalDateTime.of(nowDt.toLocalDate(), targetTime)
-                    if (todayCandidate.isAfter(nowDt)) todayCandidate else todayCandidate.plusDays(1)
+                    if (todayCandidate.atZone(zone).toInstant().toEpochMilli() > nowMillis) todayCandidate else todayCandidate.plusDays(1)
                 }
                 AutomationTriggerType.WEEKLY -> {
                     val dow = DayOfWeek.of(rule.dayOfWeek.coerceIn(1, 7))
                     var next = nowDt.with(TemporalAdjusters.nextOrSame(dow)).with(targetTime)
-                    if (!next.isAfter(nowDt)) next = next.plusWeeks(1)
+                    if (next.atZone(zone).toInstant().toEpochMilli() <= nowMillis) next = next.plusWeeks(1)
                     next
                 }
                 AutomationTriggerType.MONTHLY -> {
@@ -524,7 +530,7 @@ class AutomationEngine(
                     val baseDate = nowDt.toLocalDate()
                     val firstDom = requestedDom.coerceAtMost(baseDate.lengthOfMonth())
                     var next = LocalDateTime.of(baseDate.withDayOfMonth(firstDom), targetTime)
-                    if (!next.isAfter(nowDt)) {
+                    if (next.atZone(zone).toInstant().toEpochMilli() <= nowMillis) {
                         val nextMonthDate = baseDate.plusMonths(1)
                         val nextDom = requestedDom.coerceAtMost(nextMonthDate.lengthOfMonth())
                         next = LocalDateTime.of(nextMonthDate.withDayOfMonth(nextDom), targetTime)
@@ -533,7 +539,7 @@ class AutomationEngine(
                 }
                 AutomationTriggerType.MANUAL, AutomationTriggerType.APP_EVENT -> nowDt
             }
-            return Duration.between(nowDt, candidate).toMillis().coerceAtLeast(0L) + nowMillis
+            return candidate.atZone(zone).toInstant().toEpochMilli().coerceAtLeast(nowMillis)
         }
     }
 }
@@ -552,19 +558,29 @@ class AutomationWorker(
         val aiRepo = AiAndMemoryRepository(db.aiAndMemoryDao())
         val prefsRepo = UserPreferencesRepository(applicationContext)
         val crypto = com.example.core.security.KeystoreCryptoManager(applicationContext)
-        val aiRouter = com.example.core.ai.AiRouter(aiRepo, prefsRepo, crypto)
-        val engine = AutomationEngine(
-            context = applicationContext,
-            productivityRepo = prodRepo,
-            lifeModulesRepo = lifeRepo,
-            aiMemoryRepo = aiRepo,
-            preferencesRepo = prefsRepo,
-            reminderScheduler = ReminderScheduler(applicationContext),
-            aiProvider = aiRouter
-        )
+        val localLlm = LocalLlmManager(applicationContext, aiRepo, prefsRepo)
+        return try {
+            val aiRouter = AiRouter(aiRepo, prefsRepo, crypto, localInferenceGateway = localLlm, appContext = applicationContext)
+            val engine = AutomationEngine(
+                context = applicationContext,
+                productivityRepo = prodRepo,
+                lifeModulesRepo = lifeRepo,
+                aiMemoryRepo = aiRepo,
+                preferencesRepo = prefsRepo,
+                reminderScheduler = ReminderScheduler(applicationContext),
+                aiProvider = aiRouter
+            )
 
-        val outcome = engine.runRuleById(ruleId, bypassApproval = false)
-        return if (outcome.status == "FAILED") Result.retry() else Result.success()
+            val outcome = engine.runRuleById(ruleId, bypassApproval = false)
+            when {
+                outcome.status == "BLOCKED" -> Result.failure()
+                outcome.status == "FAILED" && outcome.message.contains("not found", ignoreCase = true) -> Result.failure()
+                outcome.status == "FAILED" -> if (runAttemptCount < 3) Result.retry() else Result.failure()
+                else -> Result.success()
+            }
+        } finally {
+            localLlm.shutdown()
+        }
     }
 }
 

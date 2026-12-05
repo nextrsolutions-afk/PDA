@@ -89,7 +89,7 @@ import com.example.data.local.entity.ToolConfigEntity
         FocusAttemptLogEntity::class,
         ExamPlanEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class PdaDatabase : RoomDatabase() {
@@ -445,6 +445,12 @@ abstract class PdaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `anchorTriggerAtMillis` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): PdaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -452,7 +458,7 @@ abstract class PdaDatabase : RoomDatabase() {
                     PdaDatabase::class.java,
                     "pda_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

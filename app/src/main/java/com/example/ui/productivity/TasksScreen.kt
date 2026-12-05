@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,8 +87,11 @@ fun TasksScreen(
     var showCreateDialog by remember { mutableStateOf(openCreateOnStart) }
     var deleteTarget by remember { mutableStateOf<TaskEntity?>(null) }
 
-    if (openCreateOnStart) {
-        onConsumeCreateTrigger()
+    LaunchedEffect(openCreateOnStart) {
+        if (openCreateOnStart) {
+            showCreateDialog = true
+            onConsumeCreateTrigger()
+        }
     }
 
     val todayEpoch = remember { LocalDate.now().toEpochDay() }
@@ -202,8 +206,7 @@ fun TasksScreen(
                 showCreateDialog = false
                 editingTask = null
             },
-            onSave = { title, desc, priority, category, dueDays, recurrence ->
-                val dueDay = dueDays?.let { LocalDate.now().plusDays(it.toLong()).toEpochDay() }
+            onSave = { title, desc, priority, category, dueDay, recurrence ->
                 viewModel.saveTask(
                     id = editingTask?.id ?: 0L,
                     title = title,
@@ -426,23 +429,37 @@ private fun TaskItemCard(
 private fun TaskEditorDialog(
     initial: TaskEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, String, TaskPriority, String, Int?, RecurrenceType) -> Unit
+    onSave: (String, String, TaskPriority, String, Long?, RecurrenceType) -> Unit
 ) {
-    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
-    var description by remember { mutableStateOf(initial?.description.orEmpty()) }
-    var category by remember { mutableStateOf(initial?.category ?: "Personal") }
-    var priority by remember {
+    val todayEpoch = remember { LocalDate.now().toEpochDay() }
+    var title by remember(initial) { mutableStateOf(initial?.title.orEmpty()) }
+    var description by remember(initial) { mutableStateOf(initial?.description.orEmpty()) }
+    var category by remember(initial) { mutableStateOf(initial?.category ?: "Personal") }
+    var priority by remember(initial) {
         mutableStateOf(
             runCatching { TaskPriority.valueOf(initial?.priority ?: TaskPriority.MEDIUM.name) }
                 .getOrDefault(TaskPriority.MEDIUM)
         )
     }
-    var dueDaysOffset by remember { mutableStateOf<Int?>(0) }
-    var recurrence by remember {
+    var dueEpochDay by remember(initial) {
+        mutableStateOf(if (initial != null) initial.dueDateEpochDay else todayEpoch)
+    }
+    var recurrence by remember(initial) {
         mutableStateOf(
             runCatching { RecurrenceType.valueOf(initial?.recurrence ?: RecurrenceType.NONE.name) }
                 .getOrDefault(RecurrenceType.NONE)
         )
+    }
+    val presetDueDays = remember(todayEpoch) {
+        listOf(
+            todayEpoch to "Today",
+            (todayEpoch + 1L) to "Tomorrow",
+            (todayEpoch + 7L) to "Next Week",
+            null to "No Date"
+        )
+    }
+    val initialCustomDue = initial?.dueDateEpochDay?.takeIf { d ->
+        presetDueDays.none { it.first == d }
     }
 
     AlertDialog(
@@ -488,10 +505,19 @@ private fun TaskEditorDialog(
                 }
                 Text("Due Date", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0 to "Today", 1 to "Tomorrow", 7 to "Next Week", null to "No Date").forEach { (days, lbl) ->
+                    if (initialCustomDue != null) {
+                        val customLabel = LocalDate.ofEpochDay(initialCustomDue)
+                            .format(DateTimeFormatter.ofPattern("MMM d"))
                         FilterChip(
-                            selected = dueDaysOffset == days,
-                            onClick = { dueDaysOffset = days },
+                            selected = dueEpochDay == initialCustomDue,
+                            onClick = { dueEpochDay = initialCustomDue },
+                            label = { Text("Keep ($customLabel)") }
+                        )
+                    }
+                    presetDueDays.forEach { (epoch, lbl) ->
+                        FilterChip(
+                            selected = dueEpochDay == epoch,
+                            onClick = { dueEpochDay = epoch },
                             label = { Text(lbl) }
                         )
                     }
@@ -510,7 +536,7 @@ private fun TaskEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(title, description, priority, category, dueDaysOffset, recurrence) },
+                onClick = { onSave(title, description, priority, category, dueEpochDay, recurrence) },
                 enabled = title.isNotBlank(),
                 modifier = Modifier.testTag("save_task_button")
             ) {

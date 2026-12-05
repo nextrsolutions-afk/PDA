@@ -622,7 +622,7 @@ class SecurityCenterManager(
     private fun saveAndVerifySecret(slot: String, value: String): Boolean {
         if (!keystoreCrypto.saveSecret(slot, value)) return false
         val readBack = keystoreCrypto.readSecret(slot)
-        return readBack == value.trim()
+        return readBack == value
     }
 
     private fun loadAuditEvents(): List<SecurityAuditEntry> {
@@ -708,9 +708,15 @@ class SecurityCenterManager(
     }
 
     private fun derivePbkdf2(secret: String, salt: ByteArray, iterations: Int, algo: String): ByteArray {
-        val spec = PBEKeySpec(secret.toCharArray(), salt, iterations, KEY_BITS)
-        val factory = SecretKeyFactory.getInstance(algo)
-        return factory.generateSecret(spec).encoded
+        val chars = secret.toCharArray()
+        val spec = PBEKeySpec(chars, salt, iterations, KEY_BITS)
+        return try {
+            val factory = SecretKeyFactory.getInstance(algo)
+            factory.generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+            chars.fill('\u0000')
+        }
     }
 
     private fun generateOfflineRecoveryCode(): String {

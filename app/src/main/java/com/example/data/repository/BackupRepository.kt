@@ -132,6 +132,10 @@ class BackupRepository(private val database: PdaDatabase) {
 
     suspend fun restoreFromJson(rawJson: String): Result<Int> = runCatching {
         require(rawJson.isNotBlank()) { "Backup JSON is empty." }
+        val jsonByteCount = rawJson.toByteArray(Charsets.UTF_8).size.toLong()
+        require(jsonByteCount <= MAX_BACKUP_JSON_BYTES) {
+            "Backup file exceeds maximum safe size (${MAX_BACKUP_JSON_BYTES / (1024L * 1024L)} MB)."
+        }
         val snapshot = json.decodeFromString<PdaBackupSnapshot>(rawJson)
         require(snapshot.schemaVersion in 1..CURRENT_SUPPORTED_SCHEMA_VERSION) {
             "Unsupported backup schemaVersion=${snapshot.schemaVersion}."
@@ -567,5 +571,6 @@ class BackupRepository(private val database: PdaDatabase) {
 
     companion object {
         private const val CURRENT_SUPPORTED_SCHEMA_VERSION = 6
+        const val MAX_BACKUP_JSON_BYTES = 16L * 1024L * 1024L
     }
 }

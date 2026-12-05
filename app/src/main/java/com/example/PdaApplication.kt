@@ -108,7 +108,8 @@ class PdaAppContainer(context: Context) {
             aiMemoryRepo = aiAndMemoryRepository,
             preferencesRepo = preferencesRepository,
             keystoreCrypto = keystoreCryptoManager,
-            localInferenceGateway = localLlmManager
+            localInferenceGateway = localLlmManager,
+            appContext = appContext
         )
     }
     val aiProvider: AiProvider by lazy { aiRouter }

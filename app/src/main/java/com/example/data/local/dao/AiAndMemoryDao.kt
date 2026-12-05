@@ -36,6 +36,9 @@ interface AiAndMemoryDao {
     @Query("SELECT * FROM personal_memories WHERE userApproved = 1 ORDER BY updatedAtMillis DESC")
     suspend fun getApprovedMemoriesSync(): List<MemoryEntity>
 
+    @Query("SELECT * FROM personal_memories WHERE id = :id LIMIT 1")
+    suspend fun getMemoryById(id: Long): MemoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMemory(memory: MemoryEntity): Long
 

@@ -154,8 +154,17 @@ object JsonPathExtractor {
     }
 }
 
+internal object PdaHttpClients {
+    val sharedClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .build()
+    }
+}
+
 class OpenAiCompatibleAdapter(
-    private val baseClient: OkHttpClient = OkHttpClient()
+    private val baseClient: OkHttpClient = PdaHttpClients.sharedClient
 ) : AiProviderAdapter {
     override val supportedKinds: Set<AiProviderKind> = setOf(
         AiProviderKind.OPENAI_COMPATIBLE,
@@ -399,7 +408,7 @@ class OpenAiCompatibleAdapter(
 }
 
 class GeminiRestAdapter(
-    private val baseClient: OkHttpClient = OkHttpClient()
+    private val baseClient: OkHttpClient = PdaHttpClients.sharedClient
 ) : AiProviderAdapter {
     override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.GEMINI_REST)
     private val json = Json { ignoreUnknownKeys = true }
@@ -686,7 +695,7 @@ class GeminiRestAdapter(
 }
 
 class CustomRestAdapter(
-    private val baseClient: OkHttpClient = OkHttpClient()
+    private val baseClient: OkHttpClient = PdaHttpClients.sharedClient
 ) : AiProviderAdapter {
     override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.CUSTOM_REST)
 
@@ -787,22 +796,14 @@ class CustomRestAdapter(
         }
     }
 
-    private fun escapeJsonString(input: String): String = buildString {
-        for (ch in input) {
-            when (ch) {
-                '\\' -> append("\\\\")
-                '"' -> append("\\\"")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> append(ch)
-            }
-        }
+    private fun escapeJsonString(input: String): String {
+        val encoded = JsonPrimitive(input).toString()
+        return if (encoded.length >= 2) encoded.substring(1, encoded.length - 1) else ""
     }
 }
 
 class AnthropicClaudeAdapter(
-    private val baseClient: OkHttpClient = OkHttpClient()
+    private val baseClient: OkHttpClient = PdaHttpClients.sharedClient
 ) : AiProviderAdapter {
     override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.ANTHROPIC_CLAUDE)
     private val json = Json { ignoreUnknownKeys = true }

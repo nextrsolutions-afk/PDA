@@ -550,7 +550,17 @@ private fun RecoveryCodeOnceDialog(
                         OutlinedButton(
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("PDA Recovery Code", code))
+                                val clip = ClipData.newPlainText("PDA Recovery Code", code).apply {
+                                    description.extras = android.os.PersistableBundle().apply {
+                                        val sensitiveKey = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                            android.content.ClipDescription.EXTRA_IS_SENSITIVE
+                                        } else {
+                                            "android.content.extra.IS_SENSITIVE"
+                                        }
+                                        putBoolean(sensitiveKey, true)
+                                    }
+                                }
+                                cm?.setPrimaryClip(clip)
                             },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {

@@ -56,9 +56,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -187,12 +189,34 @@ class AssistantViewModel(
     private var lastWakeCommandText: String = ""
     private var lastWakeCommandAtMillis: Long = 0L
 
-    private val activeMessagesFlow = combine(_isTemporaryMode, _activeConversationId, _ephemeralMessages) { temp, id, ephem ->
-        Triple(temp, id, ephem)
-    }.flatMapLatest { (temp, id, ephem) ->
-        if (temp) flowOf(ephem)
-        else if (id == null) flowOf(emptyList())
-        else aiMemoryRepo.observeMessages(id)
+    private fun isEphemeralSession(prefs: UserPreferences, temporary: Boolean): Boolean =
+        temporary || !prefs.saveConversationHistory
+
+    private val saveHistoryEnabledFlow = preferencesRepo.preferencesFlow
+        .map { it.saveConversationHistory }
+        .distinctUntilChanged()
+
+    private val activeMessagesFlow = combine(
+        _isTemporaryMode,
+        _activeConversationId,
+        _ephemeralMessages,
+        saveHistoryEnabledFlow
+    ) { temp, id, ephem, saveHistory ->
+        listOf(temp, id, ephem, saveHistory)
+    }.flatMapLatest { arr ->
+        val temp = arr[0] as Boolean
+        val id = arr[1] as Long?
+        @Suppress("UNCHECKED_CAST")
+        val ephem = arr[2] as List<ChatMessageEntity>
+        val saveHistory = arr[3] as Boolean
+        when {
+            temp -> flowOf(ephem)
+            id == null -> if (saveHistory) flowOf(emptyList()) else flowOf(ephem)
+            saveHistory -> aiMemoryRepo.observeMessages(id)
+            else -> combine(aiMemoryRepo.observeMessages(id), _ephemeralMessages) { persisted, sessionEphem ->
+                persisted + sessionEphem
+            }
+        }
     }
 
     private val voiceBundleFlow = combine(
@@ -636,13 +660,19 @@ class AssistantViewModel(
             selectChatProvider(savedId)
             _providerKeyPrompt.value = null
             val convId = _activeConversationId.value
-            if (convId != null) {
+            val prefs = preferencesRepo.preferencesFlow.first()
+            if (convId != null && !isEphemeralSession(prefs, _isTemporaryMode.value)) {
                 aiMemoryRepo.addMessage(
                     ChatMessageEntity(
                         conversationId = convId,
                         role = "SYSTEM_TOOL",
                         content = "✓ Securely stored API credentials for \"$name\" in Android Keystore and switched this chat to it."
                     )
+                )
+            } else {
+                appendEphemeralMessage(
+                    role = "SYSTEM_TOOL",
+                    content = "✓ Securely stored API credentials for \"$name\" in Android Keystore and switched this chat to it."
                 )
             }
         }
@@ -653,7 +683,8 @@ class AssistantViewModel(
         activeGenerationJob = null
         val streamingText = (_generationState.value as? GenerationUiState.Streaming)?.text
         if (!streamingText.isNullOrBlank()) {
-            if (_isTemporaryMode.value) {
+            val prefs = uiState.value.preferences
+            if (isEphemeralSession(prefs, _isTemporaryMode.value) || _activeConversationId.value == null) {
                 appendEphemeralMessage("ASSISTANT", "$streamingText\n\n[Stopped]")
             } else {
                 _activeConversationId.value?.let { convId ->
@@ -867,8 +898,8 @@ class AssistantViewModel(
             _generationState.value = GenerationUiState.Loading
             try {
                 val prefs = preferencesRepo.preferencesFlow.first()
-                val temporary = _isTemporaryMode.value
-                val activeConv = if (!temporary) _activeConversationId.value?.let { aiMemoryRepo.getConversationById(it) } else null
+                val ephemeralTurn = isEphemeralSession(prefs, _isTemporaryMode.value)
+                val activeConv = if (!_isTemporaryMode.value) _activeConversationId.value?.let { aiMemoryRepo.getConversationById(it) } else null
                 val convProviderId = activeConv?.providerId ?: _pendingNewChatProviderId.value
                 val convModelName = activeConv?.modelName?.takeIf { it.isNotBlank() }
                     ?: _pendingNewChatModelName.value.takeIf { it.isNotBlank() }
@@ -877,14 +908,22 @@ class AssistantViewModel(
                 } else emptyList()
 
                 val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
-                if ((prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted()) &&
-                    offlineCommandProcessor != null
-                ) {
-                    val offlineResult = offlineCommandProcessor.process(lastUserMsg.content)
-                    val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
-                    replaceOrAppendRegeneratedAssistant(temporary, existingAssistant, offlineText, null, "", "Offline Engine")
-                    _generationState.value = GenerationUiState.Idle
-                    return@launch
+                val canUseExternal = prefs.isExternalAiPermitted() && internetConnected
+                if (!canUseExternal) {
+                    val offlineResult = offlineCommandProcessor?.process(lastUserMsg.content)
+                    if (offlineResult?.handled == true) {
+                        val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                        replaceOrAppendRegeneratedAssistant(ephemeralTurn, existingAssistant, offlineText, null, "", "Offline Engine")
+                        _generationState.value = GenerationUiState.Idle
+                        return@launch
+                    }
+                    val localReady = (aiProvider as? AiRouter)?.hasLocalFallbackReady() == true
+                    if (!localReady && offlineResult != null) {
+                        val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                        replaceOrAppendRegeneratedAssistant(ephemeralTurn, existingAssistant, offlineText, null, "", "Offline Engine")
+                        _generationState.value = GenerationUiState.Idle
+                        return@launch
+                    }
                 }
 
                 val decodedAttachments = ChatAttachmentCodec.decode(lastUserMsg.attachmentsJson)
@@ -893,7 +932,7 @@ class AssistantViewModel(
                     aiUserMessage = lastUserMsg.content,
                     historyBefore = historyBefore,
                     prefs = prefs,
-                    temporary = temporary,
+                    temporary = ephemeralTurn,
                     preferredProviderId = convProviderId,
                     preferredModelName = convModelName,
                     attachments = decodedAttachments
@@ -904,7 +943,7 @@ class AssistantViewModel(
 
                 val proposalJson = parsed.toolProposals.firstOrNull()?.let { json.encodeToString(it) }
                 val assistantMsgId = replaceOrAppendRegeneratedAssistant(
-                    temporary = temporary,
+                    temporary = ephemeralTurn,
                     existingAssistant = existingAssistant,
                     content = parsed.visibleText,
                     proposalJson = proposalJson,
@@ -920,8 +959,16 @@ class AssistantViewModel(
                 if (offlineCommandProcessor != null) {
                     val fallbackRes = offlineCommandProcessor.process(lastUserMsg.content)
                     if (fallbackRes.handled) {
+                        val prefs = preferencesRepo.preferencesFlow.first()
                         val msg = "**[Local Fallback: ${fallbackRes.title}]**\n${fallbackRes.reply}"
-                        replaceOrAppendRegeneratedAssistant(_isTemporaryMode.value, existingAssistant, msg, null, "", "Offline Fallback")
+                        replaceOrAppendRegeneratedAssistant(
+                            isEphemeralSession(prefs, _isTemporaryMode.value),
+                            existingAssistant,
+                            msg,
+                            null,
+                            "",
+                            "Offline Fallback"
+                        )
                         _generationState.value = GenerationUiState.Idle
                         return@launch
                     }
@@ -942,12 +989,13 @@ class AssistantViewModel(
         ) return
 
         activeGenerationJob = viewModelScope.launch {
-            val temporary = _isTemporaryMode.value
+            val prefs = preferencesRepo.preferencesFlow.first()
+            val ephemeralTurn = isEphemeralSession(prefs, _isTemporaryMode.value)
             val convId = _activeConversationId.value
             val updatedMsg: ChatMessageEntity?
             val historyBefore: List<ChatMessageEntity>
 
-            if (temporary) {
+            if (_isTemporaryMode.value || (convId == null && !prefs.saveConversationHistory) || existingMessageInEphemeral(messageId)) {
                 val list = _ephemeralMessages.value
                 val idx = list.indexOfFirst { it.id == messageId && it.role == "USER" }
                 if (idx < 0) return@launch
@@ -956,10 +1004,20 @@ class AssistantViewModel(
                 historyBefore = list.take(idx)
             } else {
                 if (convId == null) return@launch
-                updatedMsg = aiMemoryRepo.editUserMessageAndTrimFollowing(convId, messageId, clean)
-                    ?: return@launch
-                val allAfterTrim = aiMemoryRepo.getMessages(convId)
-                historyBefore = allAfterTrim.dropLast(1)
+                updatedMsg = if (prefs.saveConversationHistory) {
+                    aiMemoryRepo.editUserMessageAndTrimFollowing(convId, messageId, clean)
+                } else {
+                    val persisted = aiMemoryRepo.getMessages(convId)
+                    val idx = persisted.indexOfFirst { it.id == messageId && it.role == "USER" }
+                    if (idx < 0) null else persisted[idx].copy(content = clean)
+                } ?: return@launch
+                historyBefore = if (prefs.saveConversationHistory) {
+                    aiMemoryRepo.getMessages(convId).dropLast(1)
+                } else {
+                    val persisted = aiMemoryRepo.getMessages(convId)
+                    val idx = persisted.indexOfFirst { it.id == messageId }
+                    if (idx >= 0) persisted.take(idx) else emptyList()
+                }
             }
 
             _pendingTools.value = emptyMap()
@@ -967,21 +1025,28 @@ class AssistantViewModel(
             _generationState.value = GenerationUiState.Loading
 
             try {
-                val prefs = preferencesRepo.preferencesFlow.first()
-                val activeConv = if (!temporary && convId != null) aiMemoryRepo.getConversationById(convId) else null
+                val activeConv = if (!_isTemporaryMode.value && convId != null) aiMemoryRepo.getConversationById(convId) else null
                 val convProviderId = activeConv?.providerId ?: _pendingNewChatProviderId.value
                 val convModelName = activeConv?.modelName?.takeIf { it.isNotBlank() }
                     ?: _pendingNewChatModelName.value.takeIf { it.isNotBlank() }
 
                 val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
-                if ((prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted()) &&
-                    offlineCommandProcessor != null
-                ) {
-                    val offlineResult = offlineCommandProcessor.process(clean)
-                    val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
-                    appendAssistantMessage(temporary, convId ?: -1L, offlineText, null, "", "Offline Engine")
-                    _generationState.value = GenerationUiState.Idle
-                    return@launch
+                val canUseExternal = prefs.isExternalAiPermitted() && internetConnected
+                if (!canUseExternal) {
+                    val offlineResult = offlineCommandProcessor?.process(clean)
+                    if (offlineResult?.handled == true) {
+                        val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                        appendAssistantMessage(ephemeralTurn, convId ?: -1L, offlineText, null, "", "Offline Engine")
+                        _generationState.value = GenerationUiState.Idle
+                        return@launch
+                    }
+                    val localReady = (aiProvider as? AiRouter)?.hasLocalFallbackReady() == true
+                    if (!localReady && offlineResult != null) {
+                        val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                        appendAssistantMessage(ephemeralTurn, convId ?: -1L, offlineText, null, "", "Offline Engine")
+                        _generationState.value = GenerationUiState.Idle
+                        return@launch
+                    }
                 }
 
                 val trimmedHistory = if (prefs.privacyCategories.shareConversationsWithAi) historyBefore else emptyList()
@@ -990,7 +1055,7 @@ class AssistantViewModel(
                     aiUserMessage = clean,
                     historyBefore = trimmedHistory,
                     prefs = prefs,
-                    temporary = temporary,
+                    temporary = ephemeralTurn,
                     preferredProviderId = convProviderId,
                     preferredModelName = convModelName,
                     attachments = ChatAttachmentCodec.decode(updatedMsg.attachmentsJson)
@@ -1002,7 +1067,7 @@ class AssistantViewModel(
 
                 val proposalJson = parsed.toolProposals.firstOrNull()?.let { json.encodeToString(it) }
                 val assistantMsgId = appendAssistantMessage(
-                    temporary = temporary,
+                    temporary = ephemeralTurn,
                     convId = convId ?: -1L,
                     content = parsed.visibleText,
                     proposalJson = proposalJson,
@@ -1023,6 +1088,9 @@ class AssistantViewModel(
             }
         }
     }
+
+    private fun existingMessageInEphemeral(messageId: Long): Boolean =
+        _ephemeralMessages.value.any { it.id == messageId }
 
     private suspend fun replaceOrAppendRegeneratedAssistant(
         temporary: Boolean,
@@ -1150,9 +1218,12 @@ class AssistantViewModel(
             try {
                 val prefs = preferencesRepo.preferencesFlow.first()
                 val temporary = _isTemporaryMode.value
+                val ephemeralTurn = isEphemeralSession(prefs, temporary)
                 val pendingProviderId = _pendingNewChatProviderId.value
                 val pendingModel = _pendingNewChatModelName.value
-                val convId = if (temporary) -1L else {
+                val convId = if (ephemeralTurn) {
+                    _activeConversationId.value ?: -1L
+                } else {
                     _activeConversationId.value ?: run {
                         val prov = pendingProviderId?.let { aiMemoryRepo.getAiProviderById(it) }
                         aiMemoryRepo.createConversation(
@@ -1176,6 +1247,7 @@ class AssistantViewModel(
                 val historyBefore = when {
                     !prefs.privacyCategories.shareConversationsWithAi -> emptyList()
                     temporary -> _ephemeralMessages.value
+                    !prefs.saveConversationHistory -> (if (convId > 0L) aiMemoryRepo.getMessages(convId) else emptyList()) + _ephemeralMessages.value
                     else -> aiMemoryRepo.getMessages(convId)
                 }
 
@@ -1196,9 +1268,9 @@ class AssistantViewModel(
                 }
                 clearAttachment()
 
-                if (temporary) {
+                if (ephemeralTurn) {
                     appendEphemeralMessage("USER", displayPrompt, attachmentsJson = attachmentsJson)
-                } else if (prefs.saveConversationHistory) {
+                } else {
                     aiMemoryRepo.addMessage(
                         ChatMessageEntity(
                             conversationId = convId,
@@ -1211,7 +1283,7 @@ class AssistantViewModel(
 
                 val handledBySettingPreview = tryHandleConversationalSettingOrSecurityBoundary(
                     prompt = effectivePrompt,
-                    temporary = temporary,
+                    temporary = ephemeralTurn,
                     convId = convId,
                     prefs = prefs
                 )
@@ -1225,27 +1297,39 @@ class AssistantViewModel(
                 }
 
                 val internetConnected = appContext?.let { OfflineCapabilityInspector.isInternetAvailable(it) } ?: true
-                val willUseExternalAi = !(prefs.offlineModeEnabled || !internetConnected || !prefs.isExternalAiPermitted())
+                val canUseExternal = prefs.isExternalAiPermitted() && internetConnected
 
-                if (!willUseExternalAi && offlineCommandProcessor != null) {
-                    val offlineResult = offlineCommandProcessor.process(effectivePrompt)
-                    val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
-                    appendAssistantMessage(temporary, convId, offlineText, null, "", "Offline System")
-                    _generationState.value = GenerationUiState.Idle
-                    if (speakResponse || prefs.ttsEnabled || _voiceConversationActive.value) {
-                        speakWithVoiceConversationContinuation(offlineResult.reply, prefs)
+                if (!canUseExternal) {
+                    val offlineResult = offlineCommandProcessor?.process(effectivePrompt)
+                    if (offlineResult?.handled == true) {
+                        val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                        appendAssistantMessage(ephemeralTurn, convId, offlineText, null, "", "Offline System")
+                        _generationState.value = GenerationUiState.Idle
+                        if (speakResponse || prefs.ttsEnabled || _voiceConversationActive.value) {
+                            speakWithVoiceConversationContinuation(offlineResult.reply, prefs)
+                        }
+                        return@launch
                     }
-                    return@launch
+                    val localReady = (aiProvider as? AiRouter)?.hasLocalFallbackReady() == true
+                    if (!localReady && offlineResult != null) {
+                        val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                        appendAssistantMessage(ephemeralTurn, convId, offlineText, null, "", "Offline System")
+                        _generationState.value = GenerationUiState.Idle
+                        if (speakResponse || prefs.ttsEnabled || _voiceConversationActive.value) {
+                            speakWithVoiceConversationContinuation(offlineResult.reply, prefs)
+                        }
+                        return@launch
+                    }
                 }
 
-                maybeSuggestPendingMemory(effectivePrompt, prefs, temporary)
+                maybeSuggestPendingMemory(effectivePrompt, prefs, ephemeralTurn)
 
                 val loopOutcome = executeAgentLoop(
                     prompt = effectivePrompt,
                     aiUserMessage = aiUserMessage,
                     historyBefore = historyBefore,
                     prefs = prefs,
-                    temporary = temporary,
+                    temporary = ephemeralTurn,
                     preferredProviderId = preferredProviderId,
                     preferredModelName = preferredModelName,
                     attachments = pendingAttachments
@@ -1260,7 +1344,7 @@ class AssistantViewModel(
                 val (parsed, traceJson, providerMeta) = loopOutcome
                 val proposalJson = parsed.toolProposals.firstOrNull()?.let { json.encodeToString(it) }
                 val assistantMsgId = appendAssistantMessage(
-                    temporary = temporary,
+                    temporary = ephemeralTurn,
                     convId = convId,
                     content = parsed.visibleText,
                     proposalJson = proposalJson,
@@ -1285,9 +1369,10 @@ class AssistantViewModel(
                     if (fallbackRes.handled) {
                         val msg = "**[Local Fallback: ${fallbackRes.title}]**\n${fallbackRes.reply}"
                         val convId = _activeConversationId.value
-                        if (_isTemporaryMode.value) {
+                        val prefs = preferencesRepo.preferencesFlow.first()
+                        if (isEphemeralSession(prefs, _isTemporaryMode.value) || convId == null || convId <= 0L) {
                             appendEphemeralMessage("ASSISTANT", msg, providerMeta = "Offline Fallback")
-                        } else if (convId != null) {
+                        } else {
                             aiMemoryRepo.addMessage(
                                 ChatMessageEntity(
                                     conversationId = convId,
@@ -1590,7 +1675,7 @@ class AssistantViewModel(
                 outcomes = outcomes.map { (p, r) -> p.tool to r.success },
                 resultText = summary
             )
-            if (_isTemporaryMode.value) {
+            if (isEphemeralSession(prefs, _isTemporaryMode.value) || _activeConversationId.value == null) {
                 appendEphemeralMessage("SYSTEM_TOOL", summary)
             } else {
                 _activeConversationId.value?.let { convId ->

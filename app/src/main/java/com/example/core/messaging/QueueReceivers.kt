@@ -1,21 +1,25 @@
 package com.example.core.messaging
 
-import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.example.core.ai.AiRouter
+import com.example.core.automation.AutomationEngine
+import com.example.core.focus.FocusModeManager
+import com.example.core.notifications.ReminderScheduler
 import com.example.core.security.KeystoreCryptoManager
 import com.example.core.voice.HelloPdaBus
-import com.example.core.voice.HelloPdaWakeService
 import com.example.data.local.PdaDatabase
+import com.example.data.local.entity.AutomationTriggerType
 import com.example.data.local.entity.QueuedMessageStatus
+import com.example.data.local.entity.RecurrenceType
+import com.example.data.local.entity.ReminderStatus
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
+import com.example.data.repository.LifeModulesRepository
+import com.example.data.repository.ProductivityRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -52,6 +56,8 @@ class SmsStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val queueId = intent.getLongExtra(OfflineMessageQueueManager.EXTRA_QUEUE_ID, -1L)
         if (queueId <= 0L) return
+        val partIndex = intent.getIntExtra(OfflineMessageQueueManager.EXTRA_PART_INDEX, 0)
+        val partCount = intent.getIntExtra(OfflineMessageQueueManager.EXTRA_PART_COUNT, 1)
         val action = intent.action ?: return
         val result = resultCode
         val pendingResult = goAsync()
@@ -65,8 +71,8 @@ class SmsStatusReceiver : BroadcastReceiver() {
                     keystoreCrypto = KeystoreCryptoManager(context)
                 )
                 when (action) {
-                    ACTION_SMS_SENT -> manager.handleSmsSentCallback(queueId, result)
-                    ACTION_SMS_DELIVERED -> manager.handleSmsDeliveredCallback(queueId, result)
+                    ACTION_SMS_SENT -> manager.handleSmsSentCallback(queueId, result, partIndex, partCount)
+                    ACTION_SMS_DELIVERED -> manager.handleSmsDeliveredCallback(queueId, result, partIndex, partCount)
                 }
             } finally {
                 pendingResult.finish()
@@ -88,13 +94,83 @@ class BootCompletedReceiver : BroadcastReceiver() {
             try {
                 val db = PdaDatabase.getInstance(context)
                 val prefsRepo = UserPreferencesRepository(context)
+                val keystore = KeystoreCryptoManager(context)
+                val aiRepo = AiAndMemoryRepository(db.aiAndMemoryDao())
+                val prodRepo = ProductivityRepository(db.productivityDao())
+                val lifeRepo = LifeModulesRepository(db.lifeModulesDao())
+                val reminderScheduler = ReminderScheduler(context)
+
+                // 1. Reschedule active reminders (advancing missed recurring reminders while preserving anchor)
+                val now = System.currentTimeMillis()
+                db.productivityDao().getAllRemindersSync().forEach { reminder ->
+                    if (reminder.status == ReminderStatus.DISMISSED.name ||
+                        reminder.status == ReminderStatus.COMPLETED.name
+                    ) {
+                        return@forEach
+                    }
+                    val recurrence = runCatching { RecurrenceType.valueOf(reminder.recurrence) }
+                        .getOrDefault(RecurrenceType.NONE)
+                    if (recurrence != RecurrenceType.NONE && reminder.triggerAtMillis <= now) {
+                        val anchor = reminder.anchorTriggerAtMillis.takeIf { it > 0L } ?: reminder.triggerAtMillis
+                        var next = ReminderScheduler.computeNextRecurrenceMillis(
+                            triggerAtMillis = reminder.triggerAtMillis,
+                            recurrence = recurrence,
+                            anchorTriggerAtMillis = anchor
+                        )
+                        var guard = 0
+                        while (next != null && next <= now && guard < 366) {
+                            next = ReminderScheduler.computeNextRecurrenceMillis(next, recurrence, anchor)
+                            guard++
+                        }
+                        if (next != null) {
+                            val updated = reminder.copy(
+                                triggerAtMillis = next,
+                                status = ReminderStatus.SCHEDULED.name,
+                                snoozedUntilMillis = null,
+                                anchorTriggerAtMillis = anchor
+                            )
+                            db.productivityDao().updateReminder(updated)
+                            reminderScheduler.scheduleReminder(updated)
+                        }
+                    } else {
+                        reminderScheduler.scheduleReminder(reminder)
+                    }
+                }
+
+                // 2. Reschedule enabled automation rules unless emergency shutdown is active
+                val prefs = prefsRepo.preferencesFlow.first()
+                if (!prefs.emergencyAutomationShutdown) {
+                    val engine = AutomationEngine(
+                        context = context,
+                        productivityRepo = prodRepo,
+                        lifeModulesRepo = lifeRepo,
+                        aiMemoryRepo = aiRepo,
+                        preferencesRepo = prefsRepo,
+                        reminderScheduler = reminderScheduler,
+                        aiProvider = AiRouter(aiRepo, prefsRepo, keystore, appContext = context)
+                    )
+                    aiRepo.getAutomationRulesSync().filter { rule ->
+                        rule.isEnabled && !(rule.triggerType == AutomationTriggerType.ONE_TIME.name &&
+                            rule.oneTimeTriggerAtMillis != null &&
+                            rule.oneTimeTriggerAtMillis < now &&
+                            rule.lastRunStatus == "SUCCESS")
+                    }.forEach { rule ->
+                        engine.scheduleRule(rule)
+                    }
+                }
+
+                // 3. Recover active or expired Focus Mode sessions
+                FocusModeManager(context, prefsRepo, aiRepo).recoverExpiredSessionOnStartup()
+
+                // 4. Recover pending offline queued messages
                 val queueManager = OfflineMessageQueueManager(
                     context = context,
-                    aiMemoryRepo = AiAndMemoryRepository(db.aiAndMemoryDao()),
+                    aiMemoryRepo = aiRepo,
                     preferencesRepo = prefsRepo,
-                    keystoreCrypto = KeystoreCryptoManager(context)
+                    keystoreCrypto = keystore
                 )
                 queueManager.recoverPendingAfterRestart(staleProcessingAgeMs = 0L)
+
                 HelloPdaBus.updateRunning(
                     false,
                     "Opt-in only: microphone never auto-starts on boot. Tap Start Listener in Phone Control when ready."

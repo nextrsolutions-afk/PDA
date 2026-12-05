@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -468,7 +469,7 @@ fun ResearchScreen(
                     item(key = "res_title") {
                         PdaSectionHeader(title = "Results (${res.hits.size})", subtitle = "Source: ${res.providerLabel}")
                     }
-                    items(items = res.hits, key = { it.url }) { hit ->
+                    itemsIndexed(items = res.hits, key = { index, hit -> "${index}_${hit.url}" }) { _, hit ->
                         val ts = Instant.ofEpochMilli(hit.retrievedAtMillis)
                             .atZone(ZoneId.systemDefault())
                             .format(DateTimeFormatter.ofPattern("HH:mm"))

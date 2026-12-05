@@ -159,6 +159,21 @@ class PdaUpgradeV2Test {
             v4Db.execSQL("DROP TABLE IF EXISTS `generated_images`")
             v4Db.execSQL("DROP TABLE IF EXISTS `focus_attempt_logs`")
             v4Db.execSQL("DROP TABLE IF EXISTS `exam_plans`")
+            v4Db.execSQL("DROP TABLE IF EXISTS `reminders`")
+            v4Db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `reminders` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `notes` TEXT NOT NULL,
+                    `triggerAtMillis` INTEGER NOT NULL,
+                    `recurrence` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `snoozedUntilMillis` INTEGER,
+                    `createdAtMillis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
             v4Db.execSQL("DROP TABLE IF EXISTS `ai_provider_configs`")
             v4Db.execSQL(
                 """
@@ -214,7 +229,7 @@ class PdaUpgradeV2Test {
         }
 
         val migrated = Room.databaseBuilder(context, PdaDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(PdaDatabase.MIGRATION_4_5)
+            .addMigrations(PdaDatabase.MIGRATION_4_5, PdaDatabase.MIGRATION_5_6)
             .allowMainThreadQueries()
             .build()
         try {

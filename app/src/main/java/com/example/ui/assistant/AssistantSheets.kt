@@ -491,12 +491,23 @@ internal fun ComposerAttachmentsStrip(
 
 @Composable
 private fun AttachmentThumbnail(att: ChatAttachment, sizeDp: Int) {
-    val bitmap = remember(att.previewUri) {
+    val bitmap = remember(att.previewUri, sizeDp) {
         if (att.previewUri.startsWith("file://")) {
             val file = File(Uri.parse(att.previewUri).path ?: att.previewUri.removePrefix("file://"))
             if (file.exists()) {
                 runCatching {
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    val targetPx = (sizeDp * 3).coerceIn(64, 256)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    var sample = 1
+                    var w = bounds.outWidth
+                    var h = bounds.outHeight
+                    while (w / 2 >= targetPx && h / 2 >= targetPx) {
+                        sample *= 2
+                        w /= 2
+                        h /= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
                     BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
                 }.getOrNull()
             } else null

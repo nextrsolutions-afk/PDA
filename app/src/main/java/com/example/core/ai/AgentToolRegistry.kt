@@ -31,6 +31,7 @@ import com.example.data.local.entity.TaskEntity
 import com.example.data.local.entity.TaskPriority
 import com.example.data.local.entity.TransactionType
 import com.example.data.preferences.AssistantLanguage
+import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.SearchProviderType
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
@@ -125,8 +126,8 @@ class AgentToolRegistry(
             if (tier == PermissionTier.LEVEL_3_SENSITIVE_EXTERNAL || tier == PermissionTier.LEVEL_4_HIGH_IMPACT) {
                 return false
             }
-            if (policy.isGranted && policy.allowAutonomous && riskLevelOf(proposal.tool) == ToolRiskLevel.LOW) {
-                return true
+            if (!policy.isGranted || !policy.allowAutonomous) {
+                return false
             }
         }
         if (proposal.tool == "update_setting") {
@@ -351,6 +352,20 @@ class AgentToolRegistry(
             "list_tasks", "list_calendar_events", "search_notes" -> {
                 if (!prefs.privacyCategories.shareTasksAndSchedule) {
                     "Tasks, notes & schedule sharing is disabled in Privacy Center."
+                } else null
+            }
+            "manage_integration" -> {
+                val action = proposal.params["action"].orEmpty().lowercase()
+                if (action !in setOf("", "list") &&
+                    (prefs.masterExternalLockdown || prefs.offlineModeEnabled || prefs.privacyMode == PrivacyMode.LOCAL_PRIVATE)
+                ) {
+                    aiMemoryRepo.logPrivacyAccess(
+                        category = "EXTERNAL_INTEGRATION",
+                        actor = "Agent tool: manage_integration",
+                        detail = "Blocked remote connector test during Lockdown/Offline mode",
+                        allowed = false
+                    )
+                    "External integration tests are blocked while Master Lockdown, Offline Mode, or Local Private mode is active."
                 } else null
             }
             else -> null

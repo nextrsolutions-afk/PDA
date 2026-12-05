@@ -291,6 +291,7 @@ enum class QueuedMessageStatus(val label: String) {
     WAITING_FOR_AUTHENTICATION("Waiting for Authentication"),
     WAITING_FOR_APPROVAL("Waiting for Approval"),
     PROCESSING("Processing"),
+    DELIVERY_UNCERTAIN("Delivery Uncertain"),
     SENT("Sent"),
     DELIVERED("Delivered"),
     FAILED("Failed"),

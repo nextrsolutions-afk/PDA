@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,7 +91,12 @@ fun NotesScreen(
     var showCreate by remember { mutableStateOf(openCreateOnStart) }
     var deleteTarget by remember { mutableStateOf<NoteEntity?>(null) }
 
-    if (openCreateOnStart) onConsumeCreateTrigger()
+    LaunchedEffect(openCreateOnStart) {
+        if (openCreateOnStart) {
+            showCreate = true
+            onConsumeCreateTrigger()
+        }
+    }
 
     val categories = remember(state.notes) {
         listOf("All") + state.notes.map { it.category }.distinct().sorted()
@@ -394,7 +400,12 @@ fun RemindersScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showCreate by remember { mutableStateOf(openCreateOnStart) }
-    if (openCreateOnStart) onConsumeCreateTrigger()
+    LaunchedEffect(openCreateOnStart) {
+        if (openCreateOnStart) {
+            showCreate = true
+            onConsumeCreateTrigger()
+        }
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
