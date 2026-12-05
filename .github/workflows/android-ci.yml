@@ -119,6 +119,7 @@ jobs:
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           test -f "$APK_PATH"
+          unzip -tq "$APK_PATH" >/dev/null
           ls -lh "$APK_PATH"
 
       - name: Upload Debug APK Artifact

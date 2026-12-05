@@ -24,24 +24,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -183,25 +177,17 @@ fun SettingsScreen(
         return keywords.any { it.contains(q, ignoreCase = true) }
     }
 
-    val sectionVisibility = listOf(
+    val sectionVisibility = mapOf(
         "general" to matches("general", "profile", "name", "language", "urdu", "english"),
         "appearance" to matches("appearance", "theme", "dark", "light", "accent", "color", "material you", "dashboard"),
-        "providers" to matches("ai", "providers", "models", "gemini", "openai", "routing"),
-        "api" to matches("api", "management", "keys", "search", "tavily", "google cse", "keystore"),
-        "voice" to matches("voice", "speech", "tts", "wake", "hello pda", "microphone"),
-        "memory" to matches("memory", "personal memory", "auto suggest"),
-        "privacy" to matches("privacy", "security", "lockdown", "pii", "redaction", "history"),
-        "automations" to matches("automations", "rules", "schedule", "agent", "emergency"),
-        "notifications" to matches("notifications", "reminders", "alerts"),
-        "integrations" to matches("integrations", "github", "webhook", "workspace", "apps"),
-        "backup" to matches("data", "backup", "restore", "export", "import", "json"),
-        "permissions" to matches("permissions", "microphone", "calendar", "contacts", "location"),
-        "storage" to matches("storage", "database", "sqlite", "clear", "cache"),
-        "advanced" to matches("advanced", "reset", "audit", "logs"),
-        "about" to matches("about", "pda", "version", "help", "support"),
-        "optional" to matches("optional", "focus", "distraction", "blocking", "exam", "study", "planner")
+        "ai_api" to matches("ai", "providers", "models", "gemini", "openai", "routing", "api", "management", "keys", "search", "tavily", "google cse", "keystore"),
+        "voice" to matches("voice", "speech", "tts", "wake", "hello pda", "microphone", "offline", "local llm"),
+        "privacy" to matches("privacy", "security", "lockdown", "pii", "redaction", "history", "memory", "permissions", "notifications", "alerts", "reminders"),
+        "optional" to matches("optional", "focus", "distraction", "blocking", "exam", "study", "planner"),
+        "backup" to matches("data", "backup", "restore", "export", "import", "json", "storage", "database", "sqlite", "clear", "cache", "advanced", "reset", "audit"),
+        "about" to matches("about", "pda", "version", "help", "support")
     )
-    val anyMatches = sectionVisibility.any { it.second }
+    val anyMatches = sectionVisibility.values.any { it }
 
     LazyColumn(
         modifier = modifier
@@ -258,7 +244,7 @@ fun SettingsScreen(
         }
 
         // 1. General
-        if (sectionVisibility[0].second) {
+        if (sectionVisibility["general"] == true) {
             item(key = "sec_general") {
                 SettingsSectionCard(
                     title = "General",
@@ -299,7 +285,7 @@ fun SettingsScreen(
         }
 
         // 2. Appearance
-        if (sectionVisibility[1].second) {
+        if (sectionVisibility["appearance"] == true) {
             item(key = "sec_appearance") {
                 SettingsSectionCard(
                     title = "Appearance",
@@ -363,42 +349,30 @@ fun SettingsScreen(
             }
         }
 
-        // 3. AI Providers & Models
-        if (sectionVisibility[2].second) {
-            item(key = "sec_providers") {
+        // 3. AI Models, Search & API Keys
+        if (sectionVisibility["ai_api"] == true) {
+            item(key = "sec_api") {
                 val activeCount = apiState?.providers?.count { it.enabled } ?: 1
                 val defaultName = apiState?.providers?.firstOrNull { it.isDefault }?.let { "${it.name} (${it.modelName})" }
                     ?: "Firebase Gemini (Built-in)"
                 SettingsSectionCard(
-                    title = "AI Providers & Models",
+                    title = "AI Models, Search & Keys",
                     subtitle = "$activeCount enabled • Default: $defaultName",
-                    icon = Icons.Rounded.AutoAwesome,
-                    testTag = "settings_section_providers"
+                    icon = Icons.Rounded.Key,
+                    testTag = "settings_section_api"
                 ) {
                     Text(
-                        text = "Built-in Gemini uses Firebase AI Logic with App Check attestation. Add OpenAI-compatible or custom HTTPS models anytime.",
+                        text = "Built-in Gemini uses Firebase AI Logic with App Check. All API credentials are encrypted with Android Keystore AES-256-GCM.",
                         style = MaterialTheme.typography.bodySmall,
                         color = LocalPdaColors.current.success
                     )
                     Spacer(modifier = Modifier.height(PdaSpacing.xs))
                     PdaPrimaryButton(
-                        label = "Configure Models & Routing",
+                        label = "Manage AI Providers & Models",
                         icon = Icons.Rounded.Key,
                         onClick = { onNavigate(PdaRoute.ApiManagement) }
                     )
-                }
-            }
-        }
-
-        // 4. API Management
-        if (sectionVisibility[3].second) {
-            item(key = "sec_api") {
-                SettingsSectionCard(
-                    title = "API Management",
-                    subtitle = "Search providers and Keystore-encrypted API credentials",
-                    icon = Icons.Rounded.Key,
-                    testTag = "settings_section_api"
-                ) {
+                    Spacer(modifier = Modifier.height(PdaSpacing.sm))
                     Text("Web Search Provider", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SearchProviderType.entries.forEach { p ->
@@ -410,12 +384,6 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(PdaSpacing.xs))
-                    Text(
-                        text = "Encrypted at rest with Android Keystore AES-256-GCM.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = tavilyKeyInput,
@@ -456,36 +424,30 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PdaSecondaryButton(
-                            label = "Save Google CSE",
-                            onClick = {
-                                viewModel.saveGoogleCseCredentials(cseKeyInput, cseCxInput)
-                                cseKeyInput = ""
-                                cseCxInput = ""
-                            }
-                        )
-                        PdaSecondaryButton(
-                            label = "AI APIs",
-                            onClick = { onNavigate(PdaRoute.ApiManagement) }
-                        )
-                    }
+                    PdaSecondaryButton(
+                        label = "Save Google CSE",
+                        onClick = {
+                            viewModel.saveGoogleCseCredentials(cseKeyInput, cseCxInput)
+                            cseKeyInput = ""
+                            cseCxInput = ""
+                        }
+                    )
                 }
             }
         }
 
-        // 5. Voice & Speech
-        if (sectionVisibility[4].second) {
+        // 4. Voice, Wake & Offline Mode
+        if (sectionVisibility["voice"] == true) {
             item(key = "sec_voice") {
                 SettingsSectionCard(
-                    title = "Voice & Speech",
-                    subtitle = "Text-to-speech playback and \"Hello PDA\" wake trigger",
+                    title = "Voice, Wake & Offline",
+                    subtitle = "Text-to-speech playback, wake phrase, and offline engine",
                     icon = Icons.Rounded.RecordVoiceOver,
                     testTag = "settings_section_voice"
                 ) {
                     PdaSwitchRow(
                         title = "Speak AI Responses (TTS)",
-                        subtitle = "Read assistant replies aloud after voice prompts",
+                        subtitle = "Read assistant replies aloud",
                         checked = prefs.ttsEnabled,
                         onCheckedChange = { viewModel.updateTtsSettings(it, speechRate) }
                     )
@@ -498,58 +460,51 @@ fun SettingsScreen(
                     )
                     PdaSwitchRow(
                         title = "In-App \"Hey PDA\" / \"Hello PDA\" Wake Phrase",
-                        subtitle = "Detects \"Hey PDA\" or \"Hello PDA\" while mic is active inside Assistant",
+                        subtitle = "Detects wake phrase when listening inside Assistant",
                         checked = prefs.inAppWakePhraseEnabled,
                         onCheckedChange = viewModel::updateInAppWakePhrase
                     )
                     PdaSwitchRow(
                         title = "Route Voice Commands",
-                        subtitle = "Forward \"Hey PDA ...\" / \"Hello PDA ...\" spoken queries directly to PDA",
+                        subtitle = "Forward \"Hey PDA ...\" spoken queries directly to PDA",
                         checked = prefs.voiceCommandRoutingEnabled,
                         onCheckedChange = viewModel::updateVoiceCommandRoutingEnabled
                     )
                     PdaSwitchRow(
                         title = "Dedicated Offline Mode",
-                        subtitle = "Pause cloud AI/integrations and run deterministic local engine / Local LLM",
+                        subtitle = "Pause cloud AI and run deterministic local engine / Local LLM",
                         checked = prefs.offlineModeEnabled,
                         onCheckedChange = viewModel::updateOfflineMode
                     )
                     Text(
-                        text = "Android 15/16 & Samsung One UI note: background and lockscreen microphone wake may be restricted by OS power policies. Use the in-app mic button or opt-in Foreground Listener when needed.",
+                        text = "Android 15/16 note: background mic wake may be restricted by OS power policies. Tap the chat Mic button for instant live dictation anytime.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PdaSecondaryButton(
-                            label = "Opt-In Wake & Phone Control",
-                            onClick = { onNavigate(PdaRoute.PhoneControl) }
-                        )
-                        PdaSecondaryButton(
-                            label = "Offline & Local AI",
-                            onClick = { onNavigate(PdaRoute.OfflineSystem) }
-                        )
-                    }
                 }
             }
         }
 
-        // 6. Memory
-        if (sectionVisibility[5].second) {
-            item(key = "sec_memory") {
+        // 5. Privacy, Memory & Notifications
+        if (sectionVisibility["privacy"] == true) {
+            item(key = "sec_privacy") {
                 val approvedCount = state.memories.count { it.userApproved }
-                val pendingCount = state.memories.count { !it.userApproved }
-                val memorySubtitle = if (pendingCount > 0) {
-                    "$approvedCount approved • $pendingCount pending review"
-                } else {
-                    "$approvedCount approved personal facts stored"
-                }
                 SettingsSectionCard(
-                    title = "Memory",
-                    subtitle = memorySubtitle,
-                    icon = Icons.Rounded.Psychology,
-                    testTag = "settings_section_memory"
+                    title = "Privacy, Memory & Safety",
+                    subtitle = if (prefs.masterExternalLockdown) {
+                        "Master Lockdown ON • $approvedCount saved memories"
+                    } else {
+                        "${prefs.privacyMode.label} • $approvedCount saved memories"
+                    },
+                    icon = Icons.Rounded.Security,
+                    testTag = "settings_section_privacy"
                 ) {
+                    PdaSwitchRow(
+                        title = "Save Conversation History",
+                        subtitle = "Keep past chat threads in local Room database",
+                        checked = prefs.saveConversationHistory,
+                        onCheckedChange = { viewModel.updatePrivacySettings(prefs.memoryAutoSuggest, it) }
+                    )
                     PdaSwitchRow(
                         title = "Enable Persistent AI Memory",
                         subtitle = "Allow PDA to reference approved personal facts",
@@ -562,122 +517,87 @@ fun SettingsScreen(
                         checked = prefs.memoryAutoSuggest,
                         onCheckedChange = { viewModel.updatePrivacySettings(it, prefs.saveConversationHistory) }
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    PdaSecondaryButton(
-                        label = "Manage Saved Memories",
-                        onClick = { onNavigate(PdaRoute.Memory) }
-                    )
-                }
-            }
-        }
-
-        // 7. Privacy & Security
-        if (sectionVisibility[6].second) {
-            item(key = "sec_privacy") {
-                SettingsSectionCard(
-                    title = "Privacy & Security",
-                    subtitle = if (prefs.masterExternalLockdown) "Master Lockdown ON" else prefs.privacyMode.label,
-                    icon = Icons.Rounded.Security,
-                    testTag = "settings_section_privacy"
-                ) {
                     PdaSwitchRow(
-                        title = "Save Conversation History",
-                        subtitle = "Keep past chat threads in local Room database",
-                        checked = prefs.saveConversationHistory,
-                        onCheckedChange = { viewModel.updatePrivacySettings(prefs.memoryAutoSuggest, it) }
+                        title = "Reminder & Automation Notifications",
+                        subtitle = "Show local alerts for due reminders and rule runs",
+                        checked = prefs.notificationsEnabled,
+                        onCheckedChange = viewModel::updateNotificationsEnabled
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         PdaPrimaryButton(
-                            label = "Owner Security Center (Code A / B)",
+                            label = "Owner Security (Code A/B)",
                             icon = Icons.Rounded.VerifiedUser,
                             onClick = { onNavigate(PdaRoute.SecurityCenter) }
                         )
                         PdaSecondaryButton(
-                            label = "Open Privacy Center",
+                            label = "Privacy Center",
                             icon = Icons.Rounded.Security,
                             onClick = { onNavigate(PdaRoute.PrivacyCenter) }
                         )
-                    }
-                }
-            }
-        }
-
-        // 8. Automations
-        if (sectionVisibility[7].second) {
-            item(key = "sec_automations") {
-                SettingsSectionCard(
-                    title = "Automations",
-                    subtitle = if (prefs.emergencyAutomationShutdown) "Emergency Shutdown Active" else "Scheduled triggers & agent approval policy",
-                    icon = Icons.Rounded.Bolt,
-                    testTag = "settings_section_automations"
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PdaSecondaryButton(
-                            label = "Automation Center",
-                            onClick = { onNavigate(PdaRoute.Automations) }
+                            label = "4-Tier Permissions",
+                            onClick = { onNavigate(PdaRoute.PermissionsCenter) }
                         )
                         PdaSecondaryButton(
-                            label = "Agent Audit Log",
-                            onClick = { onNavigate(PdaRoute.AuditLog) }
+                            label = "Saved Memories ($approvedCount)",
+                            onClick = { onNavigate(PdaRoute.Memory) }
                         )
                     }
                 }
             }
         }
 
-        // 9. Notifications
-        if (sectionVisibility[8].second) {
-            item(key = "sec_notifications") {
+        // 6. Optional Modules (Default OFF)
+        if (sectionVisibility["optional"] == true) {
+            item(key = "sec_optional_features") {
                 SettingsSectionCard(
-                    title = "Notifications",
-                    subtitle = "Reminders and automation digest alerts",
-                    icon = Icons.Rounded.Notifications,
-                    testTag = "settings_section_notifications"
+                    title = "Optional Modules (Default OFF)",
+                    subtitle = "Enable Focus Distraction Monitoring or Exam Planner only when needed",
+                    icon = Icons.Rounded.School,
+                    testTag = "settings_section_optional"
                 ) {
                     PdaSwitchRow(
-                        title = "Enable Notifications",
-                        subtitle = "Show local notifications for due reminders and rules",
-                        checked = prefs.notificationsEnabled,
-                        onCheckedChange = viewModel::updateNotificationsEnabled
+                        title = "Focus Distraction Monitoring",
+                        subtitle = "Uses UsageStats during active Focus sessions to log distraction switches",
+                        checked = prefs.focusBlockingFeatureEnabled,
+                        onCheckedChange = viewModel::updateFocusBlockingFeatureEnabled
+                    )
+                    PdaSwitchRow(
+                        title = "Exam & Study Planner",
+                        subtitle = "Exam deadlines, chapter readiness & AI timetable builder",
+                        checked = prefs.examPlannerEnabled,
+                        onCheckedChange = viewModel::updateExamPlannerEnabled
                     )
                 }
             }
         }
 
-        // 10. Integrations
-        if (sectionVisibility[9].second) {
-            item(key = "sec_integrations") {
-                SettingsSectionCard(
-                    title = "Integrations",
-                    subtitle = "${state.integrations.size} connected services & device intents",
-                    icon = Icons.Rounded.Extension,
-                    testTag = "settings_section_integrations"
-                ) {
-                    PdaSecondaryButton(
-                        label = "Manage Integrations",
-                        onClick = { onNavigate(PdaRoute.Integrations) }
-                    )
-                }
-            }
-        }
-
-        // 11. Data & Backup
-        if (sectionVisibility[10].second) {
+        // 7. Data, Storage & Backup
+        if (sectionVisibility["backup"] == true) {
             item(key = "sec_backup") {
                 val driveConnected = state.integrations.any {
                     it.integrationType == IntegrationKind.GOOGLE_DRIVE.name && it.isConnected
                 }
                 SettingsSectionCard(
-                    title = "Data & Backup",
-                    subtitle = if (driveConnected) {
-                        "Export/restore local JSON or optionally upload to Google Drive"
-                    } else {
-                        "Export or restore all local Room records as JSON (Google Drive optional)"
-                    },
+                    title = "Data, Storage & Backup",
+                    subtitle = "${state.localStorageLabel} • ${state.conversations.size} chats • ${state.knowledgeDocs.size} docs",
                     icon = Icons.Rounded.Backup,
                     testTag = "settings_section_backup"
                 ) {
+                    Text(
+                        text = if (driveConnected) {
+                            "Export/restore encrypted-safe JSON backups locally or upload to connected Google Drive."
+                        } else {
+                            "Export or restore all local Room records as JSON anytime."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -715,77 +635,13 @@ fun SettingsScreen(
                                 onClick = { viewModel.backupToConnectedDrive() }
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // 12. Permissions
-        if (sectionVisibility[11].second) {
-            item(key = "sec_permissions") {
-                SettingsSectionCard(
-                    title = "Permissions",
-                    subtitle = "4-Tier Action Governance, Runtime Permissions & Android Services",
-                    icon = Icons.Rounded.Security,
-                    testTag = "settings_section_permissions"
-                ) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PdaSecondaryButton(
-                            label = "4-Tier Permissions Center",
-                            onClick = { onNavigate(PdaRoute.PermissionsCenter) }
-                        )
-                        PdaSecondaryButton(
-                            label = "Android Runtime Permissions",
-                            onClick = { onNavigate(PdaRoute.Integrations) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 13. Storage
-        if (sectionVisibility[12].second) {
-            item(key = "sec_storage") {
-                SettingsSectionCard(
-                    title = "Storage",
-                    subtitle = state.localStorageLabel,
-                    icon = Icons.Rounded.Storage,
-                    testTag = "settings_section_storage"
-                ) {
-                    Text(
-                        text = "${state.conversations.size} conversations • ${state.memories.size} memories • ${state.knowledgeDocs.size} documents",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(PdaSpacing.xs))
-                    PdaDestructiveButton(
-                        label = "Clear All Chat History",
-                        icon = Icons.Rounded.DeleteSweep,
-                        onClick = { showConfirmClearHistory = true }
-                    )
-                }
-            }
-        }
-
-        // 14. Advanced Settings
-        if (sectionVisibility[13].second) {
-            item(key = "sec_advanced") {
-                SettingsSectionCard(
-                    title = "Advanced Settings",
-                    subtitle = "Audit logs, UI reset, and developer diagnostics",
-                    icon = Icons.Rounded.Tune,
-                    testTag = "settings_section_advanced"
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PdaSecondaryButton(
-                            label = "Agent Audit Log",
-                            onClick = { onNavigate(PdaRoute.AuditLog) }
+                        PdaDestructiveButton(
+                            label = "Clear Chat History",
+                            icon = Icons.Rounded.DeleteSweep,
+                            onClick = { showConfirmClearHistory = true }
                         )
                         PdaDestructiveButton(
-                            label = "Reset UI Preferences",
+                            label = "Reset UI",
                             icon = Icons.Rounded.RestartAlt,
                             onClick = { showConfirmResetUi = true }
                         )
@@ -794,48 +650,8 @@ fun SettingsScreen(
             }
         }
 
-        // 15. Optional Study & Focus Features (Default OFF)
-        if (sectionVisibility[15].second) {
-            item(key = "sec_optional_features") {
-                SettingsSectionCard(
-                    title = "Optional Features (Default OFF)",
-                    subtitle = "Enable Focus Distraction Monitoring or Exam & Study Planner only if you need them",
-                    icon = Icons.Rounded.School,
-                    testTag = "settings_section_optional"
-                ) {
-                    PdaSwitchRow(
-                        title = "Focus Distraction Monitoring",
-                        subtitle = "Uses UsageStats during active Focus sessions to log distraction switches & alert you",
-                        checked = prefs.focusBlockingFeatureEnabled,
-                        onCheckedChange = viewModel::updateFocusBlockingFeatureEnabled
-                    )
-                    PdaSwitchRow(
-                        title = "Exam & Study Planner",
-                        subtitle = "Exam deadlines, chapter readiness & AI timetable builder",
-                        checked = prefs.examPlannerEnabled,
-                        onCheckedChange = viewModel::updateExamPlannerEnabled
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PdaSecondaryButton(
-                            label = "Open Focus Mode",
-                            onClick = { onNavigate(PdaRoute.FocusMode) }
-                        )
-                        PdaSecondaryButton(
-                            label = "Open Exam Planner",
-                            onClick = { onNavigate(PdaRoute.ExamPlanner) }
-                        )
-                        PdaSecondaryButton(
-                            label = "AI Image Studio",
-                            onClick = { onNavigate(PdaRoute.ImageStudio) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 16. About PDA
-        if (sectionVisibility[14].second) {
+        // 8. About PDA
+        if (sectionVisibility["about"] == true) {
             item(key = "sec_about") {
                 SettingsSectionCard(
                     title = "About PDA",

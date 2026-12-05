@@ -274,6 +274,9 @@ fun PrivacyCenterScreen(
                 PdaSwitchRow("Allow Calendar Sync Tool", cats.allowCalendarTool, {
                     viewModel.updatePrivacyCategories(cats.copy(allowCalendarTool = it))
                 })
+                PdaSwitchRow("Share Device Notifications with AI", cats.shareNotificationsWithAi, {
+                    viewModel.updatePrivacyCategories(cats.copy(shareNotificationsWithAi = it))
+                })
             }
         }
 

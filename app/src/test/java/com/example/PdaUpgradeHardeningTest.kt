@@ -1007,4 +1007,155 @@ class PdaUpgradeHardeningTest {
         assertTrue(bigRes.isFailure)
         assertTrue(bigRes.exceptionOrNull()?.message.orEmpty().contains("20 MB"))
     }
+
+    @Test
+    fun finalHardening_notificationGateHistoryRedactionScheduledDedupAndBootRecovery() = runTest {
+        // 1. Notification feed is gated by Privacy Center and redacts PII when enabled
+        com.example.core.device.PdaDeviceServiceBridge.clearCapturedNotifications()
+        com.example.core.device.PdaDeviceServiceBridge.recordNotification(
+            com.example.core.device.CapturedDeviceNotification(
+                key = "n1",
+                packageName = "com.bank.alert",
+                title = "Bank Alert",
+                text = "User email john.doe@example.com phone +923001234567",
+                postedAtMillis = 1_750_000_000_000L
+            )
+        )
+        val registry = AgentToolRegistry(
+            productivityRepo = prodRepo,
+            lifeModulesRepo = lifeRepo,
+            aiMemoryRepo = aiRepo,
+            searchProvider = object : SearchProvider {
+                override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
+                    SearchOutcome.Unavailable("Disabled")
+            },
+            deviceManager = DeviceIntegrationManager(context),
+            reminderScheduler = ReminderScheduler(context),
+            preferencesRepo = prefsRepo
+        )
+        prefsRepo.updatePrivacyCategories(
+            com.example.data.preferences.PrivacyCategoryPermissions(
+                shareNotificationsWithAi = false,
+                redactPiiInPrompts = true
+            )
+        )
+        val blockedNotif = registry.executeProposal(
+            ToolProposal("get_notifications_summary", "Read notifications", params = emptyMap()),
+            SearchProviderType.WIKIPEDIA_OPEN
+        )
+        assertFalse(blockedNotif.success)
+        assertTrue(blockedNotif.message.contains("Privacy Center", ignoreCase = true))
+
+        prefsRepo.updatePrivacyCategories(
+            com.example.data.preferences.PrivacyCategoryPermissions(
+                shareNotificationsWithAi = true,
+                redactPiiInPrompts = true
+            )
+        )
+        val allowedNotif = registry.executeProposal(
+            ToolProposal("get_notifications_summary", "Read notifications", params = emptyMap()),
+            SearchProviderType.WIKIPEDIA_OPEN
+        )
+        assertTrue(allowedNotif.success)
+        assertFalse(allowedNotif.message.contains("john.doe@example.com"))
+        assertFalse(allowedNotif.message.contains("+923001234567"))
+        com.example.core.device.PdaDeviceServiceBridge.clearCapturedNotifications()
+
+        // 2. AiRouter redacts PII inside conversation history as well as prompt & system text
+        var capturedHistoryText = ""
+        val inspectingAdapter = object : com.example.core.ai.AiProviderAdapter {
+            override val supportedKinds = setOf(AiProviderKind.OPENAI_COMPATIBLE)
+            override suspend fun testConnection(
+                config: AiProviderConfigEntity,
+                apiKey: String?
+            ): com.example.core.ai.ProviderConnectivityResult =
+                com.example.core.ai.ProviderConnectivityResult(true, 200, 1L, "OK")
+            override suspend fun streamChat(
+                config: AiProviderConfigEntity,
+                apiKey: String?,
+                history: List<com.example.data.local.entity.ChatMessageEntity>,
+                userMessage: String,
+                systemInstructionText: String,
+                attachments: List<com.example.core.ai.ChatAttachment>,
+                modelOverride: String?,
+                onPartialText: (String) -> Unit
+            ): String {
+                capturedHistoryText = history.joinToString("\n") { it.content }
+                return "Ack"
+            }
+        }
+        val routerProvId = aiRepo.saveAiProvider(
+            AiProviderConfigEntity(
+                name = "RedactProbe",
+                providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                baseUrl = "https://api.example.com/v1",
+                modelName = "gpt-4o",
+                enabled = true,
+                isDefault = true
+            )
+        )
+        val router = AiRouter(
+            aiMemoryRepo = aiRepo,
+            preferencesRepo = prefsRepo,
+            keystoreCrypto = keystore,
+            adapters = listOf(inspectingAdapter),
+            appContext = null
+        )
+        router.streamForTask(
+            taskKind = com.example.core.ai.AiTaskKind.CHAT,
+            history = listOf(
+                com.example.data.local.entity.ChatMessageEntity(
+                    conversationId = 1L,
+                    role = "USER",
+                    content = "My secret email is alice@corp.io",
+                    timestampMillis = 100L
+                )
+            ),
+            userMessage = "Hello",
+            systemInstructionText = "Sys",
+            preferredProviderId = routerProvId,
+            onPartialText = {}
+        )
+        assertFalse(capturedHistoryText.contains("alice@corp.io"))
+
+        // 3. AutomationEngine deduplicates back-to-back scheduled triggers within 60s
+        val ruleId = aiRepo.saveAutomationRule(
+            AutomationRuleEntity(
+                name = "Morning Note",
+                triggerType = AutomationTriggerType.DAILY.name,
+                conditionType = AutomationConditionType.ALWAYS.name,
+                actionType = AutomationActionType.CREATE_NOTE.name,
+                actionTitle = "Dedup Test Note",
+                actionPayload = "Body",
+                isEnabled = true
+            )
+        )
+        val engine = AutomationEngine(
+            context = context,
+            productivityRepo = prodRepo,
+            lifeModulesRepo = lifeRepo,
+            aiMemoryRepo = aiRepo,
+            preferencesRepo = prefsRepo,
+            reminderScheduler = ReminderScheduler(context),
+            aiProvider = router
+        )
+        val notesBefore = db.productivityDao().getAllNotesSync().size
+        val firstScheduled = engine.runRuleById(ruleId, bypassApproval = false, isScheduledTrigger = true)
+        assertEquals("SUCCESS", firstScheduled.status)
+        val secondScheduled = engine.runRuleById(ruleId, bypassApproval = false, isScheduledTrigger = true)
+        assertEquals("SKIPPED", secondScheduled.status)
+        assertEquals(notesBefore + 1, db.productivityDao().getAllNotesSync().size)
+
+        // Manual run remains allowed
+        val manualRun = engine.runRuleById(ruleId, bypassApproval = false, isScheduledTrigger = false)
+        assertEquals("SUCCESS", manualRun.status)
+        assertEquals(notesBefore + 2, db.productivityDao().getAllNotesSync().size)
+
+        // 4. Boot & Package-Replacement recovery actions
+        assertTrue(com.example.core.messaging.BootCompletedReceiver.isRecoveryAction(android.content.Intent.ACTION_BOOT_COMPLETED))
+        assertTrue(com.example.core.messaging.BootCompletedReceiver.isRecoveryAction(android.content.Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertTrue(com.example.core.messaging.BootCompletedReceiver.isRecoveryAction("android.intent.action.QUICKBOOT_POWERON"))
+        assertFalse(com.example.core.messaging.BootCompletedReceiver.isRecoveryAction(android.content.Intent.ACTION_AIRPLANE_MODE_CHANGED))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
 }

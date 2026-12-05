@@ -76,7 +76,8 @@ data class PrivacyCategoryPermissions(
     val allowExternalAi: Boolean = true,
     val allowExternalSearch: Boolean = true,
     val allowExternalIntegrations: Boolean = true,
-    val redactPiiInPrompts: Boolean = true
+    val redactPiiInPrompts: Boolean = true,
+    val shareNotificationsWithAi: Boolean = false
 )
 
 @Serializable

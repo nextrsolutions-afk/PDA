@@ -2,6 +2,7 @@ package com.example.core.offline
 
 import android.content.Context
 import android.net.Uri
+import android.os.StatFs
 import android.provider.OpenableColumns
 import com.example.core.ai.DiscoveredModelInfo
 import com.example.core.ai.LocalInferenceGateway
@@ -24,6 +25,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -659,7 +662,7 @@ class LocalLlmManager(
                     throw IllegalStateException("Partial file range rejected (HTTP 416); retry download from start.")
                 }
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("Download failed with HTTP ${response.code}.")
+                    throw IllegalStateException(formatHttpErrorMessage(response.code))
                 }
                 val contentType = response.header("Content-Type").orEmpty().lowercase()
                 if ("text/html" in contentType || "application/xhtml" in contentType) {
@@ -686,12 +689,19 @@ class LocalLlmManager(
                     isResumed && contentLength > 0L -> existingBytes + contentLength
                     else -> contentLength
                 }
+                val remainingBytesToWrite = when {
+                    totalBytes > 0L -> (totalBytes - if (isResumed) existingBytes else 0L).coerceAtLeast(0L)
+                    contentLength > 0L -> contentLength
+                    else -> -1L
+                }
+                checkAvailableStorage(remainingBytesToWrite, queryAvailableBytes(modelsDir)).getOrThrow()
                 var downloaded = if (isResumed) existingBytes else 0L
 
                 body.byteStream().use { input ->
                     FileOutputStream(partFile, isResumed).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             if (downloadCancelRequested) {
                                 throw CancellationException("Download cancelled by user.")
                             }
@@ -815,6 +825,11 @@ class LocalLlmManager(
             return@withContext Result.failure(err)
         }
 
+        val declaredSize = resolveDeclaredFileSize(uri)
+        checkAvailableStorage(declaredSize, queryAvailableBytes(modelsDir)).onFailure { err ->
+            return@withContext Result.failure(err)
+        }
+
         val safeName = originalName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val destFile = File(modelsDir, safeName)
         return@withContext try {
@@ -823,6 +838,7 @@ class LocalLlmManager(
                 FileOutputStream(destFile).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read <= 0) break
                         output.write(buffer, 0, read)
@@ -972,6 +988,26 @@ class LocalLlmManager(
         return uri.lastPathSegment?.substringAfterLast('/')
     }
 
+    private fun resolveDeclaredFileSize(uri: Uri): Long {
+        runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (idx >= 0 && !cursor.isNull(idx)) return cursor.getLong(idx)
+                    }
+                }
+        }
+        return -1L
+    }
+
+    private fun queryAvailableBytes(dir: File): Long {
+        val statBytes = runCatching { StatFs(dir.absolutePath).availableBytes }.getOrDefault(-1L)
+        if (statBytes > 0L) return statBytes
+        val usable = runCatching { dir.usableSpace }.getOrDefault(-1L)
+        return if (usable > 0L) usable else statBytes
+    }
+
     private fun buildConversationPrompt(history: List<ChatMessageEntity>, latestUserMessage: String): String {
         val recent = history.takeLast(6)
         if (recent.isEmpty()) return latestUserMessage
@@ -987,6 +1023,32 @@ class LocalLlmManager(
     }
 
     companion object {
+        const val STORAGE_SAFETY_MARGIN_BYTES = 64L * 1024L * 1024L
+
+        fun formatHttpErrorMessage(statusCode: Int): String = when (statusCode) {
+            401, 403 -> "Download denied (HTTP $statusCode): this model URL requires authentication or gated repository license acceptance. Download manually in browser or provide an authorized direct URL."
+            else -> "Download failed with HTTP $statusCode."
+        }
+
+        fun checkAvailableStorage(
+            requiredBytes: Long,
+            availableBytes: Long,
+            safetyMarginBytes: Long = STORAGE_SAFETY_MARGIN_BYTES
+        ): Result<Unit> {
+            if (requiredBytes <= 0L || availableBytes < 0L) return Result.success(Unit)
+            val neededWithBuffer = requiredBytes + safetyMarginBytes.coerceAtLeast(0L)
+            if (availableBytes < neededWithBuffer) {
+                val neededMb = (neededWithBuffer / (1024L * 1024L)).coerceAtLeast(1L)
+                val availMb = (availableBytes / (1024L * 1024L)).coerceAtLeast(0L)
+                return Result.failure(
+                    IllegalStateException(
+                        "Insufficient free storage: requires at least ${neededMb} MB free (including safety buffer), only ${availMb} MB available."
+                    )
+                )
+            }
+            return Result.success(Unit)
+        }
+
         fun validateModelFormat(fileNameOrUrl: String): Result<String> {
             val clean = fileNameOrUrl.trim().substringBefore('?')
             val lower = clean.lowercase()

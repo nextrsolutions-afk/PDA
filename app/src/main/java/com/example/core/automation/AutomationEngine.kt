@@ -204,11 +204,12 @@ class AutomationEngine(
 
     suspend fun runRuleById(
         ruleId: Long,
-        bypassApproval: Boolean = false
+        bypassApproval: Boolean = false,
+        isScheduledTrigger: Boolean = false
     ): AutomationExecutionOutcome {
         val rule = aiMemoryRepo.getAutomationRuleById(ruleId)
             ?: return AutomationExecutionOutcome("FAILED", "Automation rule #$ruleId not found.")
-        return executeRule(rule, bypassApproval)
+        return executeRule(rule, bypassApproval, isScheduledTrigger)
     }
 
     suspend fun runAppEventRules() {
@@ -222,7 +223,8 @@ class AutomationEngine(
 
     suspend fun executeRule(
         rule: AutomationRuleEntity,
-        bypassApproval: Boolean = false
+        bypassApproval: Boolean = false,
+        isScheduledTrigger: Boolean = false
     ): AutomationExecutionOutcome {
         val startedAt = System.currentTimeMillis()
         val prefs = preferencesRepo.preferencesFlow.first()
@@ -236,6 +238,24 @@ class AutomationEngine(
         if (!rule.isEnabled) {
             val outcome = AutomationExecutionOutcome("SKIPPED", "Rule '${rule.name}' is disabled.")
             persistOutcome(rule, outcome, startedAt)
+            return outcome
+        }
+
+        if (isScheduledTrigger && isDuplicateScheduledTrigger(rule, startedAt)) {
+            val outcome = AutomationExecutionOutcome(
+                "SKIPPED",
+                "Skipped duplicate scheduled trigger for '${rule.name}' within 60s cooldown."
+            )
+            aiMemoryRepo.recordAutomationRun(
+                AutomationRunLogEntity(
+                    ruleId = rule.id,
+                    ruleName = rule.name,
+                    status = outcome.status,
+                    message = outcome.message,
+                    startedAtMillis = startedAt,
+                    finishedAtMillis = System.currentTimeMillis()
+                )
+            )
             return outcome
         }
 
@@ -471,10 +491,21 @@ class AutomationEngine(
 
     companion object {
         const val EXTRA_RULE_ID = "extra_automation_rule_id"
+        const val SCHEDULED_DEDUP_WINDOW_MS = 60_000L
         private const val TAG_ALL_AUTOMATIONS = "pda_automation"
 
         private fun uniqueWorkName(ruleId: Long) = "pda_automation_rule_$ruleId"
         private fun ruleTag(ruleId: Long) = "pda_automation_tag_$ruleId"
+
+        fun isDuplicateScheduledTrigger(
+            rule: AutomationRuleEntity,
+            nowMillis: Long,
+            dedupWindowMs: Long = SCHEDULED_DEDUP_WINDOW_MS
+        ): Boolean {
+            val lastRun = rule.lastRunAtMillis ?: return false
+            if (rule.lastRunStatus != "SUCCESS") return false
+            return (nowMillis - lastRun) in 0L until dedupWindowMs
+        }
 
         fun evaluateCondition(
             conditionType: AutomationConditionType,
@@ -571,7 +602,7 @@ class AutomationWorker(
                 aiProvider = aiRouter
             )
 
-            val outcome = engine.runRuleById(ruleId, bypassApproval = false)
+            val outcome = engine.runRuleById(ruleId, bypassApproval = false, isScheduledTrigger = true)
             when {
                 outcome.status == "BLOCKED" -> Result.failure()
                 outcome.status == "FAILED" && outcome.message.contains("not found", ignoreCase = true) -> Result.failure()

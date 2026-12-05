@@ -27,11 +27,8 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.DrawerValue
@@ -500,18 +497,7 @@ fun PdaApp(
                                             }
                                             HorizontalDivider()
                                             DropdownMenuItem(
-                                                text = { Text("Settings") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.Settings)
-                                                },
-                                                modifier = Modifier.testTag("profile_menu_settings")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Edit Dashboard") },
+                                                text = { Text("Edit Home Dashboard") },
                                                 leadingIcon = {
                                                     Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 },
@@ -520,26 +506,6 @@ fun PdaApp(
                                                     navigateAny(PdaRoute.EditDashboard)
                                                 },
                                                 modifier = Modifier.testTag("profile_menu_edit_dashboard")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("API Management") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.ApiManagement)
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Privacy & Security") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.PrivacyCenter)
-                                                }
                                             )
                                             DropdownMenuItem(
                                                 text = { Text("Owner Security Center") },
@@ -552,14 +518,15 @@ fun PdaApp(
                                                 }
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("AI Image Studio") },
+                                                text = { Text("Settings") },
                                                 leadingIcon = {
-                                                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 },
                                                 onClick = {
                                                     showProfileMenu = false
-                                                    navigateAny(PdaRoute.ImageStudio)
-                                                }
+                                                    navigateAny(PdaRoute.Settings)
+                                                },
+                                                modifier = Modifier.testTag("profile_menu_settings")
                                             )
                                             DropdownMenuItem(
                                                 text = { Text("Help & About") },

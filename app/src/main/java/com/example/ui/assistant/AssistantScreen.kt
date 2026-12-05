@@ -28,28 +28,18 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -112,9 +102,8 @@ import com.example.ui.theme.PdaSpacing
 import kotlinx.coroutines.launch
 
 private enum class PendingAudioAction {
-    OPEN_VOICE_SHEET,
-    SPEAK_TO_EDIT,
-    SPEAK_AND_SEND,
+    DIRECT_DICTATION,
+    OPEN_VOICE_SETTINGS,
     VOICE_CONVERSATION
 }
 
@@ -148,7 +137,7 @@ fun AssistantScreen(
     var deleteTarget by remember { mutableStateOf<ConversationEntity?>(null) }
     var editMessageTarget by remember { mutableStateOf<ChatMessageEntity?>(null) }
     var copiedFeedback by remember { mutableStateOf(false) }
-    var pendingAudioAction by remember { mutableStateOf(PendingAudioAction.OPEN_VOICE_SHEET) }
+    var pendingAudioAction by remember { mutableStateOf(PendingAudioAction.DIRECT_DICTATION) }
 
     val listState = rememberLazyListState()
     val showScrollToBottom by remember {
@@ -164,15 +153,8 @@ fun AssistantScreen(
     ) { granted ->
         if (granted) {
             when (pendingAudioAction) {
-                PendingAudioAction.OPEN_VOICE_SHEET -> showVoiceSheet = true
-                PendingAudioAction.SPEAK_TO_EDIT -> {
-                    showVoiceSheet = false
-                    viewModel.startVoiceForReviewEdit()
-                }
-                PendingAudioAction.SPEAK_AND_SEND -> {
-                    showVoiceSheet = false
-                    viewModel.startVoiceDirectSend(wakePhraseOnly = state.preferences.inAppWakePhraseEnabled)
-                }
+                PendingAudioAction.DIRECT_DICTATION -> viewModel.startLiveDictation(inputText)
+                PendingAudioAction.OPEN_VOICE_SETTINGS -> showVoiceSheet = true
                 PendingAudioAction.VOICE_CONVERSATION -> viewModel.startVoiceConversation()
             }
         }
@@ -184,6 +166,24 @@ fun AssistantScreen(
         } else {
             pendingAudioAction = action
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Stream spoken words live into the main message box as the user talks
+    LaunchedEffect(state.isLiveDictating, state.partialVoiceText) {
+        if (state.isLiveDictating && state.partialVoiceText.isNotBlank()) {
+            inputText = AssistantViewModel.combineVoiceDictation(
+                state.liveDictationPrefix,
+                state.partialVoiceText
+            )
+        }
+    }
+
+    // Commit final utterance cleanly into the composer box when speech finishes
+    LaunchedEffect(state.finalizedDictationVersion) {
+        if (state.finalizedDictationVersion > 0L && state.finalizedDictationText != null) {
+            inputText = state.finalizedDictationText!!
+            viewModel.consumeFinalizedDictation()
         }
     }
 
@@ -208,8 +208,8 @@ fun AssistantScreen(
             viewModel.sendMessage(initialPrompt)
             onConsumeInitialTrigger()
         } else if (triggerVoiceOnStart) {
-            runWithAudioPermission(PendingAudioAction.SPEAK_AND_SEND) {
-                viewModel.startVoiceDirectSend(wakePhraseOnly = false)
+            runWithAudioPermission(PendingAudioAction.DIRECT_DICTATION) {
+                viewModel.startLiveDictation(inputText)
             }
             onConsumeInitialTrigger()
         }
@@ -408,7 +408,15 @@ fun AssistantScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Voice Agent & Settings") },
+                                text = { Text("Conversation History") },
+                                leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showHistorySheet = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Voice & Speech Options") },
                                 leadingIcon = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showOverflowMenu = false
@@ -416,6 +424,7 @@ fun AssistantScreen(
                                 }
                             )
                             if (state.messages.isNotEmpty()) {
+                                HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text("Share / Export Chat") },
                                     leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -433,103 +442,6 @@ fun AssistantScreen(
                                     }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text("Conversation History") },
-                                leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showHistorySheet = true
-                                }
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Agent Tools Manager") },
-                                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.ToolManagement)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Offline System") },
-                                leadingIcon = { Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.OfflineSystem)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("AI Providers & Models") },
-                                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.ApiManagement)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Integrations & Queue") },
-                                leadingIcon = { Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.Integrations)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Tasks & Automations") },
-                                leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.Tasks)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Focus Mode") },
-                                leadingIcon = { Icon(Icons.Rounded.DoNotDisturbOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.FocusMode)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Dynamic Pages (Level A)") },
-                                leadingIcon = { Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.DynamicPages)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Phone Control Services") },
-                                leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.PhoneControl)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Controlled Dev (Level B)") },
-                                leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.ControlledDev)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Privacy & Permissions") },
-                                leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.PrivacyCenter)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Settings") },
-                                leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onNavigate(PdaRoute.Settings)
-                                }
-                            )
                         }
                     }
                 }
@@ -600,39 +512,7 @@ fun AssistantScreen(
             }
         }
 
-        val showVoiceBar = state.voiceState != VoiceState.IDLE ||
-            state.voiceError != null ||
-            state.voiceCaptureMode != VoiceCaptureMode.NONE
-        AnimatedVisibility(visible = showVoiceBar) {
-            VoiceStatusBar(
-                voiceState = state.voiceState,
-                voiceCaptureMode = state.voiceCaptureMode,
-                partialTranscript = state.partialVoiceText,
-                voiceDraft = state.voiceTranscriptDraft,
-                voiceRmsLevel = state.voiceRmsLevel,
-                voiceError = state.voiceError,
-                onDraftChange = viewModel::updateVoiceTranscriptDraft,
-                onSendDraft = { viewModel.sendVoiceDraft(speakResponse = state.preferences.ttsEnabled) },
-                onInsertDraftToComposer = { draft ->
-                    inputText = if (inputText.isBlank()) draft else "$inputText $draft"
-                    viewModel.cancelVoiceCapture()
-                },
-                onRetryDirectSend = {
-                    runWithAudioPermission(PendingAudioAction.SPEAK_AND_SEND) {
-                        viewModel.startVoiceDirectSend()
-                    }
-                },
-                onRetryEditCapture = {
-                    runWithAudioPermission(PendingAudioAction.SPEAK_TO_EDIT) {
-                        viewModel.startVoiceForReviewEdit()
-                    }
-                },
-                onStopListening = { viewModel.voiceController.stopListening() },
-                onStopSpeaking = { viewModel.voiceController.stopSpeaking() },
-                onDismissCapture = viewModel::cancelVoiceCapture,
-                onOpenVoiceConversation = { showVoiceSheet = true }
-            )
-        }
+        // Compact inline voice status strip moved directly above composer for eye-level live dictation
 
         AgentActivityBanner(
             activity = state.agentActivity,
@@ -818,6 +698,31 @@ fun AssistantScreen(
             }
         }
 
+        val isMicListening = state.voiceState == VoiceState.LISTENING_COMMAND ||
+            state.voiceState == VoiceState.LISTENING_WAKE_PHRASE ||
+            state.voiceState == VoiceState.PROCESSING ||
+            state.isLiveDictating
+        val showVoiceBar = isMicListening || state.voiceState == VoiceState.SPEAKING || state.voiceError != null
+        AnimatedVisibility(visible = showVoiceBar) {
+            VoiceStatusBar(
+                voiceState = state.voiceState,
+                languageLabel = state.preferences.language.label,
+                isLiveDictating = state.isLiveDictating,
+                voiceRmsLevel = state.voiceRmsLevel,
+                voiceError = state.voiceError,
+                onRetryListening = {
+                    runWithAudioPermission(PendingAudioAction.DIRECT_DICTATION) {
+                        viewModel.startLiveDictation(inputText)
+                    }
+                },
+                onStopListening = {
+                    inputText = viewModel.stopLiveDictation(inputText)
+                },
+                onStopSpeaking = { viewModel.voiceController.stopSpeaking() },
+                onDismissError = viewModel::dismissVoiceError
+            )
+        }
+
         // Bottom Floating Capsule Composer Bar
         Box(
             modifier = Modifier
@@ -827,7 +732,10 @@ fun AssistantScreen(
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, LocalPdaColors.current.glassBorder),
+                border = BorderStroke(
+                    width = if (isMicListening) 1.8.dp else 1.dp,
+                    color = if (isMicListening) MaterialTheme.colorScheme.primary else LocalPdaColors.current.glassBorder
+                ),
                 shadowElevation = if (LocalPdaColors.current.isDark) 6.dp else 3.dp,
                 tonalElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
@@ -857,13 +765,19 @@ fun AssistantScreen(
 
                     OutlinedTextField(
                         value = inputText,
-                        onValueChange = { inputText = it },
+                        onValueChange = { next ->
+                            if (isMicListening && next != inputText) {
+                                viewModel.stopLiveDictation(next)
+                            }
+                            inputText = next
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("assistant_message_input"),
                         placeholder = {
                             Text(
                                 text = when {
+                                    isMicListening -> "Speak now — typing live..."
                                     state.isTemporaryMode -> "Incognito message..."
                                     state.preferences.offlineModeEnabled -> "Offline command or search..."
                                     else -> "Message PDA..."
@@ -882,34 +796,42 @@ fun AssistantScreen(
                         shape = RoundedCornerShape(20.dp)
                     )
 
-                    val isVoiceActive = state.voiceState != VoiceState.IDLE || state.voiceConversationActive
-                    IconButton(
+                    val isVoiceActive = isMicListening || state.voiceState == VoiceState.SPEAKING || state.voiceConversationActive
+                    FilledTonalIconButton(
                         onClick = {
-                            if (state.voiceState == VoiceState.LISTENING_COMMAND ||
-                                state.voiceState == VoiceState.LISTENING_WAKE_PHRASE
-                            ) {
-                                viewModel.voiceController.stopListening()
-                            } else if (state.voiceState == VoiceState.SPEAKING) {
-                                viewModel.interruptAssistantSpeech()
-                            } else {
-                                showVoiceSheet = true
+                            when {
+                                isMicListening -> {
+                                    inputText = viewModel.stopLiveDictation(inputText)
+                                }
+                                state.voiceState == VoiceState.SPEAKING -> {
+                                    viewModel.interruptAssistantSpeech()
+                                }
+                                else -> {
+                                    runWithAudioPermission(PendingAudioAction.DIRECT_DICTATION) {
+                                        viewModel.startLiveDictation(inputText)
+                                    }
+                                }
                             }
                         },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (isMicListening) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                            contentColor = if (isVoiceActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("assistant_mic_button")
                     ) {
                         Icon(
-                            imageVector = if (state.voiceState == VoiceState.LISTENING_COMMAND ||
-                                state.voiceState == VoiceState.LISTENING_WAKE_PHRASE ||
-                                state.voiceConversationActive
-                            ) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
-                            contentDescription = "Voice Agent",
-                            tint = if (isVoiceActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            imageVector = if (isMicListening) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                            contentDescription = if (isMicListening) "Stop voice input and keep text" else "Tap to dictate directly"
                         )
                     }
 
@@ -930,13 +852,25 @@ fun AssistantScreen(
                             Icon(Icons.Rounded.Stop, contentDescription = "Stop generation")
                         }
                     } else {
-                        val canSend = inputText.isNotBlank() || state.attachments.isNotEmpty()
+                        val effectiveText = if (isMicListening && state.partialVoiceText.isNotBlank()) {
+                            AssistantViewModel.combineVoiceDictation(
+                                state.liveDictationPrefix,
+                                state.partialVoiceText
+                            )
+                        } else {
+                            inputText
+                        }
+                        val canSend = effectiveText.isNotBlank() || state.attachments.isNotEmpty()
                         FilledIconButton(
                             onClick = {
                                 if (canSend) {
-                                    val text = inputText
+                                    val textToSend = if (isMicListening) {
+                                        viewModel.stopLiveDictation(effectiveText)
+                                    } else {
+                                        effectiveText
+                                    }
                                     inputText = ""
-                                    viewModel.sendMessage(text)
+                                    viewModel.sendMessage(textToSend)
                                 }
                             },
                             enabled = canSend,
@@ -1044,15 +978,15 @@ fun AssistantScreen(
                 voiceConversationActive = state.voiceConversationActive,
                 preferences = state.preferences,
                 onSpeakToEdit = {
-                    runWithAudioPermission(PendingAudioAction.SPEAK_TO_EDIT) {
+                    runWithAudioPermission(PendingAudioAction.DIRECT_DICTATION) {
                         showVoiceSheet = false
-                        viewModel.startVoiceForReviewEdit()
+                        viewModel.startLiveDictation(inputText)
                     }
                 },
                 onSpeakAndSend = {
-                    runWithAudioPermission(PendingAudioAction.SPEAK_AND_SEND) {
+                    runWithAudioPermission(PendingAudioAction.DIRECT_DICTATION) {
                         showVoiceSheet = false
-                        viewModel.startVoiceDirectSend(wakePhraseOnly = state.preferences.inAppWakePhraseEnabled)
+                        viewModel.startLiveDictation(inputText)
                     }
                 },
                 onStartVoiceConversation = {

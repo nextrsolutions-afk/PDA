@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -142,161 +143,144 @@ private val traceJsonCodec = Json { ignoreUnknownKeys = true }
 @Composable
 internal fun VoiceStatusBar(
     voiceState: VoiceState,
-    voiceCaptureMode: VoiceCaptureMode,
-    partialTranscript: String,
-    voiceDraft: String,
+    languageLabel: String,
+    isLiveDictating: Boolean,
     voiceRmsLevel: Float,
     voiceError: String?,
-    onDraftChange: (String) -> Unit,
-    onSendDraft: () -> Unit,
-    onInsertDraftToComposer: (String) -> Unit,
-    onRetryDirectSend: () -> Unit,
-    onRetryEditCapture: () -> Unit,
+    onRetryListening: () -> Unit,
     onStopListening: () -> Unit,
     onStopSpeaking: () -> Unit,
-    onDismissCapture: () -> Unit,
-    onOpenVoiceConversation: () -> Unit
+    onDismissError: () -> Unit
 ) {
-    val isError = voiceCaptureMode == VoiceCaptureMode.ERROR || voiceError != null
+    val isListening = voiceState == VoiceState.LISTENING_COMMAND ||
+        voiceState == VoiceState.LISTENING_WAKE_PHRASE ||
+        voiceState == VoiceState.PROCESSING ||
+        isLiveDictating
+    val isError = voiceError != null && !isListening
+    val pdaColors = LocalPdaColors.current
     val containerColor = when {
         isError -> MaterialTheme.colorScheme.errorContainer
-        voiceCaptureMode == VoiceCaptureMode.PENDING_REVIEW -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.primaryContainer
+        voiceState == VoiceState.SPEAKING -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+    }
+    val contentColor = when {
+        isError -> MaterialTheme.colorScheme.onErrorContainer
+        voiceState == VoiceState.SPEAKING -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
     Surface(
         color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else pdaColors.glassBorder
+        ),
+        shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = PdaSpacing.sm, vertical = 4.dp)
             .testTag("voice_status_bar")
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.xs),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(PdaSpacing.xs))
-                    val label = when {
-                        isError -> voiceError ?: "Could not transcribe voice. Try again or type manually."
-                        voiceCaptureMode == VoiceCaptureMode.RECORDING_FOR_EDIT ->
-                            if (partialTranscript.isBlank()) "Listening (Transcribe to Edit)..." else partialTranscript
-                        voiceCaptureMode == VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND ->
-                            if (partialTranscript.isBlank()) "Listening (Speak & Send)..." else partialTranscript
-                        voiceCaptureMode == VoiceCaptureMode.WAITING_SEND ->
-                            "Sending: \"$voiceDraft\""
-                        voiceCaptureMode == VoiceCaptureMode.PENDING_REVIEW ->
-                            "Transcript ready to review & edit"
-                        voiceState == VoiceState.LISTENING_WAKE_PHRASE ->
-                            "Listening for \"Hello PDA\"... $partialTranscript"
-                        voiceState == VoiceState.LISTENING_COMMAND ->
-                            if (partialTranscript.isBlank()) "Listening..." else partialTranscript
-                        voiceState == VoiceState.PROCESSING -> "Processing voice command..."
-                        voiceState == VoiceState.SPEAKING -> "PDA is speaking..."
-                        else -> ""
-                    }
-                    Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (voiceState == VoiceState.SPEAKING) {
-                        TextButton(
-                            onClick = onStopSpeaking,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Stop")
-                        }
-                    } else if (voiceState == VoiceState.LISTENING_COMMAND || voiceState == VoiceState.LISTENING_WAKE_PHRASE) {
-                        TextButton(
-                            onClick = onStopListening,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) { Text("Stop") }
-                    } else {
-                        IconButton(
-                            onClick = onDismissCapture,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close voice bar")
-                        }
-                    }
-                }
-            }
-
-            if (voiceState == VoiceState.LISTENING_COMMAND || voiceState == VoiceState.LISTENING_WAKE_PHRASE) {
-                val smoothRms by animateFloatAsState(targetValue = voiceRmsLevel.coerceIn(0.08f, 1f), label = "rms")
-                LinearProgressIndicator(
-                    progress = { smoothRms },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape)
+            if (isListening) {
+                LiveRmsBars(
+                    rmsLevel = voiceRmsLevel,
+                    barColor = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Icon(
+                    imageVector = if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.RecordVoiceOver,
+                    contentDescription = null,
+                    tint = if (isError) MaterialTheme.colorScheme.error else contentColor,
+                    modifier = Modifier.size(18.dp)
                 )
             }
-
-            if (voiceCaptureMode == VoiceCaptureMode.PENDING_REVIEW) {
-                OutlinedTextField(
-                    value = voiceDraft,
-                    onValueChange = onDraftChange,
-                    label = { Text("Edit voice transcript before sending") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("voice_draft_editor"),
-                    maxLines = 4
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { onInsertDraftToComposer(voiceDraft) },
-                        enabled = voiceDraft.isNotBlank(),
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Edit in Box")
-                    }
-                    Button(
-                        onClick = onSendDraft,
-                        enabled = voiceDraft.isNotBlank(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("voice_send_draft_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Send Transcript")
-                    }
-                }
-            } else if (isError) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onRetryEditCapture,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Speak & Edit")
-                    }
-                    FilledTonalButton(
-                        onClick = onRetryDirectSend,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Retry Send")
-                    }
+            Text(
+                text = when {
+                    voiceError != null && !isListening -> voiceError
+                    voiceState == VoiceState.PROCESSING -> "Finalizing speech..."
+                    isListening -> "Listening ($languageLabel) • Typing live below"
+                    voiceState == VoiceState.SPEAKING -> "Speaking reply aloud..."
+                    else -> ""
+                },
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            when {
+                voiceState == VoiceState.SPEAKING -> {
                     TextButton(
-                        onClick = onOpenVoiceConversation,
+                        onClick = onStopSpeaking,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Text("Voice Mode")
+                        Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Stop")
+                    }
+                }
+                isListening -> {
+                    FilledTonalButton(
+                        onClick = onStopListening,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        shape = CircleShape
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Done")
+                    }
+                }
+                isError -> {
+                    TextButton(
+                        onClick = onRetryListening,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("Retry")
+                    }
+                    IconButton(
+                        onClick = onDismissError,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss voice error", modifier = Modifier.size(18.dp))
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveRmsBars(
+    rmsLevel: Float,
+    barColor: Color
+) {
+    val normalized = rmsLevel.coerceIn(0.12f, 1f)
+    val multipliers = listOf(0.55f, 0.9f, 1.0f, 0.8f, 0.5f)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(20.dp)
+    ) {
+        multipliers.forEachIndexed { idx, factor ->
+            val targetHeight by animateFloatAsState(
+                targetValue = (6f + 14f * normalized * factor).coerceIn(5f, 20f),
+                animationSpec = tween(durationMillis = 90),
+                label = "rms_bar_$idx"
+            )
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(targetHeight.dp)
+                    .clip(CircleShape)
+                    .background(barColor)
+            )
         }
     }
 }
@@ -1345,12 +1329,6 @@ internal fun AssistantToolsSheetContent(
             subtitle = "Enable, disable, or inspect all 31 local & device tools",
             onClick = onOpenToolManager
         )
-        ToolSheetActionRow(
-            icon = Icons.Rounded.Key,
-            title = "Manage AI Models & APIs",
-            subtitle = "Configure Gemini, OpenAI, or Custom HTTPS endpoints",
-            onClick = onOpenApiManagement
-        )
         Spacer(modifier = Modifier.height(PdaSpacing.md))
     }
 }
@@ -1452,38 +1430,17 @@ internal fun VoiceAgentSheetContent(
             }
         }
 
-        // TWO DISTINCT VOICE TRANSCRIPTION BUTTONS
-        Text(
-            text = "Voice Message Capture",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Direct Live Dictation trigger
+        Button(
+            onClick = onSpeakToEdit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("voice_btn_transcribe_edit")
         ) {
-            OutlinedButton(
-                onClick = onSpeakToEdit,
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .testTag("voice_btn_transcribe_edit")
-            ) {
-                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Transcribe & Edit", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Button(
-                onClick = onSpeakAndSend,
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .testTag("voice_btn_speak_send")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Speak & Send", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Start Live Dictation in Message Box", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))

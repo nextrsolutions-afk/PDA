@@ -302,5 +302,31 @@ class PdaUpgradePureJvmTest {
         assertTrue(SecurityCenterManager.containsSensitiveSecurityMaterial("leak v1s1:120000:salt:hash"))
         assertTrue(SecurityCenterManager.containsSensitiveSecurityMaterial("slot image_studio_api_key"))
         assertFalse(SecurityCenterManager.containsSensitiveSecurityMaterial("Normal user setting changed"))
+
+        val auth401 = LocalLlmManager.formatHttpErrorMessage(401)
+        val auth403 = LocalLlmManager.formatHttpErrorMessage(403)
+        assertTrue(auth401.contains("401") && auth401.contains("authentication", ignoreCase = true))
+        assertTrue(auth403.contains("403") && auth403.contains("gated", ignoreCase = true))
+
+        val lowSpace = LocalLlmManager.checkAvailableStorage(
+            requiredBytes = 500L * 1024L * 1024L,
+            availableBytes = 100L * 1024L * 1024L
+        )
+        assertTrue(lowSpace.isFailure)
+        assertTrue(lowSpace.exceptionOrNull()?.message.orEmpty().contains("Insufficient free storage"))
+
+        val enoughSpace = LocalLlmManager.checkAvailableStorage(
+            requiredBytes = 50L * 1024L * 1024L,
+            availableBytes = 512L * 1024L * 1024L
+        )
+        assertTrue(enoughSpace.isSuccess)
+    }
+
+    @Test
+    fun combineVoiceDictation_streamsIntoExistingComposerPreservingPrefix() {
+        assertEquals("Hello PDA", AssistantViewModel.combineVoiceDictation("", "  Hello PDA  "))
+        assertEquals("Draft: check weather", AssistantViewModel.combineVoiceDictation("Draft:", "check weather"))
+        assertEquals("Draft:\ncheck weather", AssistantViewModel.combineVoiceDictation("Draft:\n", "check weather"))
+        assertEquals("Existing text", AssistantViewModel.combineVoiceDictation("Existing text", "   "))
     }
 }

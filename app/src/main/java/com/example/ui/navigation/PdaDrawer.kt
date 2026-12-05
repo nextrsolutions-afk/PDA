@@ -23,39 +23,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.DynamicFeed
-import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.FactCheck
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderSpecial
-import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Loop
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Outbox
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -103,62 +82,31 @@ private data class DrawerNavSection(
 
 private val drawerSections = listOf(
     DrawerNavSection(
-        title = "PRIMARY",
+        title = "CORE",
         items = listOf(
-            DrawerNavItem(PdaRoute.Home, "Home", Icons.Rounded.Dashboard, "drawer_home"),
+            DrawerNavItem(PdaRoute.Home, "Home Dashboard", Icons.Rounded.Dashboard, "drawer_home"),
             DrawerNavItem(PdaRoute.Assistant, "Assistant Chat", Icons.Rounded.AutoAwesome, "drawer_chat"),
-            DrawerNavItem(PdaRoute.GlobalSearch, "Global Search", Icons.Rounded.Search, "drawer_search")
-        )
-    ),
-    DrawerNavSection(
-        title = "WORKSPACE",
-        items = listOf(
             DrawerNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, "drawer_automations"),
-            DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
-            DrawerNavItem(PdaRoute.ImageStudio, "AI Image Studio", Icons.Rounded.Image, "drawer_image_studio"),
-            DrawerNavItem(PdaRoute.DynamicPages, "Dynamic Pages", Icons.Rounded.DynamicFeed, "drawer_dynamic_pages"),
-            DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
-            DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
-            DrawerNavItem(PdaRoute.AuditLog, "Agent Audit Log", Icons.Rounded.FactCheck, "drawer_audit")
+            DrawerNavItem(PdaRoute.Library, "Library & Research", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
+            DrawerNavItem(PdaRoute.More, "All Modules Hub", Icons.Rounded.GridView, "drawer_more")
         )
     ),
     DrawerNavSection(
-        title = "PRODUCTIVITY",
-        items = listOf(
-            DrawerNavItem(PdaRoute.Tasks, "Tasks", Icons.Rounded.CheckCircle, "drawer_tasks"),
-            DrawerNavItem(PdaRoute.Planner, "Calendar & Planner", Icons.Rounded.CalendarMonth, "drawer_planner"),
-            DrawerNavItem(PdaRoute.ExamPlanner, "Exam & Study Planner", Icons.Rounded.School, "drawer_exam_planner"),
-            DrawerNavItem(PdaRoute.Notes, "Notes", Icons.Rounded.Description, "drawer_notes"),
-            DrawerNavItem(PdaRoute.Reminders, "Reminders", Icons.Rounded.NotificationsActive, "drawer_reminders"),
-            DrawerNavItem(PdaRoute.Goals, "Goals", Icons.Rounded.Flag, "drawer_goals"),
-            DrawerNavItem(PdaRoute.Habits, "Habits", Icons.Rounded.Loop, "drawer_habits"),
-            DrawerNavItem(PdaRoute.Finance, "Finance", Icons.Rounded.AccountBalanceWallet, "drawer_finance")
-        )
-    ),
-    DrawerNavSection(
-        title = "CONNECTED & OFFLINE",
+        title = "WORKSPACES",
         items = listOf(
             DrawerNavItem(PdaRoute.GoogleAccountsHub, "Google Workspace", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
-            DrawerNavItem(PdaRoute.GmailWorkspace(), "Gmail Reader", Icons.Rounded.Email, "drawer_gmail_workspace"),
-            DrawerNavItem(PdaRoute.DriveWorkspace(), "Drive Storage", Icons.Rounded.Folder, "drawer_drive_workspace"),
-            DrawerNavItem(PdaRoute.OfflineSystem, "Offline System", Icons.Rounded.CloudOff, "drawer_offline_system"),
-            DrawerNavItem(PdaRoute.OfflineMessageQueue, "Message Queue", Icons.Rounded.Outbox, "drawer_message_queue"),
-            DrawerNavItem(PdaRoute.Integrations, "Integrations", Icons.Rounded.Extension, "drawer_integrations"),
-            DrawerNavItem(PdaRoute.PhoneControl, "Phone Control", Icons.Rounded.AccessibilityNew, "drawer_phone_control"),
-            DrawerNavItem(PdaRoute.ApiManagement, "API Management", Icons.Rounded.Key, "drawer_api")
+            DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
+            DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
+            DrawerNavItem(PdaRoute.OfflineSystem, "Offline & Local AI", Icons.Rounded.CloudOff, "drawer_offline_system")
         )
     ),
     DrawerNavSection(
-        title = "SYSTEM",
+        title = "CONTROL & PREFERENCES",
         items = listOf(
-            DrawerNavItem(PdaRoute.EditDashboard, "Edit Dashboard", Icons.Rounded.DashboardCustomize, "drawer_edit_dashboard"),
-            DrawerNavItem(PdaRoute.Memory, "Memory", Icons.Rounded.Psychology, "drawer_memory"),
-            DrawerNavItem(PdaRoute.SecurityCenter, "Security Center", Icons.Rounded.VerifiedUser, "drawer_security_center"),
-            DrawerNavItem(PdaRoute.ToolManagement, "Agent Tools", Icons.Rounded.Build, "drawer_tool_management"),
-            DrawerNavItem(PdaRoute.PermissionsCenter, "Permissions Center", Icons.Rounded.Shield, "drawer_permissions_center"),
-            DrawerNavItem(PdaRoute.ControlledDev, "Controlled Dev", Icons.Rounded.Code, "drawer_controlled_dev"),
-            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Security", Icons.Rounded.Security, "drawer_privacy"),
-            DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings"),
+            DrawerNavItem(PdaRoute.ApiManagement, "AI & API Management", Icons.Rounded.Key, "drawer_api"),
+            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Lockdown", Icons.Rounded.Security, "drawer_privacy"),
+            DrawerNavItem(PdaRoute.SecurityCenter, "Owner Security Center", Icons.Rounded.VerifiedUser, "drawer_security_center"),
+            DrawerNavItem(PdaRoute.Settings, "Settings & Backup", Icons.Rounded.Settings, "drawer_settings"),
             DrawerNavItem(PdaRoute.HelpAbout, "Help & About", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
         )
     )

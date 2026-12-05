@@ -8,6 +8,7 @@ import androidx.work.WorkerParameters
 import com.example.core.ai.AiRouter
 import com.example.core.automation.AutomationEngine
 import com.example.core.focus.FocusModeManager
+import com.example.core.integrations.BackupSyncCoordinator
 import com.example.core.notifications.ReminderScheduler
 import com.example.core.security.KeystoreCryptoManager
 import com.example.core.voice.HelloPdaBus
@@ -88,7 +89,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
 
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (!isRecoveryAction(intent.action)) return
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -171,6 +172,11 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 )
                 queueManager.recoverPendingAfterRestart(staleProcessingAgeMs = 0L)
 
+                // 5. Re-arm scheduled encrypted Google Drive backup worker if enabled
+                if (prefs.scheduledBackup.enabled) {
+                    BackupSyncCoordinator.schedule(context, prefs.scheduledBackup)
+                }
+
                 HelloPdaBus.updateRunning(
                     false,
                     "Opt-in only: microphone never auto-starts on boot. Tap Start Listener in Phone Control when ready."
@@ -179,5 +185,17 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }
+    }
+
+    companion object {
+        private const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
+        private const val ACTION_HTC_QUICKBOOT_POWERON = "com.htc.intent.action.QUICKBOOT_POWERON"
+
+        fun isRecoveryAction(action: String?): Boolean = action in setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            ACTION_QUICKBOOT_POWERON,
+            ACTION_HTC_QUICKBOOT_POWERON
+        )
     }
 }

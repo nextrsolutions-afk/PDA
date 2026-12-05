@@ -56,6 +56,8 @@ class VoiceController(context: Context) {
     private var activeErrorCallback: ((String) -> Unit)? = null
     private var onSpeechFinishedCallback: (() -> Unit)? = null
     private var wakePhraseMode = false
+    @Volatile
+    private var manuallyStopped = false
     private var currentLanguage = AssistantLanguage.ENGLISH
     private var lastSpeechRate = 1.0f
     private var lastSpeechPitch = 1.0f
@@ -141,6 +143,7 @@ class VoiceController(context: Context) {
         interruptSpeech()
         HelloPdaBus.setPausedForInAppVoice(true)
 
+        manuallyStopped = false
         wakePhraseMode = wakePhraseOnly
         currentLanguage = language
         activeCallback = onFinalTranscript
@@ -178,6 +181,14 @@ class VoiceController(context: Context) {
                         }
 
                         override fun onError(error: Int) {
+                            _rmsLevel.value = 0f
+                            _voiceState.value = VoiceState.IDLE
+                            HelloPdaBus.setPausedForInAppVoice(false)
+                            if (manuallyStopped) {
+                                activeCallback = null
+                                activeErrorCallback = null
+                                return
+                            }
                             val msg = when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that. Try speaking clearly."
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap mic to try again."
@@ -190,9 +201,6 @@ class VoiceController(context: Context) {
                                 SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "${language.label} speech pack is unavailable on this device."
                                 else -> "Speech recognition error ($error)."
                             }
-                            _rmsLevel.value = 0f
-                            _voiceState.value = VoiceState.IDLE
-                            HelloPdaBus.setPausedForInAppVoice(false)
                             val errCb = activeErrorCallback
                             activeCallback = null
                             activeErrorCallback = null
@@ -209,6 +217,14 @@ class VoiceController(context: Context) {
                             _voiceState.value = VoiceState.IDLE
                             _partialTranscript.value = ""
                             HelloPdaBus.setPausedForInAppVoice(false)
+                            if (manuallyStopped) {
+                                if (text.isNotEmpty()) {
+                                    _lastFinalTranscript.value = text
+                                }
+                                activeCallback = null
+                                activeErrorCallback = null
+                                return
+                            }
                             val cb = activeCallback
                             val errCb = activeErrorCallback
                             if (text.isNotEmpty()) {
@@ -295,15 +311,22 @@ class VoiceController(context: Context) {
     }
 
     fun stopListening() {
+        manuallyStopped = true
+        val pendingPartial = _partialTranscript.value.trim()
+        if (_lastFinalTranscript.value.isBlank() && pendingPartial.isNotEmpty()) {
+            _lastFinalTranscript.value = pendingPartial
+        }
         activeCallback = null
         activeErrorCallback = null
+        wakePhraseMode = false
         runOnMain {
             runCatching { speechRecognizer?.stopListening() }
         }
         _rmsLevel.value = 0f
         HelloPdaBus.setPausedForInAppVoice(false)
         if (_voiceState.value == VoiceState.LISTENING_COMMAND ||
-            _voiceState.value == VoiceState.LISTENING_WAKE_PHRASE
+            _voiceState.value == VoiceState.LISTENING_WAKE_PHRASE ||
+            _voiceState.value == VoiceState.PROCESSING
         ) {
             _voiceState.value = VoiceState.IDLE
         }

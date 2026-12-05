@@ -187,7 +187,7 @@ object AssistantReplyParser {
 
 object PrivacyRedactor {
     private val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val phoneRegex = Regex("(?:\\+\\d{1,3}[\\s-]?|\\(\\d{3}\\)[\\s-]?|\\b0\\d{2,3}[\\s-]?)\\d{3,4}[\\s-]?\\d{3,4}\\b")
+    private val phoneRegex = Regex("(?:\\+\\d{1,3}[\\s-]?|\\(\\d{3}\\)[\\s-]?|\\b0\\d{2,3}[\\s-]?)\\d{3,4}[\\s-]?\\d{3,4}(?:[\\s-]?\\d{1,4})?\\b")
     private val cnicRegex = Regex("\\b\\d{5}-\\d{7}-\\d\\b")
     private val cardRegex = Regex("\\b(?:\\d[ -]*?){13,16}\\b")
 
@@ -378,10 +378,16 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
                 sampleReply = reply.take(80)
             )
         }.getOrElse { e ->
+            val raw = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "connectivity error"
+            val formatted = if ("firebase" in raw.lowercase() || "google-services.json" in raw.lowercase()) {
+                raw
+            } else {
+                "Firebase AI Logic check failed: $raw"
+            }
             ProviderConnectivityResult(
                 success = false,
                 latencyMs = System.currentTimeMillis() - start,
-                message = e.localizedMessage ?: "Firebase AI Logic check failed"
+                message = formatted
             )
         }
     }
@@ -840,10 +846,14 @@ class AiRouter(
         }
 
         val today = LocalDate.now().toEpochDay()
-        val effectiveUserMsg = if (prefs.privacyCategories.redactPiiInPrompts) {
+        val redactPii = prefs.privacyCategories.redactPiiInPrompts
+        val effectiveHistory = if (redactPii) {
+            history.map { it.copy(content = PrivacyRedactor.redact(it.content)) }
+        } else history
+        val effectiveUserMsg = if (redactPii) {
             PrivacyRedactor.redact(userMessage)
         } else userMessage
-        val effectiveSystem = if (prefs.privacyCategories.redactPiiInPrompts) {
+        val effectiveSystem = if (redactPii) {
             PrivacyRedactor.redact(systemInstructionText)
         } else systemInstructionText
 
@@ -883,7 +893,7 @@ class AiRouter(
                     val reply = adapter.streamChat(
                         config = provider,
                         apiKey = apiKey,
-                        history = history,
+                        history = effectiveHistory,
                         userMessage = effectiveUserMsg,
                         systemInstructionText = effectiveSystem,
                         attachments = attachments,

@@ -372,6 +372,17 @@ class AgentToolRegistry(
                     "Tasks, notes & schedule sharing is disabled in Privacy Center."
                 } else null
             }
+            "get_notifications_summary" -> {
+                if (!prefs.notificationsEnabled || !prefs.privacyCategories.shareNotificationsWithAi) {
+                    aiMemoryRepo.logPrivacyAccess(
+                        category = "NOTIFICATIONS_FEED",
+                        actor = "Agent tool: get_notifications_summary",
+                        detail = "Blocked notification summary while notification sharing is disabled",
+                        allowed = false
+                    )
+                    "Device notification sharing with AI is disabled in Privacy Center."
+                } else null
+            }
             "manage_integration" -> {
                 val action = proposal.params["action"].orEmpty().lowercase()
                 if (action !in setOf("", "list") &&
@@ -1252,7 +1263,7 @@ class AgentToolRegistry(
         )
     }
 
-    private fun execGetNotificationsSummary(): ToolExecutionResult {
+    private suspend fun execGetNotificationsSummary(): ToolExecutionResult {
         if (!PdaDeviceServiceBridge.notificationListenerConnected.value &&
             PdaDeviceServiceBridge.recentNotifications.value.isEmpty()
         ) {
@@ -1262,12 +1273,21 @@ class AgentToolRegistry(
             )
         }
         val items = PdaDeviceServiceBridge.recentNotifications.value
+        val redactPii = preferencesRepo?.preferencesFlow?.first()?.privacyCategories?.redactPiiInPrompts != false
+        aiMemoryRepo.logPrivacyAccess(
+            category = "NOTIFICATIONS_FEED",
+            actor = "Agent tool: get_notifications_summary",
+            detail = "Read ${items.size} buffered notification(s)" + if (redactPii) " (PII redacted)" else "",
+            allowed = true
+        )
         if (items.isEmpty()) {
             return ToolExecutionResult(true, "Notification Listener is active, with no recent captured notifications.")
         }
         val summary = items.take(12).joinToString("\n") { n ->
             val app = n.packageName.substringAfterLast('.')
-            "• [$app] ${n.title}: ${n.text}"
+            val title = if (redactPii) PrivacyRedactor.redact(n.title) else n.title
+            val text = if (redactPii) PrivacyRedactor.redact(n.text) else n.text
+            "• [$app] $title: $text"
         }
         return ToolExecutionResult(true, "Recent Device Notifications (${items.size}):\n$summary")
     }

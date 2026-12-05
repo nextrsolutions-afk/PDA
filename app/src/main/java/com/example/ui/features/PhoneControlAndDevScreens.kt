@@ -272,11 +272,24 @@ fun PhoneControlScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
+                if (!accEnabledInSettings && !accConnected) {
+                    Text(
+                        text = "Android 13–16 sideloads: if PDA is greyed out in Accessibility, open App Info → top-right ⋮ menu → Allow restricted settings first.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PdaSecondaryButton(
                         label = "Accessibility Settings",
                         onClick = { ScreenAwarenessHelper.openAccessibilitySettings(context) }
                     )
+                    if (!accEnabledInSettings && !accConnected) {
+                        OutlinedButton(onClick = { ScreenAwarenessHelper.openAppSettings(context) }) {
+                            Text("App Info (Restricted Settings)")
+                        }
+                    }
                     if (accConnected) {
                         OutlinedButton(onClick = { PdaDeviceServiceBridge.performGlobalNavigationAction(AccessibilityService.GLOBAL_ACTION_BACK) }) {
                             Text("Back")
@@ -316,11 +329,24 @@ fun PhoneControlScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!notifEnabledInSettings && !notifConnected) {
+                    Text(
+                        text = "If Notification Access is blocked on Android 13–16, tap App Info → top-right ⋮ menu → Allow restricted settings, then return.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PdaSecondaryButton(
                         label = "Notification Access",
                         onClick = { ScreenAwarenessHelper.openNotificationListenerSettings(context) }
                     )
+                    if (!notifEnabledInSettings && !notifConnected) {
+                        OutlinedButton(onClick = { ScreenAwarenessHelper.openAppSettings(context) }) {
+                            Text("App Info (Restricted Settings)")
+                        }
+                    }
                     if (capturedNotifs.isNotEmpty()) {
                         OutlinedButton(onClick = { PdaDeviceServiceBridge.clearCapturedNotifications() }) {
                             Text("Clear Feed")

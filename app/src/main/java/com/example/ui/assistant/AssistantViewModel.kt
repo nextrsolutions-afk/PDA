@@ -123,6 +123,10 @@ data class AssistantUiState(
     val voiceRmsLevel: Float = 0f,
     val voiceConversationActive: Boolean = false,
     val lastSpokenText: String = "",
+    val isLiveDictating: Boolean = false,
+    val liveDictationPrefix: String = "",
+    val finalizedDictationText: String? = null,
+    val finalizedDictationVersion: Long = 0L,
     val searchQuery: String = "",
     val contentMatchedConversationIds: Set<Long> = emptySet(),
     val pendingToolActions: Map<Long, PendingToolAction> = emptyMap(),
@@ -181,6 +185,9 @@ class AssistantViewModel(
     private val _voiceCaptureMode = MutableStateFlow(VoiceCaptureMode.NONE)
     private val _voiceTranscriptDraft = MutableStateFlow("")
     private val _voiceConversationActive = MutableStateFlow(false)
+    private val _isLiveDictating = MutableStateFlow(false)
+    private val _liveDictationPrefix = MutableStateFlow("")
+    private val _finalizedDictation = MutableStateFlow<Pair<Long, String?>>(0L to null)
     private val _statusBanner = MutableStateFlow<String?>(null)
     private val _discoveredModelsByProvider = MutableStateFlow<Map<Long, List<DiscoveredModelInfo>>>(emptyMap())
     private val _isDiscoveringModels = MutableStateFlow(false)
@@ -232,9 +239,22 @@ class AssistantViewModel(
     private val voiceUiBundleFlow = combine(
         _voiceCaptureMode,
         _voiceTranscriptDraft,
-        _voiceConversationActive
-    ) { mode, draft, convActive ->
-        Triple(mode, draft, convActive)
+        _voiceConversationActive,
+        _isLiveDictating,
+        _liveDictationPrefix,
+        _finalizedDictation
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        val fin = arr[5] as Pair<Long, String?>
+        VoiceUiStateBundle(
+            mode = arr[0] as VoiceCaptureMode,
+            draft = arr[1] as String,
+            convActive = arr[2] as Boolean,
+            isLiveDictating = arr[3] as Boolean,
+            livePrefix = arr[4] as String,
+            finalizedVersion = fin.first,
+            finalizedText = fin.second
+        )
     }
 
     private val baseFlow = combine(
@@ -324,8 +344,7 @@ class AssistantViewModel(
         @Suppress("UNCHECKED_CAST")
         val base = arr[0] as BaseBundle
         val voice = arr[1] as VoiceBundle
-        @Suppress("UNCHECKED_CAST")
-        val voiceUi = arr[2] as Triple<VoiceCaptureMode, String, Boolean>
+        val voiceUi = arr[2] as VoiceUiStateBundle
         val ext = arr[3] as ExtrasBundle
         val composer = arr[4] as ComposerExtrasBundle
         @Suppress("UNCHECKED_CAST")
@@ -385,11 +404,15 @@ class AssistantViewModel(
             voiceState = voice.voiceState,
             partialVoiceText = voice.partialTranscript,
             voiceError = voice.voiceError,
-            voiceCaptureMode = voiceUi.first,
-            voiceTranscriptDraft = voiceUi.second,
+            voiceCaptureMode = voiceUi.mode,
+            voiceTranscriptDraft = voiceUi.draft,
             voiceRmsLevel = voice.rmsLevel,
-            voiceConversationActive = voiceUi.third,
+            voiceConversationActive = voiceUi.convActive,
             lastSpokenText = voice.lastSpokenText,
+            isLiveDictating = voiceUi.isLiveDictating,
+            liveDictationPrefix = voiceUi.livePrefix,
+            finalizedDictationText = voiceUi.finalizedText,
+            finalizedDictationVersion = voiceUi.finalizedVersion,
             searchQuery = ext.query,
             contentMatchedConversationIds = ext.contentMatches,
             pendingToolActions = ext.pending,
@@ -1779,7 +1802,55 @@ class AssistantViewModel(
         sendMessage(clean, speakResponse = speakResponse)
     }
 
+    fun startLiveDictation(currentComposerText: String) {
+        val prefs = uiState.value.preferences
+        voiceController.clearError()
+        voiceController.clearTranscripts()
+        _voiceCaptureMode.value = VoiceCaptureMode.NONE
+        _voiceTranscriptDraft.value = ""
+        _liveDictationPrefix.value = currentComposerText
+        _isLiveDictating.value = true
+        voiceController.startListening(
+            language = prefs.language,
+            wakePhraseOnly = false,
+            preferOffline = prefs.offlineModeEnabled,
+            onError = {
+                _isLiveDictating.value = false
+            }
+        ) { transcript ->
+            val combined = combineVoiceDictation(_liveDictationPrefix.value, transcript)
+            _isLiveDictating.value = false
+            _finalizedDictation.value = (_finalizedDictation.value.first + 1L) to combined
+            voiceController.clearTranscripts()
+        }
+    }
+
+    fun stopLiveDictation(currentComposerText: String = ""): String {
+        val spoken = voiceController.partialTranscript.value.ifBlank {
+            voiceController.lastFinalTranscript.value
+        }
+        val preserved = if (_isLiveDictating.value || spoken.isNotBlank()) {
+            combineVoiceDictation(_liveDictationPrefix.value, spoken).ifBlank { currentComposerText }
+        } else {
+            currentComposerText
+        }
+        _isLiveDictating.value = false
+        voiceController.stopListening()
+        voiceController.clearError()
+        voiceController.clearTranscripts()
+        return preserved
+    }
+
+    fun consumeFinalizedDictation() {
+        _finalizedDictation.value = _finalizedDictation.value.first to null
+    }
+
+    fun dismissVoiceError() {
+        voiceController.clearError()
+    }
+
     fun cancelVoiceCapture() {
+        _isLiveDictating.value = false
         voiceController.stopListening()
         voiceController.clearError()
         voiceController.clearTranscripts()
@@ -2116,6 +2187,16 @@ class AssistantViewModel(
         val lastSpokenText: String
     )
 
+    private data class VoiceUiStateBundle(
+        val mode: VoiceCaptureMode,
+        val draft: String,
+        val convActive: Boolean,
+        val isLiveDictating: Boolean,
+        val livePrefix: String,
+        val finalizedVersion: Long,
+        val finalizedText: String?
+    )
+
     private data class BaseBundle(
         val prefs: UserPreferences,
         val conversations: List<ConversationEntity>,
@@ -2187,6 +2268,17 @@ class AssistantViewModel(
         private const val MAX_MEMORY_PROMPT_CHARS = 3500
         private const val MAX_AGENT_STEPS = 4
         private const val MAX_ATTACHMENTS = 5
+
+        fun combineVoiceDictation(prefix: String, spoken: String): String {
+            val cleanSpoken = spoken.trim()
+            if (cleanSpoken.isEmpty()) return prefix
+            if (prefix.isBlank()) return cleanSpoken
+            return if (prefix.endsWith("\n") || prefix.endsWith(" ")) {
+                "$prefix$cleanSpoken"
+            } else {
+                "${prefix.trimEnd()} $cleanSpoken"
+            }
+        }
 
         fun evaluateVoiceTranscript(
             mode: VoiceCaptureMode,

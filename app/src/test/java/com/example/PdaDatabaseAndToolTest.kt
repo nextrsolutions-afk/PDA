@@ -950,6 +950,10 @@ class PdaDatabaseAndToolTest {
             apiKey = null
         )
         assertFalse(result.success)
-        assertTrue(result.message.contains("google-services.json", ignoreCase = true) || result.message.contains("Firebase", ignoreCase = true))
+        assertTrue(
+            "Expected Firebase error context, got: ${result.message}",
+            result.message.contains("google-services.json", ignoreCase = true) ||
+                result.message.contains("Firebase", ignoreCase = true)
+        )
     }
 }
