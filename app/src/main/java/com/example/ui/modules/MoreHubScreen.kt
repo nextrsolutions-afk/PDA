@@ -1,6 +1,8 @@
 package com.example.ui.modules
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
@@ -19,6 +22,7 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -53,12 +57,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.ui.components.PdaCard
+import com.example.ui.components.PdaHeroBannerCard
 import com.example.ui.components.PdaSectionHeader
 import com.example.ui.navigation.PdaRoute
+import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaSpacing
 
 private data class MoreModuleItem(
@@ -74,6 +83,8 @@ fun MoreHubScreen(
     onNavigate: (PdaRoute) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val pdaColors = LocalPdaColors.current
+
     val workspaceShortcuts = listOf(
         MoreModuleItem("Edit Home Dashboard", "Reorder, resize & toggle home widgets", Icons.Rounded.DashboardCustomize, PdaRoute.EditDashboard, "more_edit_dashboard"),
         MoreModuleItem("Global Search", "Find tasks, notes, chats, events & docs", Icons.Rounded.Search, PdaRoute.GlobalSearch, "more_global_search"),
@@ -129,31 +140,40 @@ fun MoreHubScreen(
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "more_header") {
-            Text(
-                text = "All PDA personal management, AI, privacy & system tools",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            PdaHeroBannerCard(
+                bannerDrawableRes = R.drawable.img_workspace_banner_1796478202368,
+                title = "PDA Command Hub",
+                subtitle = "Google Workspace, local AI engines, productivity tools, and hardware security.",
+                badgeLabel = "All Modules",
+                badgeIcon = Icons.Rounded.AutoAwesome,
+                bannerHeightDp = 114
+            ) {
+                Text(
+                    text = "${workspaceShortcuts.size + productivityModules.size + lifeModules.size + intelligenceModules.size} specialized modules ready on-device",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
 
         item(key = "sec_workspace") { PdaSectionHeader(title = "Workspace Tools") }
         items(items = workspaceShortcuts, key = { it.tag }) { item ->
-            ModuleHubRow(item = item, onClick = { onNavigate(item.route) })
+            ModuleHubRow(item = item, accentTint = MaterialTheme.colorScheme.primary, onClick = { onNavigate(item.route) })
         }
 
         item(key = "sec_prod") { PdaSectionHeader(title = "Productivity & Planning") }
         items(items = productivityModules, key = { it.tag }) { item ->
-            ModuleHubRow(item = item, onClick = { onNavigate(item.route) })
+            ModuleHubRow(item = item, accentTint = MaterialTheme.colorScheme.tertiary, onClick = { onNavigate(item.route) })
         }
 
         item(key = "sec_life") { PdaSectionHeader(title = "Finance, Learning & Projects") }
         items(items = lifeModules, key = { it.tag }) { item ->
-            ModuleHubRow(item = item, onClick = { onNavigate(item.route) })
+            ModuleHubRow(item = item, accentTint = pdaColors.success, onClick = { onNavigate(item.route) })
         }
 
-        item(key = "sec_intel") { PdaSectionHeader(title = "AI, Privacy, Research & System") }
+        item(key = "sec_intel") { PdaSectionHeader(title = "AI, Workspace, Privacy & System") }
         items(items = intelligenceModules, key = { it.tag }) { item ->
-            ModuleHubRow(item = item, onClick = { onNavigate(item.route) })
+            ModuleHubRow(item = item, accentTint = pdaColors.warning, onClick = { onNavigate(item.route) })
         }
     }
 }
@@ -161,6 +181,7 @@ fun MoreHubScreen(
 @Composable
 private fun ModuleHubRow(
     item: MoreModuleItem,
+    accentTint: Color,
     onClick: () -> Unit
 ) {
     PdaCard(
@@ -172,25 +193,26 @@ private fun ModuleHubRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                modifier = Modifier.size(44.dp)
+                shape = RoundedCornerShape(14.dp),
+                color = accentTint.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, accentTint.copy(alpha = 0.28f)),
+                modifier = Modifier.size(46.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = item.icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = accentTint,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
             Spacer(modifier = Modifier.width(PdaSpacing.sm))
             Column(modifier = Modifier.weight(1f)) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = item.subtitle,

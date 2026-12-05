@@ -45,9 +45,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -130,6 +132,8 @@ import com.example.ui.workspace.DriveWorkspaceScreen
 import com.example.ui.workspace.GmailWorkspaceScreen
 import com.example.ui.workspace.GoogleAccountsHubScreen
 import com.example.ui.workspace.WorkspaceViewModel
+import com.example.ui.components.PdaAmbientBackdrop
+import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaSpacing
 import com.example.ui.theme.PdaTheme
 import kotlinx.coroutines.launch
@@ -373,7 +377,7 @@ fun PdaApp(
                         Column {
                             TopAppBar(
                                 colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                                     titleContentColor = MaterialTheme.colorScheme.onSurface
                                 ),
                                 navigationIcon = {
@@ -406,19 +410,30 @@ fun PdaApp(
                                 title = {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         if (isTopLevel) {
-                                            PdaEmblem(size = 26.dp)
+                                            PdaEmblem(size = 30.dp)
                                         }
-                                        Text(
-                                            text = screenTitle,
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Column {
+                                            Text(
+                                                text = screenTitle,
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (isTopLevel) {
+                                                Text(
+                                                    text = if (prefs.masterExternalLockdown) "Lockdown Active" else assistantUiState.activeProviderLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 },
                                 actions = {
@@ -567,30 +582,50 @@ fun PdaApp(
                     },
                     bottomBar = {
                         if (!useNavRail && isTopLevel) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 0.dp
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                tonalElevation = 3.dp
                             ) {
-                                topLevelDestinations.forEach { item ->
-                                    val selected = currentDestination?.hasRoute(item.route::class) == true
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { navigateTopLevel(item.route) },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                                contentDescription = item.label
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = item.label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier.testTag(item.testTag)
+                                Column {
+                                    HorizontalDivider(
+                                        color = LocalPdaColors.current.glassBorder.copy(alpha = 0.7f)
                                     )
+                                    NavigationBar(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        tonalElevation = 0.dp
+                                    ) {
+                                        topLevelDestinations.forEach { item ->
+                                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                                            NavigationBarItem(
+                                                selected = selected,
+                                                onClick = { navigateTopLevel(item.route) },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                        contentDescription = item.label
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = item.label,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                                ),
+                                                modifier = Modifier.testTag(item.testTag)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -604,7 +639,7 @@ fun PdaApp(
                         if (useNavRail) {
                             NavigationRail(
                                 modifier = Modifier.fillMaxHeight(),
-                                containerColor = MaterialTheme.colorScheme.surface
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                             ) {
                                 topLevelDestinations.forEach { item ->
                                     val selected = currentDestination?.hasRoute(item.route::class) == true
@@ -624,11 +659,14 @@ fun PdaApp(
                             }
                         }
 
-                        Box(
+                        PdaAmbientBackdrop(
                             modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            NavHost(
+                            content = {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    NavHost(
                                 navController = navController,
                                 startDestination = PdaRoute.Assistant,
                                 modifier = Modifier
@@ -888,6 +926,8 @@ fun PdaApp(
                                 }
                             }
                         }
+                            }
+                        )
                     }
                 }
             }

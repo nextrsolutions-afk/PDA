@@ -1,16 +1,26 @@
 package com.example.ui.components
 
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -35,9 +45,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -53,11 +65,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -72,6 +90,189 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaSpacing
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * Atmospheric radial mesh backdrop shared across PDA screens for subtle depth without visual clutter.
+ */
+@Composable
+fun PdaAmbientBackdrop(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val pdaColors = LocalPdaColors.current
+    val baseBg = MaterialTheme.colorScheme.background
+    val topGlow = pdaColors.glowPrimary.copy(alpha = if (pdaColors.isDark) 0.11f else 0.08f)
+    val bottomGlow = pdaColors.glowSecondary.copy(alpha = if (pdaColors.isDark) 0.10f else 0.06f)
+
+    Box(
+        modifier = modifier
+            .background(baseBg)
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(topGlow, Color.Transparent),
+                        center = Offset(w * 0.88f, h * 0.08f),
+                        radius = w.coerceAtLeast(360f) * 0.78f
+                    ),
+                    center = Offset(w * 0.88f, h * 0.08f),
+                    radius = w.coerceAtLeast(360f) * 0.78f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(bottomGlow, Color.Transparent),
+                        center = Offset(w * 0.12f, h * 0.86f),
+                        radius = w.coerceAtLeast(360f) * 0.72f
+                    ),
+                    center = Offset(w * 0.12f, h * 0.86f),
+                    radius = w.coerceAtLeast(360f) * 0.72f
+                )
+            },
+        content = content
+    )
+}
+
+/**
+ * Reusable artwork hero card with scrim gradient overlay and structured header content.
+ */
+@Composable
+fun PdaHeroBannerCard(
+    @DrawableRes bannerDrawableRes: Int,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    badgeLabel: String? = null,
+    badgeIcon: ImageVector? = null,
+    bannerHeightDp: Int = 112,
+    content: @Composable ColumnScope.() -> Unit = {}
+) {
+    val pdaColors = LocalPdaColors.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, pdaColors.glassBorder),
+        shadowElevation = if (pdaColors.isDark) 6.dp else 2.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(bannerHeightDp.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = bannerDrawableRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0x55060B14),
+                                    Color(0xCC0A111E)
+                                )
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (!badgeLabel.isNullOrBlank()) {
+                        PdaStatusChip(
+                            label = badgeLabel,
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                            contentColor = Color(0xFFE0F7FA),
+                            icon = badgeIcon
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(1.dp))
+                    }
+                    Column {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.84f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(PdaSpacing.md),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+fun PdaAnimatedThinkingDots(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "thinking_dots")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "phase"
+    )
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, LocalPdaColors.current.glassBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                for (i in 0..2) {
+                    val alpha = (0.35f + 0.65f * ((sin(phase - i * 0.9f) + 1f) / 2f)).coerceIn(0.3f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .alpha(alpha)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
 
 @Composable
 fun PdaPrimaryButton(
@@ -86,7 +287,8 @@ fun PdaPrimaryButton(
         onClick = onClick,
         enabled = enabled && !loading,
         modifier = modifier.heightIn(min = PdaSpacing.minTouchTarget),
-        shape = MaterialTheme.shapes.small
+        shape = MaterialTheme.shapes.small,
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 0.dp)
     ) {
         if (loading) {
             CircularProgressIndicator(
@@ -116,6 +318,9 @@ fun PdaSecondaryButton(
         enabled = enabled,
         modifier = modifier.heightIn(min = PdaSpacing.minTouchTarget),
         shape = MaterialTheme.shapes.small,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f)
+        ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         if (icon != null) {
@@ -139,8 +344,11 @@ fun PdaDestructiveButton(
         enabled = enabled,
         modifier = modifier.heightIn(min = PdaSpacing.minTouchTarget),
         shape = MaterialTheme.shapes.small,
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+            contentColor = MaterialTheme.colorScheme.error
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
     ) {
         if (icon != null) {
             Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -161,6 +369,10 @@ fun PdaTonalIconButton(
     FilledTonalIconButton(
         onClick = onClick,
         enabled = enabled,
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            contentColor = MaterialTheme.colorScheme.primary
+        ),
         modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Icon(imageVector = icon, contentDescription = contentDescription)
@@ -171,11 +383,12 @@ fun PdaTonalIconButton(
 fun PdaCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f),
     contentPadding: PaddingValues = PaddingValues(PdaSpacing.md),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val pdaColors = LocalPdaColors.current
     val cardModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()
@@ -189,7 +402,8 @@ fun PdaCard(
         shape = MaterialTheme.shapes.medium,
         color = containerColor,
         border = BorderStroke(PdaSpacing.cardBorderWidth, borderColor),
-        tonalElevation = 0.dp
+        tonalElevation = if (pdaColors.isDark) 2.dp else 1.dp,
+        shadowElevation = if (pdaColors.isDark) 2.dp else 1.dp
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
@@ -224,15 +438,16 @@ fun PdaWidgetCard(
             ) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.size(32.dp)
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -240,7 +455,7 @@ fun PdaWidgetCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -285,22 +500,42 @@ fun PdaSectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(if (subtitle.isNullOrBlank()) 18.dp else 28.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.tertiary
+                            )
+                        )
+                    )
             )
-            if (!subtitle.isNullOrBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         if (actionLabel != null && onActionClick != null) {
@@ -331,15 +566,16 @@ fun PdaSwitchRow(
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
+            .clip(MaterialTheme.shapes.small)
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 6.dp, horizontal = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = PdaSpacing.sm)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!subtitle.isNullOrBlank()) {
@@ -442,7 +678,8 @@ fun PdaStatusChip(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = containerColor
+        color = containerColor,
+        border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.16f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -477,7 +714,7 @@ fun PdaStatusDot(
 ) {
     Box(
         modifier = modifier
-            .size(8.dp)
+            .size(9.dp)
             .clip(CircleShape)
             .background(if (active) activeColor else inactiveColor)
     )
@@ -509,7 +746,7 @@ fun PdaSearchField(
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = "Search",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.primary
             )
         },
         trailingIcon = {
@@ -525,8 +762,13 @@ fun PdaSearchField(
                 }
             }
         },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        ),
         singleLine = true,
-        shape = MaterialTheme.shapes.medium
+        shape = RoundedCornerShape(18.dp)
     )
 }
 
@@ -539,9 +781,11 @@ fun PdaEmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
+    val pdaColors = LocalPdaColors.current
     PdaCard(
         modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        borderColor = pdaColors.glassBorder
     ) {
         Column(
             modifier = Modifier
@@ -549,24 +793,40 @@ fun PdaEmptyState(
                 .padding(vertical = PdaSpacing.lg, horizontal = PdaSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                modifier = Modifier.size(50.dp)
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                Color.Transparent
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(PdaSpacing.sm))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
@@ -579,7 +839,7 @@ fun PdaEmptyState(
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(modifier = Modifier.height(PdaSpacing.md))
-                PdaSecondaryButton(label = actionLabel, onClick = onAction)
+                PdaPrimaryButton(label = actionLabel, onClick = onAction)
             }
         }
     }

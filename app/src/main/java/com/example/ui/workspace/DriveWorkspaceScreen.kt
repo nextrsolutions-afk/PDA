@@ -49,6 +49,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +62,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PdaEmptyState
+import com.example.ui.theme.LocalPdaColors
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.integrations.DriveWorkspaceFile
 import com.example.ui.components.PdaCard
@@ -151,8 +159,14 @@ fun DriveWorkspaceScreen(
                     OutlinedTextField(
                         value = state.driveQuery,
                         onValueChange = viewModel::updateDriveQuery,
-                        label = { Text("Search Drive") },
+                        placeholder = { Text("Search Drive files...") },
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("drive_search_input")
@@ -230,9 +244,26 @@ fun DriveWorkspaceScreen(
             contentPadding = PaddingValues(PdaSpacing.md),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
+            if (state.accounts.isNotEmpty() && state.driveFiles.isEmpty() && !state.driveLoading) {
+                item(key = "drive_empty") {
+                    PdaEmptyState(
+                        icon = Icons.Rounded.Folder,
+                        title = "No Drive files in this folder",
+                        description = "Tap Refresh or upload a file or media item directly to your Google Drive.",
+                        actionLabel = "Refresh Drive",
+                        onAction = { viewModel.loadDriveFiles(state.selectedAccountKey, resetPagination = true) }
+                    )
+                }
+            }
             items(items = state.driveFiles, key = { it.id }) { file ->
                 val meta = cloudMetaMap[file.id]
                 val hasLocalCache = !meta?.localCachePath.isNullOrBlank()
+                val pdaColors = LocalPdaColors.current
+                val badgeTint = when {
+                    file.isFolder -> MaterialTheme.colorScheme.primary
+                    file.mimeType.startsWith("image/") || file.mimeType.startsWith("video/") -> pdaColors.success
+                    else -> MaterialTheme.colorScheme.tertiary
+                }
                 PdaCard(
                     onClick = {
                         if (file.isFolder) {
@@ -241,16 +272,30 @@ fun DriveWorkspaceScreen(
                     },
                     modifier = Modifier.testTag("drive_file_${file.id}")
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(
-                            imageVector = if (file.isFolder) Icons.Rounded.Folder else Icons.Rounded.Description,
-                            contentDescription = null,
-                            tint = if (file.isFolder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = badgeTint.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, badgeTint.copy(alpha = 0.28f)),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = when {
+                                        file.isFolder -> Icons.Rounded.Folder
+                                        file.mimeType.startsWith("image/") || file.mimeType.startsWith("video/") -> Icons.Rounded.PermMedia
+                                        else -> Icons.Rounded.Description
+                                    },
+                                    contentDescription = null,
+                                    tint = badgeTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = file.name,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

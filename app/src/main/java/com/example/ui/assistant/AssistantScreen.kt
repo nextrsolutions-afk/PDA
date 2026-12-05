@@ -51,6 +51,8 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,13 +60,17 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -94,9 +100,12 @@ import com.example.core.voice.VoiceState
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.preferences.AssistantLanguage
+import androidx.compose.ui.graphics.Color
+import com.example.ui.components.PdaAnimatedThinkingDots
 import com.example.ui.components.PdaConfirmDialog
 import com.example.ui.components.PdaErrorBanner
 import com.example.ui.components.PdaMarkdownText
+import com.example.ui.components.PdaStatusDot
 import com.example.ui.navigation.PdaRoute
 import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaSpacing
@@ -243,8 +252,11 @@ fun AssistantScreen(
             .imePadding()
             .testTag("assistant_screen")
     ) {
-        // Sleek model/session bar + History + Share + Overflow Menu
-        Surface(color = MaterialTheme.colorScheme.surface) {
+        // Sleek frosted model/session bar + History + Share + Overflow Menu
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+            tonalElevation = 1.dp
+        ) {
             Column {
                 Row(
                     modifier = Modifier
@@ -269,8 +281,17 @@ fun AssistantScreen(
                                     onNavigate(PdaRoute.ApiManagement)
                                 }
                             },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
                             label = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PdaStatusDot(active = !state.preferences.offlineModeEnabled)
                                     Text(
                                         text = state.activeProviderLabel,
                                         style = MaterialTheme.typography.labelMedium,
@@ -689,24 +710,17 @@ fun AssistantScreen(
 
                 when (val gen = state.generationState) {
                     is GenerationUiState.Loading -> item(key = "loading_indicator") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs),
+                        PdaAnimatedThinkingDots(
+                            label = state.agentActivity.currentOperation.ifBlank { "PDA is thinking..." },
                             modifier = Modifier.padding(vertical = PdaSpacing.xs)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = state.agentActivity.currentOperation.ifBlank { "PDA is thinking..." },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        )
                     }
                     is GenerationUiState.Streaming -> item(key = "streaming_bubble") {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            border = BorderStroke(1.dp, LocalPdaColors.current.glassBorder),
+                            shadowElevation = 2.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(PdaSpacing.md)) {
@@ -804,30 +818,40 @@ fun AssistantScreen(
             }
         }
 
-        // Bottom IME-safe Composer Bar
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp
+        // Bottom Floating Capsule Composer Bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PdaSpacing.sm, vertical = PdaSpacing.xs)
         ) {
-            Column {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, LocalPdaColors.current.glassBorder),
+                shadowElevation = if (LocalPdaColors.current.isDark) 6.dp else 3.dp,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = PdaSpacing.sm, vertical = PdaSpacing.xs),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    IconButton(
+                    FilledTonalIconButton(
                         onClick = { showToolsSheet = true },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("assistant_attach_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Attachments and tools",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            contentDescription = "Attachments and tools"
                         )
                     }
 
@@ -841,17 +865,24 @@ fun AssistantScreen(
                             Text(
                                 text = when {
                                     state.isTemporaryMode -> "Incognito message..."
-                                    state.preferences.offlineModeEnabled -> "Offline command or local search..."
+                                    state.preferences.offlineModeEnabled -> "Offline command or search..."
                                     else -> "Message PDA..."
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
+                        ),
                         maxLines = 4,
-                        shape = MaterialTheme.shapes.large
+                        shape = RoundedCornerShape(20.dp)
                     )
 
+                    val isVoiceActive = state.voiceState != VoiceState.IDLE || state.voiceConversationActive
                     IconButton(
                         onClick = {
                             if (state.voiceState == VoiceState.LISTENING_COMMAND ||
@@ -874,7 +905,7 @@ fun AssistantScreen(
                                 state.voiceConversationActive
                             ) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
                             contentDescription = "Voice Agent",
-                            tint = if (state.voiceState != VoiceState.IDLE || state.voiceConversationActive) {
+                            tint = if (isVoiceActive) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -888,6 +919,10 @@ fun AssistantScreen(
                     if (isGenerating) {
                         FilledIconButton(
                             onClick = { viewModel.stopGeneration() },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            ),
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("assistant_stop_button")
@@ -905,6 +940,12 @@ fun AssistantScreen(
                                 }
                             },
                             enabled = canSend,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            ),
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("assistant_send_button")

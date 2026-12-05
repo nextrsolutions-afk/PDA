@@ -66,14 +66,24 @@ import com.example.data.local.entity.BackupRecordEntity
 import com.example.data.local.entity.GoogleAccountEntity
 import com.example.data.preferences.CloudStoragePolicy
 import com.example.data.repository.BackupCategory
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import com.example.R
 import com.example.ui.components.PdaCard
 import com.example.ui.components.PdaDestructiveButton
+import com.example.ui.components.PdaEmptyState
+import com.example.ui.components.PdaHeroBannerCard
 import com.example.ui.components.PdaPrimaryButton
 import com.example.ui.components.PdaSecondaryButton
 import com.example.ui.components.PdaSectionHeader
 import com.example.ui.components.PdaStatusChip
 import com.example.ui.components.PdaSwitchRow
 import com.example.ui.navigation.PdaRoute
+import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaSpacing
 import java.text.DateFormat
 import java.util.Date
@@ -104,14 +114,16 @@ fun GoogleAccountsHubScreen(
         contentPadding = PaddingValues(PdaSpacing.md),
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
     ) {
-        // Overview & Quick Navigation
+        // Overview & Quick Navigation Hero
         item(key = "ws_hub_header") {
-            PdaCard {
-                PdaSectionHeader(
-                    title = "Multi-Account Google Workspace",
-                    subtitle = "Connect independent Gmail & Drive accounts, manage cloud-first storage, and create end-to-end encrypted Drive backups."
-                )
-                Spacer(modifier = Modifier.height(PdaSpacing.sm))
+            PdaHeroBannerCard(
+                bannerDrawableRes = R.drawable.img_workspace_banner_1796478202368,
+                title = "Google Workspace Hub",
+                subtitle = "Independent Gmail & Drive accounts, cloud-first storage, and encrypted Drive backups.",
+                badgeLabel = "${state.accounts.size} Connected",
+                badgeIcon = Icons.Rounded.CloudDone,
+                bannerHeightDp = 114
+            ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -189,18 +201,16 @@ fun GoogleAccountsHubScreen(
 
         if (state.accounts.isEmpty()) {
             item(key = "ws_no_accounts") {
-                PdaCard {
-                    Text(
-                        text = "No Google Workspace accounts connected yet.",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "PDA works offline and locally by default. Connect one or more Gmail / Google Drive accounts using your Google Cloud OAuth 2.0 Client ID (redirect URI: com.nextr.pda:/oauth2redirect).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                PdaEmptyState(
+                    icon = Icons.Rounded.AccountCircle,
+                    title = "No Google Workspace accounts connected yet.",
+                    description = "PDA works offline and locally by default. Connect one or more Gmail / Google Drive accounts using your Google Cloud OAuth 2.0 Client ID (redirect URI: com.nextr.pda:/oauth2redirect).",
+                    actionLabel = "Connect Account",
+                    onAction = {
+                        reconnectTarget = null
+                        showConnectDialog = true
+                    }
+                )
             }
         } else {
             items(items = state.accounts, key = { it.accountKey }) { acct ->
@@ -469,20 +479,37 @@ private fun GoogleAccountCard(
     onDisconnect: () -> Unit
 ) {
     val context = LocalContext.current
+    val pdaColors = LocalPdaColors.current
+    val initial = account.displayName.ifBlank { account.email }.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "G"
     PdaCard(
-        containerColor = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
+        borderColor = if (isSelected) pdaColors.glassBorder else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Rounded.AccountCircle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.tertiary
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = account.displayName.ifBlank { account.email },

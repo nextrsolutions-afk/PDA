@@ -35,14 +35,17 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -96,13 +100,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.ai.AgentActivityState
 import com.example.core.ai.AgentStepLog
 import com.example.core.ai.AgentStepStatus
@@ -531,67 +539,166 @@ private fun AttachmentThumbnail(att: ChatAttachment, sizeDp: Int) {
     }
 }
 
+private data class WelcomeStarter(
+    val title: String,
+    val prompt: String,
+    val icon: ImageVector,
+    val tintColor: Color
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AssistantWelcomeCard(
     isTemporary: Boolean,
     onPromptSelected: (String) -> Unit
 ) {
-    val suggestions = listOf(
-        "What tasks and events do I have today?",
-        "Summarize my monthly spending in PKR",
-        "Create a task for tomorrow to review my project plan",
-        "Show a comparison table of Kotlin Flow vs LiveData",
-        "Search my notes and memories for recent updates"
+    val pdaColors = LocalPdaColors.current
+    val starters = listOf(
+        WelcomeStarter(
+            title = "Today's Brief",
+            prompt = "What tasks and events do I have today?",
+            icon = Icons.Rounded.CalendarMonth,
+            tintColor = MaterialTheme.colorScheme.primary
+        ),
+        WelcomeStarter(
+            title = "PKR Budget",
+            prompt = "Summarize my monthly spending in PKR",
+            icon = Icons.Rounded.AccountBalanceWallet,
+            tintColor = pdaColors.success
+        ),
+        WelcomeStarter(
+            title = "Plan Project",
+            prompt = "Create a task for tomorrow to review my project plan",
+            icon = Icons.Rounded.Checklist,
+            tintColor = MaterialTheme.colorScheme.tertiary
+        ),
+        WelcomeStarter(
+            title = "Kotlin Table",
+            prompt = "Show a comparison table of Kotlin Flow vs LiveData",
+            icon = Icons.Rounded.Code,
+            tintColor = pdaColors.warning
+        ),
+        WelcomeStarter(
+            title = "Recall Memory",
+            prompt = "Search my notes and memories for recent updates",
+            icon = Icons.Rounded.Psychology,
+            tintColor = MaterialTheme.colorScheme.secondary
+        )
     )
-    PdaCard(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+
+    Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, pdaColors.glassBorder),
+            shadowElevation = if (pdaColors.isDark) 6.dp else 2.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
-            ) {
-                PdaEmblem(size = 34.dp)
-                Column {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_hero_banner),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0x99060C18),
+                                    Color(0xEC09101E)
+                                )
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(PdaSpacing.lg),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+                ) {
+                    PdaEmblem(size = 62.dp)
                     Text(
                         text = if (isTemporary) "Temporary Private Chat" else "How can PDA help today?",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
                     )
                     Text(
                         text = if (isTemporary) {
-                            "Incognito session: messages are never saved to history or memory."
+                            "Incognito session: messages are never saved to history or personal memory."
                         } else {
-                            "English, Urdu & Roman Urdu • Multimodal & Local Agent Tools"
+                            "English • اردو • Roman Urdu • Multimodal & Agent Tools"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = Color(0xFFB6EDF5)
                     )
                 }
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
-            ) {
-                suggestions.forEach { suggestion ->
-                    AssistChip(
-                        onClick = { onPromptSelected(suggestion) },
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                        leadingIcon = {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
-                        },
-                        label = {
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
+            Text(
+                text = "QUICK STARTERS",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+            starters.forEach { item ->
+                Surface(
+                    onClick = { onPromptSelected(item.prompt) },
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PdaSpacing.md, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = item.tintColor.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, item.tintColor.copy(alpha = 0.28f)),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = null,
+                                    tint = item.tintColor,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = suggestion,
-                                style = MaterialTheme.typography.labelMedium,
+                                text = item.title,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = item.prompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    )
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -675,19 +782,21 @@ internal fun ChatMessageBubble(
                 }
                 Surface(
                     shape = RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
-                        bottomStart = 18.dp,
+                        topStart = 20.dp,
+                        topEnd = 20.dp,
+                        bottomStart = 20.dp,
                         bottomEnd = 6.dp
                     ),
                     color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    shadowElevation = 2.dp,
                     modifier = Modifier.widthIn(max = 520.dp)
                 ) {
                     Text(
                         text = message.content,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
                     )
                 }
             }
@@ -751,21 +860,27 @@ internal fun ChatMessageBubble(
                     onCheckedChange = { onToggleSelect() }
                 )
             }
-            PdaEmblem(size = 22.dp)
+            PdaEmblem(size = 24.dp)
             Text(
                 text = "PDA",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (message.providerMeta.isNotBlank()) {
-                Text(
-                    text = message.providerMeta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Text(
+                        text = message.providerMeta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
 
@@ -804,8 +919,9 @@ internal fun ChatMessageBubble(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(
                 width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                color = if (isSelected) MaterialTheme.colorScheme.primary else LocalPdaColors.current.glassBorder
             ),
+            shadowElevation = if (LocalPdaColors.current.isDark) 3.dp else 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(PdaSpacing.md)) {

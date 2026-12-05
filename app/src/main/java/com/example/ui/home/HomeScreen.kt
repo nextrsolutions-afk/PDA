@@ -56,6 +56,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -293,35 +298,63 @@ private fun HomeGreetingHeader(
             pdaColors.successContainer to MaterialTheme.colorScheme.onSurface
     }
 
+    val initial = userName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P"
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = PdaSpacing.sm)) {
-            Text(
-                text = "$greeting, $userName",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = dateLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Row(
+            modifier = Modifier.weight(1f).padding(end = PdaSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.tertiary
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "$greeting, $userName",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = dateLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         Surface(
             onClick = onPrivacyClick,
-            shape = MaterialTheme.shapes.small,
+            shape = RoundedCornerShape(50),
             color = chipColors.first,
+            border = BorderStroke(1.dp, chipColors.second.copy(alpha = 0.18f)),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .testTag("home_privacy_badge")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -355,12 +388,13 @@ private fun HeroAssistantWidget(
 
     PdaCard(
         modifier = Modifier.testTag("widget_hero_assistant"),
+        borderColor = pdaColors.glassBorder,
         contentPadding = PaddingValues(0.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isCompact) 72.dp else 98.dp)
+                .height(if (isCompact) 78.dp else 108.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_banner),
@@ -374,7 +408,7 @@ private fun HeroAssistantWidget(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0x880A0F1A),
+                                Color(0x77080E1A),
                                 MaterialTheme.colorScheme.surfaceContainerLow
                             )
                         )
@@ -394,12 +428,12 @@ private fun HeroAssistantWidget(
                         } else {
                             "\"Hello PDA\" Assistant"
                         },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         icon = Icons.Rounded.AutoAwesome
                     )
                     if (showSubtitle && !isCompact) {
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = state.activeProviderLabel,
                             style = MaterialTheme.typography.labelMedium,
@@ -412,7 +446,8 @@ private fun HeroAssistantWidget(
                 FilledTonalIconButton(
                     onClick = { onAsk("", true) },
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .size(48.dp)
+                        .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
                         .testTag("home_voice_button")
                 ) {
                     Icon(
@@ -435,7 +470,12 @@ private fun HeroAssistantWidget(
                     .testTag("home_quick_ask_input"),
                 placeholder = { Text("Ask PDA anything or issue a command...") },
                 singleLine = true,
-                shape = MaterialTheme.shapes.medium,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                ),
+                shape = RoundedCornerShape(18.dp),
                 trailingIcon = {
                     IconButton(
                         onClick = {
@@ -453,7 +493,8 @@ private fun HeroAssistantWidget(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Send to PDA"
+                            contentDescription = "Send to PDA",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -648,6 +689,7 @@ private fun ProductivityOverviewWidget(
                 icon = Icons.Rounded.Flag,
                 label = "Goals",
                 value = "${state.activeGoals.size} active",
+                tintColor = MaterialTheme.colorScheme.primary,
                 onClick = onOpenGoals,
                 modifier = Modifier.weight(1f)
             )
@@ -655,6 +697,7 @@ private fun ProductivityOverviewWidget(
                 icon = Icons.Rounded.Loop,
                 label = "Habits",
                 value = "${state.completedHabitsToday}/${state.habits.size}",
+                tintColor = LocalPdaColors.current.success,
                 onClick = onOpenHabits,
                 modifier = Modifier.weight(1f)
             )
@@ -662,6 +705,7 @@ private fun ProductivityOverviewWidget(
                 icon = Icons.Rounded.FolderSpecial,
                 label = "Projects",
                 value = "${state.activeProjects.size} active",
+                tintColor = MaterialTheme.colorScheme.tertiary,
                 onClick = onOpenProjects,
                 modifier = Modifier.weight(1f)
             )
@@ -679,7 +723,10 @@ private fun ProductivityOverviewWidget(
             Spacer(modifier = Modifier.height(4.dp))
             LinearProgressIndicator(
                 progress = { topGoal.progressPercent / 100f },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
             )
         }
     }
@@ -690,6 +737,7 @@ private fun StatTile(
     icon: ImageVector,
     label: String,
     value: String,
+    tintColor: Color = MaterialTheme.colorScheme.primary,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -697,21 +745,30 @@ private fun StatTile(
         onClick = onClick,
         modifier = modifier,
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainer
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, tintColor.copy(alpha = 0.22f))
     ) {
         Column(
             modifier = Modifier.padding(PdaSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = tintColor.copy(alpha = 0.14f),
+                modifier = Modifier.size(30.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = tintColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

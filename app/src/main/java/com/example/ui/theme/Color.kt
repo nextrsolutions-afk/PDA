@@ -111,29 +111,29 @@ enum class AccentPalette(
     }
 }
 
-// Refined minimalist light surfaces (inspired by modern AI workspace contrast)
-val LightBackground = Color(0xFFF8FAFC)
+// Refined minimalist light porcelain surfaces (clean editorial contrast)
+val LightBackground = Color(0xFFF4F7FB)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFEDF1F5)
-val LightSurfaceContainerLow = Color(0xFFFDFEFE)
-val LightSurfaceContainer = Color(0xFFF3F6F9)
-val LightSurfaceContainerHigh = Color(0xFFE8EDF2)
-val LightOnSurface = Color(0xFF0F172A)
+val LightSurfaceVariant = Color(0xFFE9EFF6)
+val LightSurfaceContainerLow = Color(0xFFFFFFFF)
+val LightSurfaceContainer = Color(0xFFEEF3FA)
+val LightSurfaceContainerHigh = Color(0xFFE2EBF5)
+val LightOnSurface = Color(0xFF0C1524)
 val LightOnSurfaceVariant = Color(0xFF475569)
 val LightOutline = Color(0xFF94A3B8)
-val LightOutlineVariant = Color(0xFFE2E8F0)
+val LightOutlineVariant = Color(0xFFDDE5F0)
 
-// Refined deep obsidian/charcoal dark surfaces
-val DarkBackground = Color(0xFF0B0E14)
-val DarkSurface = Color(0xFF10141D)
-val DarkSurfaceVariant = Color(0xFF1A202D)
-val DarkSurfaceContainerLow = Color(0xFF121722)
-val DarkSurfaceContainer = Color(0xFF171D2A)
-val DarkSurfaceContainerHigh = Color(0xFF1F2737)
+// Refined deep obsidian glass dark surfaces
+val DarkBackground = Color(0xFF070B12)
+val DarkSurface = Color(0xFF0C121D)
+val DarkSurfaceVariant = Color(0xFF172031)
+val DarkSurfaceContainerLow = Color(0xFF101827)
+val DarkSurfaceContainer = Color(0xFF162033)
+val DarkSurfaceContainerHigh = Color(0xFF1E2B42)
 val DarkOnSurface = Color(0xFFF1F5F9)
-val DarkOnSurfaceVariant = Color(0xFF94A3B8)
-val DarkOutline = Color(0xFF475569)
-val DarkOutlineVariant = Color(0xFF263042)
+val DarkOnSurfaceVariant = Color(0xFF9FB0C7)
+val DarkOutline = Color(0xFF4C5E78)
+val DarkOutlineVariant = Color(0xFF24324A)
 
 // Semantic feedback colors
 val SuccessLight = Color(0xFF0E7A50)
