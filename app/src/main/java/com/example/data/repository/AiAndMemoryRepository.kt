@@ -9,7 +9,9 @@ import com.example.data.local.entity.AiProviderKind
 import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.AutomationRunLogEntity
+import com.example.data.local.entity.BackupRecordEntity
 import com.example.data.local.entity.ChatMessageEntity
+import com.example.data.local.entity.CloudFileMetadataEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.DynamicPageRecordEntity
@@ -17,6 +19,7 @@ import com.example.data.local.entity.ExamPlanEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.FocusAttemptLogEntity
 import com.example.data.local.entity.GeneratedImageEntity
+import com.example.data.local.entity.GoogleAccountEntity
 import com.example.data.local.entity.KnowledgeDocumentEntity
 import com.example.data.local.entity.LocalModelEntity
 import com.example.data.local.entity.MemoryEntity
@@ -50,6 +53,9 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     val generatedImages: Flow<List<GeneratedImageEntity>> = dao.observeGeneratedImages()
     val focusAttemptLogs: Flow<List<FocusAttemptLogEntity>> = dao.observeFocusAttemptLogs()
     val examPlans: Flow<List<ExamPlanEntity>> = dao.observeExamPlans()
+    val googleAccounts: Flow<List<GoogleAccountEntity>> = dao.observeGoogleAccounts()
+    val cloudFiles: Flow<List<CloudFileMetadataEntity>> = dao.observeCloudFiles()
+    val backupRecords: Flow<List<BackupRecordEntity>> = dao.observeBackupRecords()
 
     // Personal Memory (strictly separate from chat history)
     suspend fun getApprovedMemories(): List<MemoryEntity> = dao.getApprovedMemoriesSync()
@@ -534,4 +540,42 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     suspend fun saveExamPlan(plan: ExamPlanEntity): Long =
         dao.upsertExamPlan(plan.copy(updatedAtMillis = System.currentTimeMillis()))
     suspend fun deleteExamPlan(id: Long) = dao.deleteExamPlanById(id)
+
+    // Multi-Account Google Workspace Accounts
+    suspend fun getGoogleAccountsSync(): List<GoogleAccountEntity> = dao.getGoogleAccountsSync()
+    suspend fun getGoogleAccountByKey(accountKey: String): GoogleAccountEntity? =
+        dao.getGoogleAccountByKey(accountKey)
+    suspend fun getGoogleAccountByEmail(email: String): GoogleAccountEntity? =
+        dao.getGoogleAccountByEmail(email)
+    suspend fun upsertGoogleAccount(account: GoogleAccountEntity) {
+        val now = System.currentTimeMillis()
+        dao.upsertGoogleAccount(account.copy(updatedAtMillis = now))
+        if (account.isDefault) {
+            dao.setDefaultGoogleAccountExclusive(account.accountKey)
+        }
+    }
+    suspend fun setDefaultGoogleAccount(accountKey: String) =
+        dao.setDefaultGoogleAccountExclusive(accountKey)
+    suspend fun deleteGoogleAccount(accountKey: String) {
+        dao.deleteGoogleAccountByKey(accountKey)
+        dao.deleteCloudFilesForAccount(accountKey)
+    }
+
+    // Cloud-First Drive File Metadata
+    suspend fun getCloudFilesForAccountSync(accountKey: String): List<CloudFileMetadataEntity> =
+        dao.getCloudFilesForAccountSync(accountKey)
+    suspend fun getCloudFileByDriveId(accountKey: String, driveFileId: String): CloudFileMetadataEntity? =
+        dao.getCloudFileByDriveId(accountKey, driveFileId)
+    suspend fun upsertCloudFile(file: CloudFileMetadataEntity): Long =
+        dao.upsertCloudFile(file.copy(updatedAtMillis = System.currentTimeMillis()))
+    suspend fun deleteCloudFile(id: Long) = dao.deleteCloudFileById(id)
+
+    // Encrypted Cloud Backup Records
+    suspend fun getBackupRecordsSync(): List<BackupRecordEntity> = dao.getBackupRecordsSync()
+    suspend fun getCompletedBackupsForAccount(accountKey: String): List<BackupRecordEntity> =
+        dao.getCompletedBackupsForAccount(accountKey)
+    suspend fun saveBackupRecord(record: BackupRecordEntity): Long =
+        dao.upsertBackupRecord(record)
+    suspend fun deleteBackupRecord(id: Long) = dao.deleteBackupRecordById(id)
 }
+

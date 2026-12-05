@@ -97,7 +97,8 @@ class AgentToolRegistry(
     private val focusModeManager: FocusModeManager? = null,
     private val externalConnectorService: ExternalConnectorService? = null,
     private val securityCenterManager: SecurityCenterManager? = null,
-    private val localLlmManager: LocalLlmManager? = null
+    private val localLlmManager: LocalLlmManager? = null,
+    private val workspaceToolExecutor: WorkspaceAgentToolExecutor? = null
 ) {
 
     fun riskLevelOf(toolName: String): ToolRiskLevel =
@@ -289,6 +290,23 @@ class AgentToolRegistry(
         "manage_integration" -> execManageIntegration(proposal.params)
         "launch_device_control" -> execLaunchDeviceControl(proposal.params)
         "dev_inspect_proposal" -> execDevInspectProposal(proposal.params)
+        "ws_list_accounts",
+        "ws_search_gmail",
+        "ws_read_email",
+        "ws_list_email_attachments",
+        "ws_download_attachment",
+        "ws_save_attachment_to_drive",
+        "ws_search_drive",
+        "ws_list_drive_folders",
+        "ws_drive_file_meta",
+        "ws_read_drive_doc",
+        "ws_upload_file_to_drive",
+        "ws_create_backup",
+        "ws_list_backups",
+        "ws_restore_backup" -> {
+            workspaceToolExecutor?.execute(proposal.tool, proposal.params)
+                ?: ToolExecutionResult(false, "Google Workspace plugin is not configured.", verified = false)
+        }
         else -> ToolExecutionResult(false, "Unknown tool.", verified = false)
     }
 
@@ -368,6 +386,20 @@ class AgentToolRegistry(
                     "External integration tests are blocked while Master Lockdown, Offline Mode, or Local Private mode is active."
                 } else null
             }
+            "ws_list_accounts",
+            "ws_search_gmail",
+            "ws_read_email",
+            "ws_list_email_attachments",
+            "ws_download_attachment",
+            "ws_save_attachment_to_drive",
+            "ws_search_drive",
+            "ws_list_drive_folders",
+            "ws_drive_file_meta",
+            "ws_read_drive_doc",
+            "ws_upload_file_to_drive",
+            "ws_create_backup",
+            "ws_list_backups",
+            "ws_restore_backup" -> workspaceToolExecutor?.checkWorkspaceToolPrivacy(proposal.tool)
             else -> null
         }
     }
@@ -1274,7 +1306,23 @@ class AgentToolRegistry(
             ToolDescriptor("configure_provider_prompt", "Open API Key Setup Sheet", "Open the encrypted Keystore API provider setup dialog.", ToolCategory.WORKSPACE, ToolRiskLevel.HIGH, "integration_read_sync"),
             ToolDescriptor("manage_integration", "Check External Connectors", "List or test configured GitHub, Google Drive, Telegram, or Webhook connectors.", ToolCategory.COMMUNICATION, ToolRiskLevel.LOW, "integration_read_sync"),
             ToolDescriptor("launch_device_control", "Device Control Shortcut", "Open WhatsApp chat, YouTube search, Dialer, or Accessibility status.", ToolCategory.DEVICE, ToolRiskLevel.HIGH, "device_accessibility_control"),
-            ToolDescriptor("dev_inspect_proposal", "Controlled Dev Proposal", "Create a validated specification/diff proposal in Controlled Dev.", ToolCategory.WORKSPACE, ToolRiskLevel.HIGH, "high_impact_irreversible")
+            ToolDescriptor("dev_inspect_proposal", "Controlled Dev Proposal", "Create a validated specification/diff proposal in Controlled Dev.", ToolCategory.WORKSPACE, ToolRiskLevel.HIGH, "high_impact_irreversible"),
+            // Multi-Account Google Workspace Tools
+            ToolDescriptor("ws_list_accounts", "Workspace: List Google Accounts", "List connected Google Workspace accounts, statuses, and Drive quotas.", ToolCategory.COMMUNICATION, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_search_gmail", "Workspace: Search Gmail", "Search Inbox/Sent/Drafts in a specific Google account (read-only).", ToolCategory.COMMUNICATION, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_read_email", "Workspace: Read Email", "Read full sanitized Gmail message content and attachments for an account.", ToolCategory.COMMUNICATION, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_list_email_attachments", "Workspace: List Email Attachments", "Inspect attachment names, MIME types, and sizes on a Gmail message.", ToolCategory.COMMUNICATION, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_download_attachment", "Workspace: Download Attachment", "Download a specific Gmail attachment locally to inspect or open.", ToolCategory.COMMUNICATION, ToolRiskLevel.HIGH, "high_impact_irreversible"),
+            ToolDescriptor("ws_save_attachment_to_drive", "Workspace: Save Attachment to Drive", "Save a Gmail attachment directly into a target Google Drive account/folder.", ToolCategory.COMMUNICATION, ToolRiskLevel.HIGH, "high_impact_irreversible"),
+            ToolDescriptor("ws_search_drive", "Workspace: Search Google Drive", "Browse folders and search files in a specific Google Drive account.", ToolCategory.WORKSPACE, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_list_drive_folders", "Workspace: List Drive Folders", "List Google Drive folders in a chosen account/parent folder.", ToolCategory.WORKSPACE, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_drive_file_meta", "Workspace: Drive File Metadata", "Inspect Drive file MIME type, size, timestamps, and ID.", ToolCategory.WORKSPACE, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_read_drive_doc", "Workspace: Read Drive Document", "Read text/CSV export of a Google Doc, Sheet, or text file on Drive.", ToolCategory.WORKSPACE, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_upload_file_to_drive", "Workspace: Upload File to Drive", "Upload a local file to a selected Google Drive account and folder.", ToolCategory.WORKSPACE, ToolRiskLevel.HIGH, "high_impact_irreversible"),
+            ToolDescriptor("ws_create_backup", "Workspace: Create Encrypted Backup", "Create and upload an encrypted PDA backup to Google Drive.", ToolCategory.WORKSPACE, ToolRiskLevel.HIGH, "high_impact_irreversible"),
+            ToolDescriptor("ws_list_backups", "Workspace: List Cloud Backups", "List verified encrypted PDA backups recorded per account.", ToolCategory.WORKSPACE, ToolRiskLevel.LOW, "integration_read_sync", isReadOnly = true),
+            ToolDescriptor("ws_restore_backup", "Workspace: Restore Encrypted Backup", "Decrypt and restore an encrypted PDA backup from Google Drive.", ToolCategory.WORKSPACE, ToolRiskLevel.HIGH, "high_impact_irreversible")
         )
     }
 }
+

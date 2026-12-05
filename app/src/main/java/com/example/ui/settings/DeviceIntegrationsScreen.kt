@@ -184,6 +184,21 @@ fun DeviceIntegrationsScreen(
                 if (onNavigate != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PdaPrimaryButton(
+                            label = "Google Workspace Hub",
+                            onClick = { onNavigate(PdaRoute.GoogleAccountsHub) },
+                            modifier = Modifier.testTag("integrations_open_google_workspace")
+                        )
+                        PdaSecondaryButton(
+                            label = "Gmail Reader",
+                            onClick = { onNavigate(PdaRoute.GmailWorkspace()) },
+                            modifier = Modifier.testTag("integrations_open_gmail_workspace")
+                        )
+                        PdaSecondaryButton(
+                            label = "Drive Storage",
+                            onClick = { onNavigate(PdaRoute.DriveWorkspace()) },
+                            modifier = Modifier.testTag("integrations_open_drive_workspace")
+                        )
                         PdaSecondaryButton(
                             label = "Offline Message Queue",
                             onClick = { onNavigate(PdaRoute.OfflineMessageQueue) }

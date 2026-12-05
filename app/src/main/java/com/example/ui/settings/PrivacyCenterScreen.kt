@@ -277,6 +277,45 @@ fun PrivacyCenterScreen(
             }
         }
 
+        // Google Workspace & Cloud Backup Firewall
+        item(key = "workspace_privacy_card") {
+            val ws = prefs.workspacePrivacy
+            PdaCard {
+                PdaSectionHeader(
+                    title = "Google Workspace & AI Firewall",
+                    subtitle = "Control Gmail, Drive, attachments, AI access, and scheduled backup independently"
+                )
+                Spacer(modifier = Modifier.height(PdaSpacing.xs))
+                PdaSwitchRow("Allow Reading Gmail Accounts", ws.allowGmailRead, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowGmailRead = it))
+                })
+                PdaSwitchRow("Allow Viewing & Downloading Attachments", ws.allowGmailAttachments, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowGmailAttachments = it))
+                })
+                PdaSwitchRow("Allow Browsing Google Drive", ws.allowDriveBrowse, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowDriveBrowse = it))
+                })
+                PdaSwitchRow("Allow Downloading Drive Files", ws.allowDriveDownload, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowDriveDownload = it))
+                })
+                PdaSwitchRow("Allow Uploading to Google Drive", ws.allowDriveUpload, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowDriveUpload = it))
+                })
+                PdaSwitchRow("Allow AI Assistant to Read Gmail (Read-Only)", ws.allowAiGmailAccess, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowAiGmailAccess = it))
+                })
+                PdaSwitchRow("Allow AI Assistant to Access Drive", ws.allowAiDriveAccess, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowAiDriveAccess = it))
+                })
+                PdaSwitchRow("Allow Scheduled Encrypted Cloud Backup", ws.allowScheduledCloudBackup, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowScheduledCloudBackup = it))
+                })
+                PdaSwitchRow("Load External Images in HTML Emails", ws.allowHtmlRemoteImages, {
+                    viewModel.updateWorkspacePrivacy(ws.copy(allowHtmlRemoteImages = it))
+                })
+            }
+        }
+
         // Agent & Memory Governance
         item(key = "agent_memory_card") {
             PdaCard {

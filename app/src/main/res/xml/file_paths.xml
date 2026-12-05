@@ -7,6 +7,9 @@
         name="pda_attachments"
         path="pda_attachments/" />
     <files-path
+        name="pda_drive_cache"
+        path="pda_drive_cache/" />
+    <files-path
         name="pda_generated_images"
         path="generated_images/" />
 </paths>

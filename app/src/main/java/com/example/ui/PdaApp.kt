@@ -126,6 +126,10 @@ import com.example.ui.settings.SecurityCenterScreen
 import com.example.ui.settings.SecurityGateContainer
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.ToolManagementScreen
+import com.example.ui.workspace.DriveWorkspaceScreen
+import com.example.ui.workspace.GmailWorkspaceScreen
+import com.example.ui.workspace.GoogleAccountsHubScreen
+import com.example.ui.workspace.WorkspaceViewModel
 import com.example.ui.theme.PdaSpacing
 import com.example.ui.theme.PdaTheme
 import kotlinx.coroutines.launch
@@ -228,6 +232,9 @@ fun PdaApp(
             container.automationEngine
         )
     )
+    val workspaceViewModel: WorkspaceViewModel = viewModel(
+        factory = WorkspaceViewModel.Factory(container)
+    )
 
     val assistantUiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -291,6 +298,9 @@ fun PdaApp(
             currentDestination.hasRoute<PdaRoute.SecurityCenter>() -> "Owner Security Center"
             currentDestination.hasRoute<PdaRoute.ImageStudio>() -> "AI Image Studio"
             currentDestination.hasRoute<PdaRoute.ExamPlanner>() -> "Exam & Study Planner"
+            currentDestination.hasRoute<PdaRoute.GoogleAccountsHub>() -> "Google Workspace"
+            currentDestination.hasRoute<PdaRoute.GmailWorkspace>() -> "Gmail Workspace"
+            currentDestination.hasRoute<PdaRoute.DriveWorkspace>() -> "Drive Storage"
             else -> "PDA"
         }
 
@@ -852,6 +862,28 @@ fun PdaApp(
                                     ExamPlannerScreen(
                                         container = container,
                                         onOpenSettings = { navigateAny(PdaRoute.Settings) }
+                                    )
+                                }
+                                composable<PdaRoute.GoogleAccountsHub> {
+                                    GoogleAccountsHubScreen(
+                                        viewModel = workspaceViewModel,
+                                        onNavigate = navigateAny
+                                    )
+                                }
+                                composable<PdaRoute.GmailWorkspace> { entry ->
+                                    val route = entry.toRoute<PdaRoute.GmailWorkspace>()
+                                    GmailWorkspaceScreen(
+                                        viewModel = workspaceViewModel,
+                                        initialAccountKey = route.accountKey,
+                                        onNavigate = navigateAny
+                                    )
+                                }
+                                composable<PdaRoute.DriveWorkspace> { entry ->
+                                    val route = entry.toRoute<PdaRoute.DriveWorkspace>()
+                                    DriveWorkspaceScreen(
+                                        viewModel = workspaceViewModel,
+                                        initialAccountKey = route.accountKey,
+                                        onNavigate = navigateAny
                                     )
                                 }
                             }

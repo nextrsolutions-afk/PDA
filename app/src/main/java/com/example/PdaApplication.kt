@@ -10,10 +10,15 @@ import com.example.core.ai.AiRouter
 import com.example.core.ai.ImageStudioService
 import com.example.core.ai.RealSearchProvider
 import com.example.core.ai.SearchProvider
+import com.example.core.ai.WorkspaceAgentToolExecutor
 import com.example.core.automation.AutomationEngine
 import com.example.core.device.DeviceIntegrationManager
 import com.example.core.focus.FocusModeManager
+import com.example.core.integrations.BackupSyncCoordinator
 import com.example.core.integrations.ExternalConnectorService
+import com.example.core.integrations.GmailWorkspaceClient
+import com.example.core.integrations.GoogleDriveWorkspaceClient
+import com.example.core.integrations.GoogleWorkspaceAuthManager
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.notifications.ReminderNotificationHelper
 import com.example.core.notifications.ReminderScheduler
@@ -134,6 +139,54 @@ class PdaAppContainer(context: Context) {
         )
     }
 
+    val googleWorkspaceAuthManager: GoogleWorkspaceAuthManager by lazy {
+        GoogleWorkspaceAuthManager(
+            aiMemoryRepo = aiAndMemoryRepository,
+            preferencesRepo = preferencesRepository,
+            keystoreCrypto = keystoreCryptoManager,
+            connectorService = externalConnectorService
+        )
+    }
+
+    val gmailWorkspaceClient: GmailWorkspaceClient by lazy {
+        GmailWorkspaceClient(
+            context = appContext,
+            authManager = googleWorkspaceAuthManager,
+            connectorService = externalConnectorService,
+            aiMemoryRepo = aiAndMemoryRepository
+        )
+    }
+
+    val googleDriveWorkspaceClient: GoogleDriveWorkspaceClient by lazy {
+        GoogleDriveWorkspaceClient(
+            context = appContext,
+            authManager = googleWorkspaceAuthManager,
+            connectorService = externalConnectorService,
+            aiMemoryRepo = aiAndMemoryRepository,
+            preferencesRepo = preferencesRepository
+        )
+    }
+
+    val backupSyncCoordinator: BackupSyncCoordinator by lazy {
+        BackupSyncCoordinator(
+            context = appContext,
+            container = this
+        )
+    }
+
+    val workspaceToolExecutor: WorkspaceAgentToolExecutor by lazy {
+        WorkspaceAgentToolExecutor(
+            authManager = googleWorkspaceAuthManager,
+            gmailClient = gmailWorkspaceClient,
+            driveClient = googleDriveWorkspaceClient,
+            backupSyncCoordinator = backupSyncCoordinator,
+            backupRepository = backupRepository,
+            connectorService = externalConnectorService,
+            aiMemoryRepo = aiAndMemoryRepository,
+            preferencesRepo = preferencesRepository
+        )
+    }
+
     val agentToolRegistry: AgentToolRegistry by lazy {
         AgentToolRegistry(
             productivityRepo = productivityRepository,
@@ -147,7 +200,8 @@ class PdaAppContainer(context: Context) {
             focusModeManager = focusModeManager,
             externalConnectorService = externalConnectorService,
             securityCenterManager = securityCenterManager,
-            localLlmManager = localLlmManager
+            localLlmManager = localLlmManager,
+            workspaceToolExecutor = workspaceToolExecutor
         )
     }
 }
@@ -165,6 +219,7 @@ class PdaApplication : Application() {
         appScope.launch {
             container.aiAndMemoryRepository.ensureDefaultAiProvider()
             container.aiAndMemoryRepository.ensureDefaultPermissionPolicies()
+            container.googleWorkspaceAuthManager.migrateLegacyIntegrationsIfNeeded()
             container.focusModeManager.recoverExpiredSessionOnStartup()
             container.offlineMessageQueueManager.recoverPendingAfterRestart(staleProcessingAgeMs = 60_000L)
             // Opt-in voice listening MUST only be started manually by the user from UI.

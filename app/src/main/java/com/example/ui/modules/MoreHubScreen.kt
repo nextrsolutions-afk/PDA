@@ -24,11 +24,13 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
@@ -99,12 +101,15 @@ fun MoreHubScreen(
     )
 
     val intelligenceModules = listOf(
+        MoreModuleItem("Google Workspace Hub", "Multi-account Gmail/Drive, cloud policy & encrypted backups", Icons.Rounded.CloudQueue, PdaRoute.GoogleAccountsHub, "more_google_workspace"),
+        MoreModuleItem("Gmail Workspace", "Read multi-account Inbox, Sent, Drafts & media attachments", Icons.Rounded.Email, PdaRoute.GmailWorkspace(), "more_gmail_workspace"),
+        MoreModuleItem("Drive Cloud Storage", "Cloud-first Drive browser, upload, cache release & backups", Icons.Rounded.Folder, PdaRoute.DriveWorkspace(), "more_drive_workspace"),
         MoreModuleItem("Offline System & Local AI", "LiteRT-LM on-device LLM manager, RAM & offline commands", Icons.Rounded.CloudOff, PdaRoute.OfflineSystem, "more_offline_system"),
         MoreModuleItem("Offline Message Queue", "Queued SMS, Telegram, Email, Webhook & WhatsApp drafts", Icons.Rounded.Outbox, PdaRoute.OfflineMessageQueue, "more_message_queue"),
         MoreModuleItem("Phone Control Services", "Accessibility, Notification Reader, MediaProjection & Hey/Hello PDA", Icons.Rounded.AccessibilityNew, PdaRoute.PhoneControl, "more_phone_control"),
         MoreModuleItem("AI & API Management", "Providers, priority order, fallback chain & telemetry", Icons.Rounded.Hub, PdaRoute.ApiManagement, "more_api_management"),
         MoreModuleItem("Owner Security Center", "Code A, Code B, biometrics & offline recovery code", Icons.Rounded.VerifiedUser, PdaRoute.SecurityCenter, "more_security_center"),
-        MoreModuleItem("Agent Tools Manager", "Inspect, enable/disable & monitor 31 agent tools", Icons.Rounded.Build, PdaRoute.ToolManagement, "more_tool_management"),
+        MoreModuleItem("Agent Tools Manager", "Inspect, enable/disable & monitor agent tools", Icons.Rounded.Build, PdaRoute.ToolManagement, "more_tool_management"),
         MoreModuleItem("Permissions Center", "4-tier execution governance & autonomy rules", Icons.Rounded.Shield, PdaRoute.PermissionsCenter, "more_permissions_center"),
         MoreModuleItem("Controlled Dev (Level B)", "Rule-checked patch proposals & unified diff export", Icons.Rounded.Code, PdaRoute.ControlledDev, "more_controlled_dev"),
         MoreModuleItem("Privacy & Security Center", "Private mode, PII redaction, lockdown & logs", Icons.Rounded.Lock, PdaRoute.PrivacyCenter, "more_privacy_center"),

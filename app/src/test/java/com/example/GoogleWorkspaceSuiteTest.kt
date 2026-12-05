@@ -1,0 +1,724 @@
+package com.example
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.net.Uri
+import android.util.Base64
+import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
+import com.example.core.ai.AgentToolRegistry
+import com.example.core.ai.SearchOutcome
+import com.example.core.ai.SearchProvider
+import com.example.core.ai.ToolProposal
+import com.example.core.ai.WorkspaceAgentToolExecutor
+import com.example.core.device.DeviceIntegrationManager
+import com.example.core.integrations.BackupSyncCoordinator
+import com.example.core.integrations.ExternalConnectorService
+import com.example.core.integrations.GmailMailbox
+import com.example.core.integrations.GmailWorkspaceClient
+import com.example.core.integrations.GoogleDriveWorkspaceClient
+import com.example.core.integrations.GoogleWorkspaceAuthManager
+import com.example.core.integrations.OAuthCredentialBundle
+import com.example.core.integrations.UniversalPluginRegistry
+import com.example.core.integrations.WorkspaceOAuthScopeSelection
+import com.example.core.notifications.ReminderScheduler
+import com.example.core.security.EncryptedBackupCrypto
+import com.example.core.security.KeystoreCryptoManager
+import com.example.core.security.SecurityCenterManager
+import com.example.data.local.PdaDatabase
+import com.example.data.local.entity.AiAuthMethod
+import com.example.data.local.entity.AiProviderConfigEntity
+import com.example.data.local.entity.AiProviderKind
+import com.example.data.local.entity.ExternalIntegrationEntity
+import com.example.data.local.entity.GoogleAccountEntity
+import com.example.data.local.entity.IntegrationKind
+import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.TaskEntity
+import com.example.data.preferences.PrivacyMode
+import com.example.data.preferences.SearchProviderType
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.preferences.WorkspacePrivacySettings
+import com.example.data.repository.AiAndMemoryRepository
+import com.example.data.repository.BackupCategory
+import com.example.data.repository.BackupRepository
+import com.example.data.repository.LifeModulesRepository
+import com.example.data.repository.ProductivityRepository
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.net.InetSocketAddress
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class GoogleWorkspaceSuiteTest {
+
+    private lateinit var context: Context
+    private lateinit var db: PdaDatabase
+    private lateinit var prodRepo: ProductivityRepository
+    private lateinit var lifeRepo: LifeModulesRepository
+    private lateinit var aiRepo: AiAndMemoryRepository
+    private lateinit var prefsRepo: UserPreferencesRepository
+    private lateinit var keystore: KeystoreCryptoManager
+    private lateinit var connectorService: ExternalConnectorService
+    private lateinit var authManager: GoogleWorkspaceAuthManager
+    private lateinit var gmailClient: GmailWorkspaceClient
+    private lateinit var driveClient: GoogleDriveWorkspaceClient
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        if (!WorkManager.isInitialized()) {
+            runCatching {
+                WorkManager.initialize(context, Configuration.Builder().build())
+            }
+        }
+        db = Room.inMemoryDatabaseBuilder(context, PdaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        prodRepo = ProductivityRepository(db.productivityDao())
+        lifeRepo = LifeModulesRepository(db.lifeModulesDao())
+        aiRepo = AiAndMemoryRepository(db.aiAndMemoryDao())
+        prefsRepo = UserPreferencesRepository(context)
+        keystore = KeystoreCryptoManager(context)
+        connectorService = ExternalConnectorService(aiRepo, prefsRepo, keystore)
+        authManager = GoogleWorkspaceAuthManager(aiRepo, prefsRepo, keystore, connectorService)
+        gmailClient = GmailWorkspaceClient(context, authManager, connectorService, aiRepo)
+        driveClient = GoogleDriveWorkspaceClient(context, authManager, connectorService, aiRepo, prefsRepo)
+
+        keystore.clearSecret(KeystoreCryptoManager.googleAccountSlot("sub_alice"))
+        keystore.clearSecret(KeystoreCryptoManager.googleAccountSlot("sub_bob"))
+        keystore.clearSecret(KeystoreCryptoManager.googleAccountSlot("legacy@example.com"))
+    }
+
+    @After
+    fun teardown() {
+        db.close()
+    }
+
+    @Test
+    fun roomMigration6To7_preservesExistingRecordsAndCreatesWorkspaceTables() = runTest {
+        val dbFile = File(context.cacheDir, "migration_v6_to_v7_test.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val helper = object : SQLiteOpenHelper(context, dbFile.absolutePath, null, 6) {
+            override fun onCreate(sqlDb: SQLiteDatabase) {
+                sqlDb.execSQL("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, category TEXT NOT NULL, attachmentLabel TEXT NOT NULL, isPinned INTEGER NOT NULL, isArchived INTEGER NOT NULL, updatedAtMillis INTEGER NOT NULL)")
+                sqlDb.execSQL("CREATE TABLE IF NOT EXISTS external_integrations (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, integrationType TEXT NOT NULL, baseUrl TEXT NOT NULL, accountIdentifier TEXT NOT NULL, secretSlot TEXT NOT NULL, isConnected INTEGER NOT NULL, lastTestedAtMillis INTEGER, lastStatusMessage TEXT NOT NULL, scopes TEXT NOT NULL, authType TEXT NOT NULL, pluginVersion TEXT NOT NULL, connectionStatus TEXT NOT NULL, enabled INTEGER NOT NULL)")
+                sqlDb.execSQL("INSERT INTO notes (title, content, category, attachmentLabel, isPinned, isArchived, updatedAtMillis) VALUES ('V6 Note', 'Preserved across migration', 'Work', '', 1, 0, 5000)")
+                sqlDb.execSQL("INSERT INTO external_integrations (name, integrationType, baseUrl, accountIdentifier, secretSlot, isConnected, lastTestedAtMillis, lastStatusMessage, scopes, authType, pluginVersion, connectionStatus, enabled) VALUES ('Legacy Gmail', 'GMAIL_API', 'https://gmail.googleapis.com/gmail/v1', 'legacy@example.com', 'slot_legacy', 1, 5000, 'Connected', 'gmail.readonly', 'OAUTH2_PKCE', '1.0', 'CONNECTED', 1)")
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        helper.writableDatabase.close()
+
+        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbFile.absolutePath)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(7) {
+                    override fun onCreate(db: SupportSQLiteDatabase) = Unit
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                        PdaDatabase.MIGRATION_6_7.migrate(db)
+                    }
+                })
+                .build()
+        )
+        val migratedDb = openHelper.writableDatabase
+        migratedDb.query("SELECT title, content FROM notes").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("V6 Note", c.getString(0))
+            assertEquals("Preserved across migration", c.getString(1))
+        }
+        migratedDb.query("SELECT accountIdentifier, isConnected FROM external_integrations").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("legacy@example.com", c.getString(0))
+            assertEquals(1, c.getInt(1))
+        }
+        listOf("google_accounts", "cloud_file_metadata", "backup_records").forEach { table ->
+            migratedDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name='$table'").use { c ->
+                assertTrue("Expected table $table to exist", c.moveToFirst())
+            }
+        }
+        openHelper.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun multiAccountOAuth_isolatesCredentialsRefreshes401RevokesIndependentlyAndDropsGmailCompose() = runTest {
+        // Least-privilege scope check: gmail.compose must not appear in plugin catalog or workspace scopes
+        val gmailPlugin = UniversalPluginRegistry.descriptorFor(IntegrationKind.GMAIL_API)
+        assertFalse(gmailPlugin.scopes.contains("gmail.compose"))
+        assertTrue(gmailPlugin.scopes.contains("gmail.readonly"))
+        assertFalse(WorkspaceOAuthScopeSelection().toScopeString().contains("gmail.compose"))
+
+        val revokedTokens = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/oauth/token") { ex ->
+                val req = ex.requestBody.bufferedReader().readText()
+                val resp = when {
+                    req.contains("code=code_alice") -> """{"access_token":"alice_tok_1","refresh_token":"alice_ref_1","scope":"openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"}"""
+                    req.contains("code=code_bob") -> """{"access_token":"bob_tok_1","refresh_token":"bob_ref_1","scope":"openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.readonly"}"""
+                    req.contains("refresh_token=alice_ref_1") -> """{"access_token":"alice_tok_refreshed","token_type":"Bearer"}"""
+                    else -> """{"error":"invalid_grant"}"""
+                }.toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.createContext("/userinfo") { ex ->
+                val auth = ex.requestHeaders.getFirst("Authorization").orEmpty()
+                val resp = if (auth.contains("alice")) {
+                    """{"sub":"sub_alice","email":"alice@work.com","name":"Alice Work","picture":"https://example.com/a.png"}"""
+                } else {
+                    """{"sub":"sub_bob","email":"bob@personal.com","name":"Bob Personal","picture":"https://example.com/b.png"}"""
+                }.toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.createContext("/drive/v3/about") { ex ->
+                val auth = ex.requestHeaders.getFirst("Authorization").orEmpty()
+                val resp = if (auth.contains("alice")) {
+                    """{"storageQuota":{"usage":"1048576","limit":"16106127360"}}"""
+                } else {
+                    """{"storageQuota":{"usage":"524288","limit":"16106127360"}}"""
+                }.toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.createContext("/oauth/revoke") { ex ->
+                val body = ex.requestBody.bufferedReader().readText()
+                revokedTokens.add(body)
+                val resp = "{}".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val baseUrl = "http://127.0.0.1:$port"
+
+            // Connect Alice
+            val (aliceUrl, aliceSession) = authManager.startAuthorization(
+                clientId = "pda-oauth-client",
+                authEndpoint = "$baseUrl/oauth/auth",
+                tokenEndpoint = "$baseUrl/oauth/token",
+                userInfoEndpoint = "$baseUrl/userinfo",
+                driveBaseUrl = "$baseUrl/drive/v3",
+                revokeEndpoint = "$baseUrl/oauth/revoke"
+            ).getOrThrow()
+            assertFalse(aliceUrl.contains("gmail.compose"))
+            val aliceRes = authManager.completeAuthorization(
+                Uri.parse("${ExternalConnectorService.OAUTH_REDIRECT_URI}?code=code_alice&state=${aliceSession.state}")
+            )
+            assertTrue(aliceRes.success)
+            assertEquals("alice@work.com", aliceRes.account?.email)
+
+            // Connect Bob concurrently without overwriting Alice
+            val (_, bobSession) = authManager.startAuthorization(
+                clientId = "pda-oauth-client",
+                authEndpoint = "$baseUrl/oauth/auth",
+                tokenEndpoint = "$baseUrl/oauth/token",
+                userInfoEndpoint = "$baseUrl/userinfo",
+                driveBaseUrl = "$baseUrl/drive/v3",
+                revokeEndpoint = "$baseUrl/oauth/revoke"
+            ).getOrThrow()
+            val bobRes = authManager.completeAuthorization(
+                Uri.parse("${ExternalConnectorService.OAUTH_REDIRECT_URI}?code=code_bob&state=${bobSession.state}")
+            )
+            assertTrue(bobRes.success)
+            assertEquals("bob@personal.com", bobRes.account?.email)
+
+            val allAccounts = aiRepo.getGoogleAccountsSync()
+            assertEquals(2, allAccounts.size)
+            val aliceAcct = allAccounts.first { it.email == "alice@work.com" }
+            val bobAcct = allAccounts.first { it.email == "bob@personal.com" }
+            assertNotEquals(aliceAcct.accountKey, bobAcct.accountKey)
+            assertNotEquals(aliceAcct.secretSlot, bobAcct.secretSlot)
+            assertTrue(aliceAcct.isDefault)
+            assertFalse(bobAcct.isDefault)
+
+            // Refresh Alice only -> Bob's token must stay completely untouched
+            val refreshedAlice = authManager.getValidAccessToken(aliceAcct.accountKey, forceRefresh = true).getOrThrow()
+            assertEquals("alice_tok_refreshed", refreshedAlice.accessToken)
+            assertEquals("bob_tok_1", connectorService.readCredentialBundle(bobAcct.secretSlot).accessToken)
+
+            // Disconnect & revoke Alice -> Bob stays connected and becomes default
+            val discRes = authManager.disconnectAccount(aliceAcct.accountKey, revokeRemotely = true, removeRecord = true)
+            assertTrue(discRes.success)
+            assertTrue(revokedTokens.any { it.contains("alice_ref_1") })
+            assertEquals("", connectorService.readCredentialBundle(aliceAcct.secretSlot).accessToken)
+
+            val remaining = aiRepo.getGoogleAccountsSync()
+            assertEquals(1, remaining.size)
+            assertEquals("bob@personal.com", remaining.first().email)
+            assertTrue(remaining.first().isDefault)
+            assertEquals("bob_tok_1", connectorService.readCredentialBundle(bobAcct.secretSlot).accessToken)
+
+            // Legacy migration test (non-destructive)
+            val legacySlot = KeystoreCryptoManager.integrationSlot(777L)
+            connectorService.saveCredentialBundle(legacySlot, OAuthCredentialBundle(accessToken = "legacy_tok"))
+            aiRepo.saveExternalIntegration(
+                ExternalIntegrationEntity(
+                    name = "Legacy Gmail",
+                    integrationType = IntegrationKind.GMAIL_API.name,
+                    baseUrl = "https://gmail.googleapis.com/gmail/v1",
+                    accountIdentifier = "legacy@example.com",
+                    secretSlot = legacySlot,
+                    isConnected = true
+                )
+            )
+            authManager.migrateLegacyIntegrationsIfNeeded()
+            assertTrue(aiRepo.getGoogleAccountsSync().any { it.email == "legacy@example.com" })
+            assertEquals("legacy_tok", connectorService.readCredentialBundle(legacySlot).accessToken)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun gmailWorkspaceClient_parsesMultipartHtmlStripsScriptsResolvesCidAndStreamsVideoAttachment() = runTest {
+        val videoBytes = ByteArray(1024) { idx -> (idx % 251).toByte() }
+        val videoB64Url = Base64.encodeToString(videoBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val inlinePngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3, 4)
+        val inlinePngB64Url = Base64.encodeToString(inlinePngBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+        val plainB64 = Base64.encodeToString("Plain body hello".toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val rawHtml = """
+            <html><body>
+            <script>alert('xss')</script>
+            <p onclick="steal()">Quarterly video update</p>
+            <img src="cid:inline_logo_1" />
+            <img src="https://tracking.example.com/pixel.png" />
+            </body></html>
+        """.trimIndent()
+        val htmlB64 = Base64.encodeToString(rawHtml.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/gmail/v1/users/me/messages") { ex ->
+                val path = ex.requestURI.path
+                val query = ex.requestURI.query.orEmpty()
+                val resp = when {
+                    path.endsWith("/messages") -> {
+                        """{"messages":[{"id":"msg-101"}],"nextPageToken":"page-2"}"""
+                    }
+                    path.endsWith("/messages/msg-101") && query.contains("format=metadata") -> {
+                        """
+                        {
+                          "id":"msg-101",
+                          "threadId":"th-1",
+                          "snippet":"Quarterly video update",
+                          "labelIds":["INBOX"],
+                          "payload":{
+                            "headers":[
+                              {"name":"Subject","value":"Video Demo"},
+                              {"name":"From","value":"team@example.com"},
+                              {"name":"Date","value":"Thu, 4 Dec 2026 10:00:00 +0000"}
+                            ],
+                            "parts":[{"filename":"demo_clip.mp4","body":{"attachmentId":"vid-att-1","size":1024}}]
+                          }
+                        }
+                        """.trimIndent()
+                    }
+                    path.endsWith("/messages/msg-101") && query.contains("format=full") -> {
+                        """
+                        {
+                          "id":"msg-101",
+                          "threadId":"th-1",
+                          "snippet":"Quarterly video update",
+                          "payload":{
+                            "headers":[
+                              {"name":"Subject","value":"Video Demo"},
+                              {"name":"From","value":"team@example.com"},
+                              {"name":"To","value":"me@example.com"}
+                            ],
+                            "mimeType":"multipart/mixed",
+                            "parts":[
+                              {
+                                "mimeType":"multipart/alternative",
+                                "parts":[
+                                  {"partId":"0.0","mimeType":"text/plain","body":{"data":"$plainB64"}},
+                                  {"partId":"0.1","mimeType":"text/html","body":{"data":"$htmlB64"}}
+                                ]
+                              },
+                              {
+                                "partId":"1",
+                                "filename":"",
+                                "mimeType":"image/png",
+                                "headers":[{"name":"Content-ID","value":"<inline_logo_1>"},{"name":"Content-Disposition","value":"inline"}],
+                                "body":{"attachmentId":"cid-att-1","size":${inlinePngBytes.size}}
+                              },
+                              {
+                                "partId":"2",
+                                "filename":"demo_clip.mp4",
+                                "mimeType":"video/mp4",
+                                "body":{"attachmentId":"vid-att-1","size":${videoBytes.size}}
+                              }
+                            ]
+                          }
+                        }
+                        """.trimIndent()
+                    }
+                    path.endsWith("/attachments/cid-att-1") -> """{"data":"$inlinePngB64Url"}"""
+                    path.endsWith("/attachments/vid-att-1") -> """{"data":"$videoB64Url"}"""
+                    else -> """{}"""
+                }.toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "alice-gmail-tok"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(
+                    accountKey = "sub_alice",
+                    email = "alice@work.com",
+                    secretSlot = slot,
+                    isDefault = true
+                )
+            )
+
+            val gmailBase = "http://127.0.0.1:$port/gmail/v1"
+            val page = gmailClient.listMessages("sub_alice", GmailMailbox.INBOX, gmailBaseUrl = gmailBase).getOrThrow()
+            assertEquals("page-2", page.nextPageToken)
+            assertEquals(1, page.messages.size)
+            assertTrue(page.messages.first().hasAttachments)
+
+            val detail = gmailClient.getMessageDetail("sub_alice", "msg-101", gmailBaseUrl = gmailBase).getOrThrow()
+            assertEquals("Video Demo", detail.subject)
+            assertFalse(detail.sanitizedHtmlBody.contains("<script", ignoreCase = true))
+            assertFalse(detail.sanitizedHtmlBody.contains("onclick=", ignoreCase = true))
+            assertTrue(detail.sanitizedHtmlBody.contains("data:image/png;base64,"))
+            assertTrue(detail.hasExternalImages)
+            assertEquals(1, detail.attachments.size)
+            val videoAtt = detail.attachments.first()
+            assertTrue(videoAtt.isVideo)
+
+            val destDir = File(context.cacheDir, "test_gmail_att").apply { deleteRecursively(); mkdirs() }
+            val downloaded = gmailClient.downloadAttachmentToFile(
+                accountKey = "sub_alice",
+                messageId = "msg-101",
+                attachment = videoAtt,
+                targetDir = destDir,
+                gmailBaseUrl = gmailBase
+            ).getOrThrow()
+            assertArrayEquals(videoBytes, downloaded.readBytes())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun driveWorkspaceClient_paginatesMultipartAndChunkedResumableUploadAndSafeCacheRelease() = runTest {
+        val largeBytes = ByteArray(600 * 1024) { idx -> (idx % 199).toByte() }
+        val uploadedChunkRanges = mutableListOf<String>()
+        var remoteFileExists = true
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files") { ex ->
+                val method = ex.requestMethod
+                val path = ex.requestURI.path
+                when {
+                    method == "POST" && path.endsWith("/files") -> {
+                        val resp = """{"id":"folder-99","name":"PDA Cloud","mimeType":"application/vnd.google-apps.folder","size":"0"}""".toByteArray()
+                        ex.sendResponseHeaders(200, resp.size.toLong())
+                        ex.responseBody.use { it.write(resp) }
+                    }
+                    method == "GET" && path.endsWith("/files") -> {
+                        val resp = """{"nextPageToken":"drv-p2","files":[{"id":"doc-1","name":"Meeting Notes","mimeType":"application/vnd.google-apps.document","size":"0"},{"id":"bin-1","name":"report.bin","mimeType":"application/octet-stream","size":"${largeBytes.size}"}]}""".toByteArray()
+                        ex.sendResponseHeaders(200, resp.size.toLong())
+                        ex.responseBody.use { it.write(resp) }
+                    }
+                    method == "GET" && path.endsWith("/doc-1/export") -> {
+                        val resp = "Exported Google Doc text content".toByteArray()
+                        ex.sendResponseHeaders(200, resp.size.toLong())
+                        ex.responseBody.use { it.write(resp) }
+                    }
+                    method == "GET" && path.endsWith("/bin-1") -> {
+                        if (ex.requestURI.query.orEmpty().contains("alt=media")) {
+                            ex.sendResponseHeaders(200, largeBytes.size.toLong())
+                            ex.responseBody.use { it.write(largeBytes) }
+                        } else if (!remoteFileExists) {
+                            val err = """{"error":"not_found"}""".toByteArray()
+                            ex.sendResponseHeaders(404, err.size.toLong())
+                            ex.responseBody.use { it.write(err) }
+                        } else {
+                            val resp = """{"id":"bin-1","name":"report.bin","mimeType":"application/octet-stream","size":"${largeBytes.size}"}""".toByteArray()
+                            ex.sendResponseHeaders(200, resp.size.toLong())
+                            ex.responseBody.use { it.write(resp) }
+                        }
+                    }
+                    else -> {
+                        ex.sendResponseHeaders(404, 0)
+                        ex.responseBody.close()
+                    }
+                }
+            }
+            server.createContext("/drive/v3/upload/files") { ex ->
+                val query = ex.requestURI.query.orEmpty()
+                ex.requestBody.readBytes()
+                if (query.contains("uploadType=resumable")) {
+                    ex.responseHeaders.add("Location", "http://127.0.0.1:$port/resumable-session-1")
+                    ex.sendResponseHeaders(200, 0)
+                    ex.responseBody.close()
+                } else {
+                    val resp = """{"id":"mp-1","name":"small.txt","mimeType":"text/plain","size":"12"}""".toByteArray()
+                    ex.sendResponseHeaders(200, resp.size.toLong())
+                    ex.responseBody.use { it.write(resp) }
+                }
+            }
+            server.createContext("/resumable-session-1") { ex ->
+                val range = ex.requestHeaders.getFirst("Content-Range").orEmpty()
+                uploadedChunkRanges.add(range)
+                ex.requestBody.readBytes()
+                if (range.startsWith("bytes 0-524287/")) {
+                    ex.sendResponseHeaders(308, -1)
+                    ex.responseBody.close()
+                } else {
+                    val resp = """{"id":"bin-1","name":"report.bin","mimeType":"application/octet-stream","size":"${largeBytes.size}"}""".toByteArray()
+                    ex.sendResponseHeaders(200, resp.size.toLong())
+                    ex.responseBody.use { it.write(resp) }
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-tok"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val driveBase = "http://127.0.0.1:$port/drive/v3"
+
+            val page = driveClient.listFiles("sub_alice", driveBaseUrl = driveBase).getOrThrow()
+            assertEquals("drv-p2", page.nextPageToken)
+            assertEquals(2, page.files.size)
+
+            val createdFolder = driveClient.createFolder("sub_alice", "PDA Cloud", driveBaseUrl = driveBase).getOrThrow()
+            assertEquals("folder-99", createdFolder.id)
+
+            val docText = driveClient.downloadFileAsText("sub_alice", page.files[0], driveBaseUrl = driveBase).getOrThrow()
+            assertEquals("Exported Google Doc text content", docText)
+
+            val mpFile = driveClient.uploadBytesToDrive(
+                accountKey = "sub_alice",
+                fileName = "small.txt",
+                bytes = "hello drive!".toByteArray(),
+                mimeType = "text/plain",
+                driveBaseUrl = driveBase
+            ).getOrThrow()
+            assertEquals("mp-1", mpFile.id)
+
+            // Force Resumable Upload threshold so 600 KB executes 2 Content-Range PUT chunks (308 -> 200)
+            val resFile = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "report.bin",
+                totalBytes = largeBytes.size.toLong(),
+                mimeType = "application/octet-stream",
+                driveBaseUrl = driveBase,
+                openStream = { largeBytes.inputStream() },
+                resumableThresholdBytes = 1024L
+            ).getOrThrow()
+            assertEquals("bin-1", resFile.id)
+            assertEquals(2, uploadedChunkRanges.size)
+            assertTrue(uploadedChunkRanges[0].startsWith("bytes 0-524287/"))
+            assertTrue(uploadedChunkRanges[1].startsWith("bytes 524288-"))
+
+            // Download binary to local cache, then enforce verified remote check before deleting local cache
+            val cacheDir = File(context.cacheDir, "test_drive_cache").apply { deleteRecursively(); mkdirs() }
+            val cached = driveClient.downloadFileToLocalCache("sub_alice", resFile, targetDir = cacheDir, driveBaseUrl = driveBase).getOrThrow()
+            assertTrue(cached.exists())
+            assertArrayEquals(largeBytes, cached.readBytes())
+
+            // When remote verification fails -> local file MUST stay intact!
+            remoteFileExists = false
+            val failedRelease = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", resFile.id, driveBaseUrl = driveBase)
+            assertTrue(failedRelease.isFailure)
+            assertTrue(cached.exists())
+
+            // When remote verification succeeds -> local cache removed & CloudFileMetadataEntity updated
+            remoteFileExists = true
+            val okRelease = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", resFile.id, driveBaseUrl = driveBase)
+            assertTrue(okRelease.isSuccess)
+            assertFalse(cached.exists())
+            assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId("sub_alice", resFile.id)?.syncStatus)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun encryptedBackup_roundTripSelectiveRestoreRejectsWrongPassphraseAndTamper() = runTest {
+        prodRepo.saveTask(TaskEntity(title = "Encrypted Task", priority = "HIGH"))
+        prodRepo.saveNote(NoteEntity(title = "Encrypted Note", content = "Secret note content"))
+        val backupRepo = BackupRepository(db)
+
+        val passphrase = "Strong-Recovery-Pass-2026!"
+        val selection = setOf(BackupCategory.TASKS, BackupCategory.NOTES, BackupCategory.SETTINGS)
+        val encryptedJson = backupRepo.exportEncryptedBackup(
+            passphrase = passphrase,
+            selection = selection,
+            preferencesJson = """{"cloudStoragePolicy":"CLOUD_FIRST"}"""
+        ).getOrThrow()
+
+        assertFalse(encryptedJson.contains(passphrase))
+        assertFalse(encryptedJson.contains("Secret note content"))
+        val envelope = EncryptedBackupCrypto.inspectEnvelope(encryptedJson).getOrThrow()
+        assertEquals("PDA_E2EE_BACKUP", envelope.format)
+        assertTrue(envelope.categoriesCsv.contains("tasks"))
+
+        // Wrong passphrase must fail
+        val wrongRes = backupRepo.restoreEncryptedBackup(encryptedJson, "Wrong-Passphrase-123")
+        assertTrue(wrongRes.isFailure)
+
+        // Tampered envelope checksum / ciphertext must fail
+        val tampered = encryptedJson.replace(envelope.payloadSha256Hex, "f".repeat(64))
+        assertTrue(backupRepo.restoreEncryptedBackup(tampered, passphrase).isFailure)
+
+        // Clear and restore cleanly
+        db.productivityDao().deleteTaskById(prodRepo.tasks.first().first().id)
+        db.productivityDao().deleteNoteById(prodRepo.notes.first().first().id)
+        assertTrue(prodRepo.tasks.first().isEmpty())
+
+        val (restoredCount, restoredEnv) = backupRepo.restoreEncryptedBackup(encryptedJson, passphrase).getOrThrow()
+        assertTrue(restoredCount >= 2)
+        assertEquals(BackupRepository.CURRENT_SUPPORTED_SCHEMA_VERSION, restoredEnv.schemaVersion)
+        assertTrue(prodRepo.tasks.first().any { it.title == "Encrypted Task" })
+        assertTrue(prodRepo.notes.first().any { it.title == "Encrypted Note" })
+    }
+
+    @Test
+    fun workspaceAiPlugin_enforcesFirewallLocalOnlyBlockMultiAccountDisambiguationAndHighRiskApproval() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files") { ex ->
+                val resp = """{"files":[{"id":"d1","name":"Tax2026.pdf","mimeType":"application/pdf","size":"2048"}]}""".toByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            val slotA = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            val slotB = KeystoreCryptoManager.googleAccountSlot("sub_bob")
+            connectorService.saveCredentialBundle(slotA, OAuthCredentialBundle(accessToken = "tok-a"))
+            connectorService.saveCredentialBundle(slotB, OAuthCredentialBundle(accessToken = "tok-b"))
+            aiRepo.upsertGoogleAccount(GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slotA, isDefault = true))
+            aiRepo.upsertGoogleAccount(GoogleAccountEntity(accountKey = "sub_bob", email = "bob@personal.com", secretSlot = slotB, isDefault = false))
+
+            val backupRepo = BackupRepository(db)
+            val app = ApplicationProvider.getApplicationContext<PdaApplication>()
+            val syncCoordinator = BackupSyncCoordinator(context, app.container)
+            val workspaceExecutor = WorkspaceAgentToolExecutor(
+                authManager = authManager,
+                gmailClient = gmailClient,
+                driveClient = driveClient,
+                backupSyncCoordinator = syncCoordinator,
+                backupRepository = backupRepo,
+                connectorService = connectorService,
+                aiMemoryRepo = aiRepo,
+                preferencesRepo = prefsRepo
+            )
+            val registry = AgentToolRegistry(
+                productivityRepo = prodRepo,
+                lifeModulesRepo = lifeRepo,
+                aiMemoryRepo = aiRepo,
+                searchProvider = object : SearchProvider {
+                    override suspend fun search(query: String, providerType: SearchProviderType): SearchOutcome =
+                        SearchOutcome.Unavailable("Disabled")
+                },
+                deviceManager = DeviceIntegrationManager(context),
+                reminderScheduler = ReminderScheduler(context),
+                preferencesRepo = prefsRepo,
+                securityCenterManager = SecurityCenterManager(context, keystore),
+                workspaceToolExecutor = workspaceExecutor
+            )
+
+            // 1. LOCAL_PRIVATE blocks Workspace AI tools
+            prefsRepo.updatePrivacyMode(PrivacyMode.LOCAL_PRIVATE)
+            val blockedPrivate = registry.executeProposal(
+                ToolProposal("ws_search_gmail", "Search Gmail", params = mapOf("query" to "invoice", "account" to "alice@work.com")),
+                SearchProviderType.WIKIPEDIA_OPEN
+            )
+            assertFalse(blockedPrivate.success)
+            assertTrue(aiRepo.privacyAccessLogs.first().any { !it.allowed && it.category == "GOOGLE_WORKSPACE_FIREWALL" })
+
+            // 2. LOCAL_LLM default provider blocks external Workspace AI transmission
+            prefsRepo.updatePrivacyMode(PrivacyMode.AI_PROCESSING)
+            aiRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = "Offline Gemma",
+                    providerType = AiProviderKind.LOCAL_LLM.name,
+                    modelName = "gemma.litertlm",
+                    enabled = true,
+                    isDefault = true
+                )
+            )
+            val blockedLocalLlm = registry.executeProposal(
+                ToolProposal("ws_search_drive", "Search Drive", params = mapOf("query" to "Tax", "account" to "alice@work.com")),
+                SearchProviderType.WIKIPEDIA_OPEN
+            )
+            assertFalse(blockedLocalLlm.success)
+            assertTrue(blockedLocalLlm.message.contains("Local-only AI", ignoreCase = true))
+
+            // 3. Switch to Cloud AI provider & test granular WorkspacePrivacySettings firewall
+            aiRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = "Cloud Gemini",
+                    providerType = AiProviderKind.FIREBASE_GEMINI.name,
+                    modelName = "gemini-2.5-flash",
+                    enabled = true,
+                    isDefault = true
+                )
+            )
+            prefsRepo.updateWorkspacePrivacy(WorkspacePrivacySettings(allowAiGmailAccess = false, allowAiDriveAccess = true))
+            val blockedGmailToggle = registry.executeProposal(
+                ToolProposal("ws_search_gmail", "Search Gmail", params = mapOf("query" to "invoice", "account" to "alice@work.com")),
+                SearchProviderType.WIKIPEDIA_OPEN
+            )
+            assertFalse(blockedGmailToggle.success)
+
+            // 4. Multi-account disambiguation requires explicit account when >1 accounts exist
+            prefsRepo.updateWorkspacePrivacy(WorkspacePrivacySettings(allowAiGmailAccess = true, allowAiDriveAccess = true))
+            val ambiguousRes = registry.executeProposal(
+                ToolProposal("ws_search_gmail", "Search Gmail", params = mapOf("query" to "invoice")),
+                SearchProviderType.WIKIPEDIA_OPEN
+            )
+            assertFalse(ambiguousRes.success)
+            assertTrue(ambiguousRes.message.contains("Multiple Google accounts", ignoreCase = true))
+            assertTrue(ambiguousRes.message.contains("alice@work.com"))
+            assertTrue(ambiguousRes.message.contains("bob@personal.com"))
+
+            // 5. High-risk Workspace tools NEVER auto-approve
+            prefsRepo.updateToolApprovalPolicy(autoLow = true, autoMedium = true)
+            assertFalse(registry.canAutoApprove(ToolProposal("ws_create_backup", "Backup", params = emptyMap())))
+            assertFalse(registry.canAutoApprove(ToolProposal("ws_restore_backup", "Restore", params = mapOf("driveFileId" to "f1"))))
+            assertFalse(registry.canAutoApprove(ToolProposal("ws_upload_file_to_drive", "Upload", params = mapOf("localPath" to "/tmp/a"))))
+        } finally {
+            server.stop(0)
+        }
+    }
+}

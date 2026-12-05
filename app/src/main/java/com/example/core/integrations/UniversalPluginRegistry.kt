@@ -78,14 +78,14 @@ object UniversalPluginRegistry {
             kind = IntegrationKind.GMAIL_API,
             displayName = "Gmail (OAuth 2.0 / App Handoff)",
             category = "Google Workspace",
-            authMethodLabel = "OAuth 2.0 (External Client Required)",
+            authMethodLabel = "OAuth 2.0 PKCE (Read-Only Default)",
             defaultBaseUrl = "https://gmail.googleapis.com/gmail/v1",
             identifierLabel = "Google Account Email",
-            scopes = "gmail.readonly, gmail.compose",
+            scopes = "openid, email, profile, gmail.readonly",
             documentationUrl = "https://developers.google.com/gmail/api",
-            pluginVersion = "1.0.0",
+            pluginVersion = "2.0.0",
             supportsDirectApiKey = false,
-            setupNotes = "Direct Gmail REST requires Google OAuth 2.0 client consent; use Intent draft handoff or custom authenticated HTTPS bridge until OAuth client ID is configured."
+            setupNotes = "Uses least-privilege read-only Gmail access (gmail.readonly) across multiple connected accounts; sending/composing uses explicit user Intent handoff or approved queue."
         ),
         IntegrationPluginDescriptor(
             kind = IntegrationKind.GOOGLE_CALENDAR,

@@ -43,4 +43,7 @@ sealed interface PdaRoute {
     @Serializable data object SecurityCenter : PdaRoute
     @Serializable data object ImageStudio : PdaRoute
     @Serializable data object ExamPlanner : PdaRoute
+    @Serializable data object GoogleAccountsHub : PdaRoute
+    @Serializable data class GmailWorkspace(val accountKey: String = "") : PdaRoute
+    @Serializable data class DriveWorkspace(val accountKey: String = "") : PdaRoute
 }

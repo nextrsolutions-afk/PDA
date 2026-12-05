@@ -33,15 +33,44 @@ import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.SubtaskEntity
 import com.example.data.local.entity.TaskEntity
 import com.example.data.local.entity.ToolConfigEntity
+import com.example.core.security.EncryptedBackupCrypto
+import com.example.core.security.PdaEncryptedBackupEnvelope
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+enum class BackupCategory(val key: String, val label: String) {
+    TASKS("tasks", "Tasks, Events & Reminders"),
+    NOTES("notes", "Notes"),
+    PROJECTS("projects", "Projects & Goals & Habits"),
+    MEMORIES("memories", "Personal Memories"),
+    LEARNING("learning", "Learning & Exam Plans"),
+    FINANCE("finance", "Finance & Budgets"),
+    CONVERSATIONS("conversations", "Chat Conversations"),
+    SETTINGS("settings", "AI Providers, Integrations & Settings"),
+    AUTOMATIONS("automations", "Automation Rules & Queue"),
+    DYNAMIC_PAGES("dynamicPages", "Dynamic Pages & Knowledge Docs");
+
+    companion object {
+        fun allSet(): Set<BackupCategory> = entries.toSet()
+        fun fromCsv(csv: String): Set<BackupCategory> {
+            val tokens = csv.split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
+            if (tokens.isEmpty()) return allSet()
+            val matched = entries.filter { it.key in tokens || it.name in tokens }.toSet()
+            return matched.ifEmpty { allSet() }
+        }
+        fun toCsv(categories: Set<BackupCategory>): String =
+            categories.joinToString(",") { it.key }
+    }
+}
+
 @Serializable
 data class PdaBackupSnapshot(
-    val schemaVersion: Int = 6,
+    val schemaVersion: Int = 7,
     val exportedAtMillis: Long = System.currentTimeMillis(),
+    val includedCategoriesCsv: String = "",
+    val preferencesJson: String = "",
     val tasks: List<TaskEntity> = emptyList(),
     val subtasks: List<SubtaskEntity> = emptyList(),
     val goals: List<GoalEntity> = emptyList(),
@@ -83,46 +112,85 @@ class BackupRepository(private val database: PdaDatabase) {
         encodeDefaults = true
     }
 
-    suspend fun exportBackupJson(): String {
+    suspend fun exportBackupJson(): String =
+        exportSelectiveBackupJson(BackupCategory.allSet())
+
+    suspend fun exportSelectiveBackupJson(
+        selection: Set<BackupCategory>,
+        preferencesJson: String = ""
+    ): String {
+        val cats = if (selection.isEmpty()) BackupCategory.allSet() else selection
         val prodDao = database.productivityDao()
         val lifeDao = database.lifeModulesDao()
         val aiDao = database.aiAndMemoryDao()
-        val allConversations = aiDao.observeAllConversations().first()
-        val allMessages = allConversations.flatMap { aiDao.getMessagesSync(it.id) }
+        val includeConvs = BackupCategory.CONVERSATIONS in cats
+        val allConversations = if (includeConvs) aiDao.observeAllConversations().first() else emptyList()
+        val allMessages = if (includeConvs) allConversations.flatMap { aiDao.getMessagesSync(it.id) } else emptyList()
         val snapshot = PdaBackupSnapshot(
-            tasks = prodDao.getAllTasksSync(),
-            subtasks = prodDao.getAllSubtasksSync(),
-            goals = prodDao.getAllGoalsSync(),
-            goalMilestones = prodDao.getAllGoalMilestonesSync(),
-            habits = prodDao.getAllHabitsSync(),
-            habitLogs = prodDao.getAllHabitLogsSync(),
-            plannerEvents = prodDao.getAllPlannerEventsSync(),
-            notes = prodDao.getAllNotesSync(),
-            reminders = prodDao.getAllRemindersSync(),
-            transactions = lifeDao.getAllTransactionsSync(),
-            budgets = lifeDao.getAllBudgetsSync(),
-            savingsGoals = lifeDao.getAllSavingsGoalsSync(),
-            learningSubjects = lifeDao.getAllSubjectsSync(),
-            learningSessions = lifeDao.getAllSessionsSync(),
-            learningChapters = lifeDao.getAllChaptersSync(),
-            learningPracticeItems = lifeDao.getAllPracticeItemsSync(),
-            projects = lifeDao.getAllProjectsSync(),
-            projectMilestones = lifeDao.getAllProjectMilestonesSync(),
-            memories = aiDao.getApprovedMemoriesSync(),
-            aiProviders = aiDao.getAiProvidersSync(),
-            automationRules = aiDao.getAutomationRulesSync(),
-            knowledgeDocuments = aiDao.getKnowledgeDocumentsSync(),
-            externalIntegrations = aiDao.getExternalIntegrationsSync(),
-            queuedMessages = aiDao.getQueuedMessagesSync(),
-            dynamicPages = aiDao.getDynamicPagesSync(),
-            dynamicPageRecords = aiDao.getAllDynamicPageRecordsSync(),
-            permissionPolicies = aiDao.getPermissionPoliciesSync(),
+            schemaVersion = CURRENT_SUPPORTED_SCHEMA_VERSION,
+            exportedAtMillis = System.currentTimeMillis(),
+            includedCategoriesCsv = BackupCategory.toCsv(cats),
+            preferencesJson = if (BackupCategory.SETTINGS in cats) preferencesJson else "",
+            tasks = if (BackupCategory.TASKS in cats) prodDao.getAllTasksSync() else emptyList(),
+            subtasks = if (BackupCategory.TASKS in cats) prodDao.getAllSubtasksSync() else emptyList(),
+            plannerEvents = if (BackupCategory.TASKS in cats) prodDao.getAllPlannerEventsSync() else emptyList(),
+            reminders = if (BackupCategory.TASKS in cats) prodDao.getAllRemindersSync() else emptyList(),
+            notes = if (BackupCategory.NOTES in cats) prodDao.getAllNotesSync() else emptyList(),
+            goals = if (BackupCategory.PROJECTS in cats) prodDao.getAllGoalsSync() else emptyList(),
+            goalMilestones = if (BackupCategory.PROJECTS in cats) prodDao.getAllGoalMilestonesSync() else emptyList(),
+            habits = if (BackupCategory.PROJECTS in cats) prodDao.getAllHabitsSync() else emptyList(),
+            habitLogs = if (BackupCategory.PROJECTS in cats) prodDao.getAllHabitLogsSync() else emptyList(),
+            projects = if (BackupCategory.PROJECTS in cats) lifeDao.getAllProjectsSync() else emptyList(),
+            projectMilestones = if (BackupCategory.PROJECTS in cats) lifeDao.getAllProjectMilestonesSync() else emptyList(),
+            transactions = if (BackupCategory.FINANCE in cats) lifeDao.getAllTransactionsSync() else emptyList(),
+            budgets = if (BackupCategory.FINANCE in cats) lifeDao.getAllBudgetsSync() else emptyList(),
+            savingsGoals = if (BackupCategory.FINANCE in cats) lifeDao.getAllSavingsGoalsSync() else emptyList(),
+            learningSubjects = if (BackupCategory.LEARNING in cats) lifeDao.getAllSubjectsSync() else emptyList(),
+            learningSessions = if (BackupCategory.LEARNING in cats) lifeDao.getAllSessionsSync() else emptyList(),
+            learningChapters = if (BackupCategory.LEARNING in cats) lifeDao.getAllChaptersSync() else emptyList(),
+            learningPracticeItems = if (BackupCategory.LEARNING in cats) lifeDao.getAllPracticeItemsSync() else emptyList(),
+            examPlans = if (BackupCategory.LEARNING in cats) aiDao.getExamPlansSync() else emptyList(),
+            memories = if (BackupCategory.MEMORIES in cats) aiDao.getApprovedMemoriesSync() else emptyList(),
+            aiProviders = if (BackupCategory.SETTINGS in cats) aiDao.getAiProvidersSync() else emptyList(),
+            externalIntegrations = if (BackupCategory.SETTINGS in cats) aiDao.getExternalIntegrationsSync() else emptyList(),
+            permissionPolicies = if (BackupCategory.SETTINGS in cats) aiDao.getPermissionPoliciesSync() else emptyList(),
+            toolConfigs = if (BackupCategory.SETTINGS in cats) aiDao.getToolConfigsSync() else emptyList(),
+            automationRules = if (BackupCategory.AUTOMATIONS in cats) aiDao.getAutomationRulesSync() else emptyList(),
+            queuedMessages = if (BackupCategory.AUTOMATIONS in cats) aiDao.getQueuedMessagesSync() else emptyList(),
+            knowledgeDocuments = if (BackupCategory.DYNAMIC_PAGES in cats) aiDao.getKnowledgeDocumentsSync() else emptyList(),
+            dynamicPages = if (BackupCategory.DYNAMIC_PAGES in cats) aiDao.getDynamicPagesSync() else emptyList(),
+            dynamicPageRecords = if (BackupCategory.DYNAMIC_PAGES in cats) aiDao.getAllDynamicPageRecordsSync() else emptyList(),
             conversations = allConversations,
-            chatMessages = allMessages,
-            toolConfigs = aiDao.getToolConfigsSync(),
-            examPlans = aiDao.getExamPlansSync()
+            chatMessages = allMessages
         )
         return json.encodeToString(snapshot)
+    }
+
+    suspend fun exportEncryptedBackup(
+        passphrase: String,
+        selection: Set<BackupCategory> = BackupCategory.allSet(),
+        preferencesJson: String = ""
+    ): Result<String> {
+        val cats = if (selection.isEmpty()) BackupCategory.allSet() else selection
+        val rawJson = exportSelectiveBackupJson(cats, preferencesJson)
+        return EncryptedBackupCrypto.encryptJsonPayload(
+            plaintextJson = rawJson,
+            passphrase = passphrase,
+            schemaVersion = CURRENT_SUPPORTED_SCHEMA_VERSION,
+            categoriesCsv = BackupCategory.toCsv(cats)
+        )
+    }
+
+    fun inspectEncryptedBackup(rawEnvelopeJson: String): Result<PdaEncryptedBackupEnvelope> =
+        EncryptedBackupCrypto.inspectEnvelope(rawEnvelopeJson)
+
+    suspend fun restoreEncryptedBackup(
+        rawEnvelopeJson: String,
+        passphrase: String
+    ): Result<Pair<Int, PdaEncryptedBackupEnvelope>> = runCatching {
+        val (plainJson, envelope) = EncryptedBackupCrypto.decryptJsonPayload(rawEnvelopeJson, passphrase).getOrThrow()
+        val restoredCount = restoreFromJson(plainJson).getOrThrow()
+        restoredCount to envelope
     }
 
     suspend fun exportMemoriesJson(): String {
@@ -570,7 +638,7 @@ class BackupRepository(private val database: PdaDatabase) {
     }
 
     companion object {
-        private const val CURRENT_SUPPORTED_SCHEMA_VERSION = 6
+        const val CURRENT_SUPPORTED_SCHEMA_VERSION = 7
         const val MAX_BACKUP_JSON_BYTES = 16L * 1024L * 1024L
     }
 }

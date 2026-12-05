@@ -13,7 +13,9 @@ import com.example.data.local.entity.ActionAuditEntity
 import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.AutomationRunLogEntity
+import com.example.data.local.entity.BackupRecordEntity
 import com.example.data.local.entity.ChatMessageEntity
+import com.example.data.local.entity.CloudFileMetadataEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.DynamicPageRecordEntity
@@ -25,6 +27,7 @@ import com.example.data.local.entity.FocusAttemptLogEntity
 import com.example.data.local.entity.GeneratedImageEntity
 import com.example.data.local.entity.GoalEntity
 import com.example.data.local.entity.GoalMilestoneEntity
+import com.example.data.local.entity.GoogleAccountEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.KnowledgeDocumentEntity
@@ -87,9 +90,12 @@ import com.example.data.local.entity.ToolConfigEntity
         LocalModelEntity::class,
         GeneratedImageEntity::class,
         FocusAttemptLogEntity::class,
-        ExamPlanEntity::class
+        ExamPlanEntity::class,
+        GoogleAccountEntity::class,
+        CloudFileMetadataEntity::class,
+        BackupRecordEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class PdaDatabase : RoomDatabase() {
@@ -451,6 +457,80 @@ abstract class PdaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `google_accounts` (
+                        `accountKey` TEXT NOT NULL,
+                        `email` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `avatarUrl` TEXT NOT NULL,
+                        `secretSlot` TEXT NOT NULL,
+                        `clientId` TEXT NOT NULL,
+                        `grantedScopes` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `lastSyncAtMillis` INTEGER,
+                        `storageQuotaUsedBytes` INTEGER NOT NULL,
+                        `storageQuotaTotalBytes` INTEGER NOT NULL,
+                        `isDefault` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`accountKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_google_accounts_email` ON `google_accounts` (`email`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cloud_file_metadata` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `accountKey` TEXT NOT NULL,
+                        `driveFileId` TEXT NOT NULL,
+                        `parentFolderId` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `modifiedTime` TEXT NOT NULL,
+                        `localCachePath` TEXT NOT NULL,
+                        `storagePolicy` TEXT NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        `isEncrypted` INTEGER NOT NULL,
+                        `localOriginalDeleted` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cloud_file_metadata_accountKey` ON `cloud_file_metadata` (`accountKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cloud_file_metadata_driveFileId` ON `cloud_file_metadata` (`driveFileId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `backup_records` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `accountKey` TEXT NOT NULL,
+                        `driveFileId` TEXT NOT NULL,
+                        `folderId` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `sha256Hex` TEXT NOT NULL,
+                        `isEncrypted` INTEGER NOT NULL,
+                        `categoriesCsv` TEXT NOT NULL,
+                        `schemaVersion` INTEGER NOT NULL,
+                        `verified` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `errorMessage` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_backup_records_accountKey` ON `backup_records` (`accountKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_backup_records_driveFileId` ON `backup_records` (`driveFileId`)")
+            }
+        }
+
         fun getInstance(context: Context): PdaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -458,7 +538,14 @@ abstract class PdaDatabase : RoomDatabase() {
                     PdaDatabase::class.java,
                     "pda_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

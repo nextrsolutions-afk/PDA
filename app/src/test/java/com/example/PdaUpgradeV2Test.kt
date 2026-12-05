@@ -229,7 +229,7 @@ class PdaUpgradeV2Test {
         }
 
         val migrated = Room.databaseBuilder(context, PdaDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(PdaDatabase.MIGRATION_4_5, PdaDatabase.MIGRATION_5_6)
+            .addMigrations(PdaDatabase.MIGRATION_4_5, PdaDatabase.MIGRATION_5_6, PdaDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
         try {

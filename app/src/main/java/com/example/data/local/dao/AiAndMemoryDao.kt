@@ -9,7 +9,9 @@ import com.example.data.local.entity.ActionAuditEntity
 import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AutomationRuleEntity
 import com.example.data.local.entity.AutomationRunLogEntity
+import com.example.data.local.entity.BackupRecordEntity
 import com.example.data.local.entity.ChatMessageEntity
+import com.example.data.local.entity.CloudFileMetadataEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.DynamicPageEntity
 import com.example.data.local.entity.DynamicPageRecordEntity
@@ -17,6 +19,7 @@ import com.example.data.local.entity.ExamPlanEntity
 import com.example.data.local.entity.ExternalIntegrationEntity
 import com.example.data.local.entity.FocusAttemptLogEntity
 import com.example.data.local.entity.GeneratedImageEntity
+import com.example.data.local.entity.GoogleAccountEntity
 import com.example.data.local.entity.KnowledgeDocumentEntity
 import com.example.data.local.entity.LocalModelEntity
 import com.example.data.local.entity.MemoryEntity
@@ -411,5 +414,61 @@ interface AiAndMemoryDao {
 
     @Query("DELETE FROM exam_plans WHERE id = :id")
     suspend fun deleteExamPlanById(id: Long)
-}
 
+    // Multi-Account Google Workspace Accounts
+    @Query("SELECT * FROM google_accounts ORDER BY isDefault DESC, createdAtMillis ASC")
+    fun observeGoogleAccounts(): Flow<List<GoogleAccountEntity>>
+
+    @Query("SELECT * FROM google_accounts ORDER BY isDefault DESC, createdAtMillis ASC")
+    suspend fun getGoogleAccountsSync(): List<GoogleAccountEntity>
+
+    @Query("SELECT * FROM google_accounts WHERE accountKey = :accountKey LIMIT 1")
+    suspend fun getGoogleAccountByKey(accountKey: String): GoogleAccountEntity?
+
+    @Query("SELECT * FROM google_accounts WHERE LOWER(email) = LOWER(:email) LIMIT 1")
+    suspend fun getGoogleAccountByEmail(email: String): GoogleAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGoogleAccount(account: GoogleAccountEntity)
+
+    @Query("UPDATE google_accounts SET isDefault = CASE WHEN accountKey = :accountKey THEN 1 ELSE 0 END")
+    suspend fun setDefaultGoogleAccountExclusive(accountKey: String)
+
+    @Query("DELETE FROM google_accounts WHERE accountKey = :accountKey")
+    suspend fun deleteGoogleAccountByKey(accountKey: String)
+
+    // Cloud-First Drive File Metadata
+    @Query("SELECT * FROM cloud_file_metadata ORDER BY updatedAtMillis DESC")
+    fun observeCloudFiles(): Flow<List<CloudFileMetadataEntity>>
+
+    @Query("SELECT * FROM cloud_file_metadata WHERE accountKey = :accountKey ORDER BY updatedAtMillis DESC")
+    suspend fun getCloudFilesForAccountSync(accountKey: String): List<CloudFileMetadataEntity>
+
+    @Query("SELECT * FROM cloud_file_metadata WHERE accountKey = :accountKey AND driveFileId = :driveFileId LIMIT 1")
+    suspend fun getCloudFileByDriveId(accountKey: String, driveFileId: String): CloudFileMetadataEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCloudFile(file: CloudFileMetadataEntity): Long
+
+    @Query("DELETE FROM cloud_file_metadata WHERE accountKey = :accountKey")
+    suspend fun deleteCloudFilesForAccount(accountKey: String)
+
+    @Query("DELETE FROM cloud_file_metadata WHERE id = :id")
+    suspend fun deleteCloudFileById(id: Long)
+
+    // Encrypted Cloud Backup Records
+    @Query("SELECT * FROM backup_records ORDER BY createdAtMillis DESC")
+    fun observeBackupRecords(): Flow<List<BackupRecordEntity>>
+
+    @Query("SELECT * FROM backup_records ORDER BY createdAtMillis DESC")
+    suspend fun getBackupRecordsSync(): List<BackupRecordEntity>
+
+    @Query("SELECT * FROM backup_records WHERE accountKey = :accountKey AND status = 'COMPLETED' ORDER BY createdAtMillis DESC")
+    suspend fun getCompletedBackupsForAccount(accountKey: String): List<BackupRecordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBackupRecord(record: BackupRecordEntity): Long
+
+    @Query("DELETE FROM backup_records WHERE id = :id")
+    suspend fun deleteBackupRecordById(id: Long)
+}

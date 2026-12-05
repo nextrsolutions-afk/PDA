@@ -90,6 +90,53 @@ data class ModelRoutingConfig(
     val fallbackProviderIds: List<Long> = emptyList()
 )
 
+enum class CloudStoragePolicy(val label: String, val description: String) {
+    LOCAL_ONLY("Local Only", "Keep media and files solely on your phone unless you manually upload."),
+    CLOUD_PREFERRED_LOCAL_CACHE(
+        "Cloud-Preferred + Local Cache",
+        "Keep lightweight local cache for fast viewing while tracking files in Google Drive."
+    ),
+    CLOUD_ONLY_SELECTED(
+        "Cloud-Only Selected Files",
+        "Store chosen items on Google Drive; manually release local copies only after upload verification."
+    ),
+    MANUAL("Manual Control", "Every upload, download, and local cache cleanup requires explicit action.");
+
+    companion object {
+        fun fromName(name: String): CloudStoragePolicy =
+            entries.firstOrNull { it.name == name } ?: CLOUD_PREFERRED_LOCAL_CACHE
+    }
+}
+
+@Serializable
+data class WorkspacePrivacySettings(
+    val allowGmailRead: Boolean = true,
+    val allowGmailAttachments: Boolean = true,
+    val allowDriveBrowse: Boolean = true,
+    val allowDriveDownload: Boolean = true,
+    val allowDriveUpload: Boolean = true,
+    val allowAiGmailAccess: Boolean = false,
+    val allowAiDriveAccess: Boolean = false,
+    val allowScheduledCloudBackup: Boolean = false,
+    val allowHtmlRemoteImages: Boolean = false
+)
+
+@Serializable
+data class ScheduledBackupConfig(
+    val enabled: Boolean = false,
+    val accountKey: String = "",
+    val frequencyHours: Int = 24,
+    val folderId: String = "root",
+    val folderName: String = "My Drive (Root)",
+    val categoriesCsv: String = "tasks,notes,projects,memories,learning,finance,conversations,settings,automations,dynamicPages",
+    val retentionCount: Int = 5,
+    val wifiOnly: Boolean = true,
+    val lastAttemptMillis: Long = 0L,
+    val lastSuccessMillis: Long = 0L,
+    val lastStatus: String = "Disabled",
+    val nextScheduledMillis: Long = 0L
+)
+
 enum class DashboardWidgetId(
     val defaultTitle: String,
     val description: String,
@@ -165,6 +212,10 @@ data class UserPreferences(
     val imageProviderKind: String = "OPENAI",
     val imageBaseUrl: String = "https://api.openai.com/v1",
     val imageModelName: String = "gpt-image-1",
+    val cloudStoragePolicy: CloudStoragePolicy = CloudStoragePolicy.CLOUD_PREFERRED_LOCAL_CACHE,
+    val workspacePrivacy: WorkspacePrivacySettings = WorkspacePrivacySettings(),
+    val scheduledBackup: ScheduledBackupConfig = ScheduledBackupConfig(),
+    val workspaceOAuthClientId: String = "",
     val dashboardWidgets: List<DashboardWidgetConfig> = defaultDashboardWidgets()
 ) {
     fun isExternalAiPermitted(): Boolean =
@@ -247,6 +298,10 @@ class UserPreferencesRepository(
         val IMAGE_PROVIDER_KIND = stringPreferencesKey("image_provider_kind")
         val IMAGE_BASE_URL = stringPreferencesKey("image_base_url")
         val IMAGE_MODEL_NAME = stringPreferencesKey("image_model_name")
+        val CLOUD_STORAGE_POLICY = stringPreferencesKey("cloud_storage_policy")
+        val WORKSPACE_PRIVACY = stringPreferencesKey("workspace_privacy")
+        val SCHEDULED_BACKUP = stringPreferencesKey("scheduled_backup")
+        val WORKSPACE_OAUTH_CLIENT_ID = stringPreferencesKey("workspace_oauth_client_id")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { prefs ->
@@ -270,6 +325,20 @@ class UserPreferencesRepository(
         } else {
             runCatching { json.decodeFromString<ModelRoutingConfig>(routingJson) }
                 .getOrDefault(ModelRoutingConfig())
+        }
+        val wsPrivacyJson = prefs[Keys.WORKSPACE_PRIVACY]
+        val parsedWsPrivacy = if (wsPrivacyJson.isNullOrBlank()) {
+            WorkspacePrivacySettings()
+        } else {
+            runCatching { json.decodeFromString<WorkspacePrivacySettings>(wsPrivacyJson) }
+                .getOrDefault(WorkspacePrivacySettings())
+        }
+        val scheduledBackupJson = prefs[Keys.SCHEDULED_BACKUP]
+        val parsedScheduledBackup = if (scheduledBackupJson.isNullOrBlank()) {
+            ScheduledBackupConfig()
+        } else {
+            runCatching { json.decodeFromString<ScheduledBackupConfig>(scheduledBackupJson) }
+                .getOrDefault(ScheduledBackupConfig())
         }
 
         UserPreferences(
@@ -320,6 +389,12 @@ class UserPreferencesRepository(
             imageProviderKind = prefs[Keys.IMAGE_PROVIDER_KIND] ?: "OPENAI",
             imageBaseUrl = prefs[Keys.IMAGE_BASE_URL] ?: "https://api.openai.com/v1",
             imageModelName = prefs[Keys.IMAGE_MODEL_NAME] ?: "gpt-image-1",
+            cloudStoragePolicy = CloudStoragePolicy.fromName(
+                prefs[Keys.CLOUD_STORAGE_POLICY] ?: CloudStoragePolicy.CLOUD_PREFERRED_LOCAL_CACHE.name
+            ),
+            workspacePrivacy = parsedWsPrivacy,
+            scheduledBackup = parsedScheduledBackup,
+            workspaceOAuthClientId = prefs[Keys.WORKSPACE_OAUTH_CLIENT_ID] ?: "",
             dashboardWidgets = parsedWidgets
         )
     }
@@ -502,4 +577,21 @@ class UserPreferencesRepository(
     }
 
     suspend fun exportPreferencesJson(): String = json.encodeToString(preferencesFlow.first())
+
+    suspend fun updateCloudStoragePolicy(policy: CloudStoragePolicy) {
+        dataStore.edit { it[Keys.CLOUD_STORAGE_POLICY] = policy.name }
+    }
+
+    suspend fun updateWorkspacePrivacy(settings: WorkspacePrivacySettings) {
+        dataStore.edit { it[Keys.WORKSPACE_PRIVACY] = json.encodeToString(settings) }
+    }
+
+    suspend fun updateScheduledBackupConfig(config: ScheduledBackupConfig) {
+        dataStore.edit { it[Keys.SCHEDULED_BACKUP] = json.encodeToString(config) }
+    }
+
+    suspend fun updateWorkspaceOAuthClientId(clientId: String) {
+        dataStore.edit { it[Keys.WORKSPACE_OAUTH_CLIENT_ID] = clientId.trim() }
+    }
 }
+

@@ -28,9 +28,13 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import android.net.Uri
 import android.util.Base64
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 
 data class IntegrationResult(
     val success: Boolean,
@@ -72,15 +76,42 @@ data class OAuthPkceSession(
     val tokenEndpoint: String = "https://oauth2.googleapis.com/token"
 )
 
+enum class WorkspaceCapability(val label: String) {
+    GMAIL_READ("Gmail Read"),
+    GMAIL_ATTACHMENTS("Gmail Attachment Access"),
+    DRIVE_BROWSE("Google Drive Browse"),
+    DRIVE_DOWNLOAD("Google Drive Download"),
+    DRIVE_UPLOAD("Google Drive Upload"),
+    AI_GMAIL_ACCESS("AI Gmail Access"),
+    AI_DRIVE_ACCESS("AI Google Drive Access"),
+    SCHEDULED_BACKUP("Scheduled Cloud Backup")
+}
+
 object OAuthCallbackBus {
     private val _pendingRedirectUri = MutableStateFlow<Uri?>(null)
     val pendingRedirectUri: StateFlow<Uri?> = _pendingRedirectUri.asStateFlow()
 
+    private val _redirectEvents = MutableSharedFlow<Uri>(replay = 2, extraBufferCapacity = 8)
+    val redirectEvents: SharedFlow<Uri> = _redirectEvents.asSharedFlow()
+
+    private val stateRedirectMap = ConcurrentHashMap<String, Uri>()
+
     fun postRedirectUri(uri: Uri?) {
         if (uri != null) {
+            val state = uri.getQueryParameter("state").orEmpty()
+            if (state.isNotBlank()) {
+                stateRedirectMap[state] = uri
+            }
             _pendingRedirectUri.value = uri
+            _redirectEvents.tryEmit(uri)
         }
     }
+
+    fun consumeRedirectForState(state: String): Uri? =
+        if (state.isBlank()) null else stateRedirectMap.remove(state)
+
+    fun hasPendingState(state: String): Boolean =
+        state.isNotBlank() && stateRedirectMap.containsKey(state)
 
     fun consumeRedirectUri() {
         _pendingRedirectUri.value = null
@@ -98,12 +129,43 @@ class ExternalConnectorService(
         val prefs = preferencesRepo.preferencesFlow.first()
         if (!prefs.isExternalIntegrationPermitted()) {
             val reason = when {
+                prefs.offlineModeEnabled -> "Offline Mode blocks external integrations."
                 prefs.masterExternalLockdown -> "Master External Lockdown is active."
                 prefs.privacyMode.name == "LOCAL_PRIVATE" -> "Local Private Mode blocks external integrations."
                 else -> "External integrations are disabled in Privacy Center."
             }
             aiMemoryRepo.logPrivacyAccess(
                 category = "EXTERNAL_INTEGRATION",
+                actor = actor,
+                detail = "$detail ($reason)",
+                allowed = false
+            )
+            throw PrivacyBlockedException(reason)
+        }
+    }
+
+    suspend fun enforceWorkspacePermission(
+        capability: WorkspaceCapability,
+        actor: String,
+        detail: String
+    ) {
+        enforcePermission(actor, detail)
+        val prefs = preferencesRepo.preferencesFlow.first()
+        val ws = prefs.workspacePrivacy
+        val allowed = when (capability) {
+            WorkspaceCapability.GMAIL_READ -> ws.allowGmailRead
+            WorkspaceCapability.GMAIL_ATTACHMENTS -> ws.allowGmailRead && ws.allowGmailAttachments
+            WorkspaceCapability.DRIVE_BROWSE -> ws.allowDriveBrowse
+            WorkspaceCapability.DRIVE_DOWNLOAD -> ws.allowDriveBrowse && ws.allowDriveDownload
+            WorkspaceCapability.DRIVE_UPLOAD -> ws.allowDriveUpload
+            WorkspaceCapability.AI_GMAIL_ACCESS -> ws.allowGmailRead && ws.allowAiGmailAccess
+            WorkspaceCapability.AI_DRIVE_ACCESS -> ws.allowDriveBrowse && ws.allowAiDriveAccess
+            WorkspaceCapability.SCHEDULED_BACKUP -> ws.allowDriveUpload && ws.allowScheduledCloudBackup
+        }
+        if (!allowed) {
+            val reason = "Workspace permission '${capability.label}' is disabled in Privacy Center."
+            aiMemoryRepo.logPrivacyAccess(
+                category = "GOOGLE_WORKSPACE_FIREWALL",
                 actor = actor,
                 detail = "$detail ($reason)",
                 allowed = false
@@ -410,10 +472,10 @@ class ExternalConnectorService(
     private fun resolveOAuthScopes(integration: ExternalIntegrationEntity): String {
         val kind = runCatching { IntegrationKind.valueOf(integration.integrationType) }.getOrNull()
         return when (kind) {
-            IntegrationKind.GMAIL_API -> "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose"
-            IntegrationKind.GOOGLE_CALENDAR -> "https://www.googleapis.com/auth/calendar.events"
-            IntegrationKind.GOOGLE_DRIVE -> "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"
-            IntegrationKind.GOOGLE_TASKS -> "https://www.googleapis.com/auth/tasks"
+            IntegrationKind.GMAIL_API -> "openid email profile https://www.googleapis.com/auth/gmail.readonly"
+            IntegrationKind.GOOGLE_CALENDAR -> "openid email profile https://www.googleapis.com/auth/calendar.events"
+            IntegrationKind.GOOGLE_DRIVE -> "openid email profile https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"
+            IntegrationKind.GOOGLE_TASKS -> "openid email profile https://www.googleapis.com/auth/tasks"
             else -> integration.scopes.ifBlank { "openid email profile" }
         }
     }

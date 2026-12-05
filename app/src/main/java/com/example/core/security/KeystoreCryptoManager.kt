@@ -126,6 +126,9 @@ class KeystoreCryptoManager(context: Context) {
 
         fun providerSlot(providerId: Long): String = "ai_provider_secret_$providerId"
         fun integrationSlot(integrationId: Long): String = "external_integration_secret_$integrationId"
+        fun googleAccountSlot(accountKey: String): String =
+            "google_ws_acct_${accountKey.trim().lowercase().replace(Regex("[^a-z0-9_@.-]"), "_")}"
+        fun backupPassphraseSlot(): String = "pda_scheduled_backup_passphrase"
 
         fun maskSecret(secret: String): String {
             val trimmed = secret.trim()

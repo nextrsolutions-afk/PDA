@@ -19,6 +19,7 @@ import com.example.data.preferences.PrivacyCategoryPermissions
 import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.UserPreferences
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.preferences.WorkspacePrivacySettings
 import com.example.data.repository.AiAndMemoryRepository
 import com.example.data.repository.BackupRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -395,6 +396,19 @@ class PrivacyAndApiViewModel(
     fun updatePrivacyCategories(categories: PrivacyCategoryPermissions) {
         if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing data sharing categories")) return
         viewModelScope.launch { preferencesRepo.updatePrivacyCategories(categories) }
+    }
+
+    fun updateWorkspacePrivacy(settings: WorkspacePrivacySettings) {
+        if (!requireScopeUnlocked(SecurityScope.CODE_B, "changing Google Workspace privacy permissions")) return
+        viewModelScope.launch {
+            preferencesRepo.updateWorkspacePrivacy(settings)
+            aiMemoryRepo.logPrivacyAccess(
+                category = "GOOGLE_WORKSPACE_FIREWALL",
+                actor = "User",
+                detail = "Updated Google Workspace privacy toggles",
+                allowed = true
+            )
+        }
     }
 
     fun setMemoryEnabled(enabled: Boolean) {

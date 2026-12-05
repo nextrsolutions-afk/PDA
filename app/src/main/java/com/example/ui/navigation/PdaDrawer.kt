@@ -27,15 +27,18 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.DynamicFeed
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Image
@@ -126,6 +129,9 @@ private val drawerSections = listOf(
     DrawerNavSection(
         title = "CONNECTED & OFFLINE",
         items = listOf(
+            DrawerNavItem(PdaRoute.GoogleAccountsHub, "Google Workspace", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
+            DrawerNavItem(PdaRoute.GmailWorkspace(), "Gmail Reader", Icons.Rounded.Email, "drawer_gmail_workspace"),
+            DrawerNavItem(PdaRoute.DriveWorkspace(), "Drive Storage", Icons.Rounded.Folder, "drawer_drive_workspace"),
             DrawerNavItem(PdaRoute.OfflineSystem, "Offline System", Icons.Rounded.CloudOff, "drawer_offline_system"),
             DrawerNavItem(PdaRoute.OfflineMessageQueue, "Message Queue", Icons.Rounded.Outbox, "drawer_message_queue"),
             DrawerNavItem(PdaRoute.Integrations, "Integrations", Icons.Rounded.Extension, "drawer_integrations"),

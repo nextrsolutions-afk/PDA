@@ -463,3 +463,69 @@ data class ExamPlanEntity(
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
+@Serializable
+@Entity(
+    tableName = "google_accounts",
+    indices = [Index(value = ["email"], unique = true)]
+)
+data class GoogleAccountEntity(
+    @PrimaryKey val accountKey: String,
+    val email: String,
+    val displayName: String = "",
+    val avatarUrl: String = "",
+    val secretSlot: String,
+    val clientId: String = "",
+    val grantedScopes: String = "",
+    val status: String = "CONNECTED", // CONNECTED, NEEDS_REAUTH, INSUFFICIENT_SCOPE, DISCONNECTED, REVOKED, ERROR
+    val lastError: String = "",
+    val lastSyncAtMillis: Long? = null,
+    val storageQuotaUsedBytes: Long = 0L,
+    val storageQuotaTotalBytes: Long = 0L,
+    val isDefault: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
+    tableName = "cloud_file_metadata",
+    indices = [Index("accountKey"), Index("driveFileId")]
+)
+data class CloudFileMetadataEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountKey: String,
+    val driveFileId: String,
+    val parentFolderId: String = "root",
+    val fileName: String,
+    val mimeType: String = "application/octet-stream",
+    val sizeBytes: Long = 0L,
+    val modifiedTime: String = "",
+    val localCachePath: String = "",
+    val storagePolicy: String = "CLOUD_PREFERRED_LOCAL_CACHE",
+    val syncStatus: String = "SYNCED", // SYNCED, CACHED, LOCAL_REMOVED, UPLOAD_PENDING, ERROR
+    val isEncrypted: Boolean = false,
+    val localOriginalDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
+    tableName = "backup_records",
+    indices = [Index("accountKey"), Index("driveFileId")]
+)
+data class BackupRecordEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountKey: String,
+    val driveFileId: String = "",
+    val folderId: String = "root",
+    val fileName: String,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val sizeBytes: Long = 0L,
+    val sha256Hex: String = "",
+    val isEncrypted: Boolean = true,
+    val categoriesCsv: String = "",
+    val schemaVersion: Int = 7,
+    val verified: Boolean = false,
+    val status: String = "COMPLETED", // IN_PROGRESS, COMPLETED, FAILED, PRUNED
+    val errorMessage: String = ""
+)

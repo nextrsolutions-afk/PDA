@@ -595,6 +595,21 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
                 29. list_calendar_events (read-only): {"daysAhead":"7"}
                 30. summarize_finance_month (read-only): {}
                 31. get_notifications_summary (read-only): {}
+                32. ws_list_accounts (read-only): {}
+                33. ws_search_gmail (read-only): {"account":"user@gmail.com","mailbox":"INBOX|SENT|DRAFTS|ALL","query":"...","limit":"8"}
+                34. ws_read_email (read-only): {"account":"...","messageId":"..."}
+                35. ws_list_email_attachments (read-only): {"account":"...","messageId":"..."}
+                36. ws_download_attachment (high-risk confirmation required): {"account":"...","messageId":"...","filename":"..."}
+                37. ws_save_attachment_to_drive (high-risk confirmation required): {"account":"...","driveAccount":"...","messageId":"...","filename":"...","folderId":"root"}
+                38. ws_search_drive (read-only): {"account":"...","query":"...","folderId":"root"}
+                39. ws_list_drive_folders (read-only): {"account":"...","folderId":"root"}
+                40. ws_drive_file_meta (read-only): {"account":"...","fileId":"..."}
+                41. ws_read_drive_doc (read-only): {"account":"...","fileId":"..."}
+                42. ws_upload_file_to_drive (high-risk confirmation required): {"account":"...","localPath":"...","folderId":"root"}
+                43. ws_create_backup (high-risk confirmation required): {"account":"...","folderId":"root"}
+                44. ws_list_backups (read-only): {"account":"optional"}
+                45. ws_restore_backup (high-risk confirmation required): {"account":"...","driveFileId":"..."}
+                WORKSPACE RULE: When multiple Google accounts are connected and user has not specified an email/account, call ws_list_accounts first and ask which account to target before running account-specific reads or uploads. NEVER request backup passphrases directly in chat.
 
                 Single format:
                 <tool_call>{"tool":"create_task","summary":"Create task 'Review notes' for tomorrow","requiresConfirmation":true,"params":{"title":"Review notes","priority":"HIGH","dueDaysFromToday":"1","category":"Study"}}</tool_call>
