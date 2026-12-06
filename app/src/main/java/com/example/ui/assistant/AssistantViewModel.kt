@@ -39,6 +39,7 @@ import com.example.data.local.entity.AiRequestFormat
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.ConversationEntity
 import com.example.data.local.entity.KnowledgeDocumentEntity
+import com.example.data.local.entity.LocalModelEntity
 import com.example.data.local.entity.MemoryCategory
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.ReminderStatus
@@ -65,6 +66,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicLong
 
@@ -114,6 +116,8 @@ data class AssistantUiState(
     val discoveredModelsByProvider: Map<Long, List<DiscoveredModelInfo>> = emptyMap(),
     val isDiscoveringModels: Boolean = false,
     val activeProviderLabel: String = "Gemini (Built-in)",
+    val localAiPrimaryActive: Boolean = false,
+    val localAiNeedsSetupPrompt: Boolean = false,
     val generationState: GenerationUiState = GenerationUiState.Idle,
     val voiceState: VoiceState = VoiceState.IDLE,
     val partialVoiceText: String = "",
@@ -191,6 +195,7 @@ class AssistantViewModel(
     private val _statusBanner = MutableStateFlow<String?>(null)
     private val _discoveredModelsByProvider = MutableStateFlow<Map<Long, List<DiscoveredModelInfo>>>(emptyMap())
     private val _isDiscoveringModels = MutableStateFlow(false)
+    private val _localSetupPromptDismissed = MutableStateFlow(false)
 
     private var activeGenerationJob: Job? = null
     private var lastWakeCommandText: String = ""
@@ -330,8 +335,17 @@ class AssistantViewModel(
 
     private val discoveryBundleFlow = combine(
         _discoveredModelsByProvider,
-        _isDiscoveringModels
-    ) { map, loading -> map to loading }
+        _isDiscoveringModels,
+        aiMemoryRepo.localModels,
+        _localSetupPromptDismissed
+    ) { map, loading, localModels, setupDismissed ->
+        DiscoveryAndLocalBundle(
+            discoveredModels = map,
+            isDiscovering = loading,
+            localModels = localModels,
+            localSetupDismissed = setupDismissed
+        )
+    }
 
     val uiState: StateFlow<AssistantUiState> = combine(
         baseFlow,
@@ -347,8 +361,7 @@ class AssistantViewModel(
         val voiceUi = arr[2] as VoiceUiStateBundle
         val ext = arr[3] as ExtrasBundle
         val composer = arr[4] as ComposerExtrasBundle
-        @Suppress("UNCHECKED_CAST")
-        val discovery = arr[5] as Pair<Map<Long, List<DiscoveredModelInfo>>, Boolean>
+        val discovery = arr[5] as DiscoveryAndLocalBundle
         val filteredConvs = if (ext.query.isBlank()) {
             base.conversations
         } else {
@@ -369,15 +382,44 @@ class AssistantViewModel(
         val effectiveConvModelName = activeConv?.modelName?.takeIf { it.isNotBlank() }
             ?: ext.pendingModelName
 
+        val convPreferred = effectiveConvProviderId?.let { pid ->
+            enabledProviders.firstOrNull { it.id == pid }
+        }
+        val chatRoutedProvider = base.prefs.modelRouting.chatProviderId.takeIf { it > 0L }?.let { pid ->
+            enabledProviders.firstOrNull { it.id == pid }
+        }
+        val selectedLocal = discovery.localModels.firstOrNull { it.isSelected }
+        val selectedLocalFile = selectedLocal?.localFilePath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        val localTrusted = selectedLocal != null &&
+            selectedLocalFile != null &&
+            selectedLocalFile.exists() &&
+            selectedLocalFile.length() > 0L &&
+            selectedLocal.format.equals("LITERTLM", ignoreCase = true) &&
+            selectedLocalFile.name.lowercase().endsWith(".litertlm") &&
+            (selectedLocal.status == "VERIFIED" ||
+                (selectedLocal.status == "LOCAL_HASH_ONLY" && base.prefs.allowUnverifiedLocalAi))
+        val localReady = base.prefs.localAiEnabled && localTrusted
+        val explicitConvCloud = convPreferred != null && convPreferred.providerType != AiProviderKind.LOCAL_LLM.name
+        val explicitChatCloud = chatRoutedProvider != null && chatRoutedProvider.providerType != AiProviderKind.LOCAL_LLM.name
+        val localAiPrimaryActive = localReady && !explicitConvCloud && !explicitChatCloud
+        val hasAnyInstalledLitertModel = discovery.localModels.any { model ->
+            val path = model.localFilePath.trim()
+            path.isNotBlank() &&
+                path.lowercase().endsWith(".litertlm") &&
+                File(path).let { it.exists() && it.length() > 0L }
+        }
+        val localAiNeedsSetupPrompt = base.prefs.localAiEnabled &&
+            !discovery.localSetupDismissed &&
+            !hasAnyInstalledLitertModel
+
         val activeProviderLabel = when {
+            localReady && (base.prefs.offlineModeEnabled || localAiPrimaryActive) ->
+                "Local On-Device LLM (${selectedLocal!!.displayName})"
             base.prefs.offlineModeEnabled -> "Offline System (Local Engine)"
             !base.prefs.isExternalAiPermitted() -> "Local Private Mode (AI Off)"
             else -> {
-                val convPreferred = effectiveConvProviderId?.let { pid ->
-                    enabledProviders.firstOrNull { it.id == pid }
-                }
                 val selected = convPreferred
-                    ?: enabledProviders.firstOrNull { it.id == base.prefs.modelRouting.chatProviderId }
+                    ?: chatRoutedProvider
                     ?: enabledProviders.firstOrNull { it.isDefault }
                     ?: enabledProviders.firstOrNull()
                 val shownModel = effectiveConvModelName.ifBlank { selected?.modelName.orEmpty() }
@@ -397,9 +439,11 @@ class AssistantViewModel(
             messages = base.messages,
             isTemporaryMode = ext.isTemp,
             availableProviders = enabledProviders,
-            discoveredModelsByProvider = discovery.first,
-            isDiscoveringModels = discovery.second,
+            discoveredModelsByProvider = discovery.discoveredModels,
+            isDiscoveringModels = discovery.isDiscovering,
             activeProviderLabel = activeProviderLabel,
+            localAiPrimaryActive = localAiPrimaryActive,
+            localAiNeedsSetupPrompt = localAiNeedsSetupPrompt,
             generationState = base.genState,
             voiceState = voice.voiceState,
             partialVoiceText = voice.partialTranscript,
@@ -1333,9 +1377,15 @@ class AssistantViewModel(
                         }
                         return@launch
                     }
-                    val localReady = (aiProvider as? AiRouter)?.hasLocalFallbackReady() == true
+                    val localStatus = (aiProvider as? AiRouter)?.localAvailabilityStatus()
+                    val localReady = localStatus?.ready == true || (aiProvider as? AiRouter)?.hasLocalFallbackReady() == true
                     if (!localReady && offlineResult != null) {
-                        val offlineText = "**[${offlineResult.title}]**\n${offlineResult.reply}"
+                        val diagnosticPrefix = if (prefs.localAiEnabled && localStatus != null) {
+                            "Local LLM unavailable (${localStatus.reasonLabel}): ${localStatus.detail}\n\n"
+                        } else {
+                            ""
+                        }
+                        val offlineText = "$diagnosticPrefix**[${offlineResult.title}]**\n${offlineResult.reply}"
                         appendAssistantMessage(ephemeralTurn, convId, offlineText, null, "", "Offline System")
                         _generationState.value = GenerationUiState.Idle
                         if (speakResponse || prefs.ttsEnabled || _voiceConversationActive.value) {
@@ -1649,7 +1699,7 @@ class AssistantViewModel(
             kind = kind,
             modelName = params["modelName"].orEmpty().ifBlank {
                 when (kind) {
-                    AiProviderKind.GEMINI_REST -> "gemini-2.5-flash"
+                    AiProviderKind.GEMINI_REST -> "gemini-4-hydrogen"
                     AiProviderKind.ANTHROPIC_CLAUDE -> "claude-sonnet-4-20250514"
                     AiProviderKind.DEEPSEEK -> "deepseek-chat"
                     else -> "gpt-4o-mini"
@@ -2039,6 +2089,10 @@ class AssistantViewModel(
         }
     }
 
+    fun dismissLocalSetupPrompt() {
+        _localSetupPromptDismissed.value = true
+    }
+
     private fun resolveTaskKind(
         prompt: String,
         prefs: UserPreferences,
@@ -2051,8 +2105,12 @@ class AssistantViewModel(
         ) {
             return AiTaskKind.MULTIMODAL
         }
-        if (prefs.modelRouting.reasoningProviderId <= 0L) return AiTaskKind.CHAT
         val lower = prompt.trim().lowercase()
+        val isResearchQuery = lower.startsWith("/research") ||
+            lower.startsWith("/web") ||
+            RESEARCH_HINTS.any { it in lower }
+        if (isResearchQuery) return AiTaskKind.RESEARCH
+        if (prefs.modelRouting.reasoningProviderId <= 0L) return AiTaskKind.CHAT
         val isExplicitOrComplex = lower.startsWith("/reason") ||
             lower.startsWith("/think") ||
             REASONING_HINTS.any { it in lower } ||
@@ -2231,6 +2289,13 @@ class AssistantViewModel(
         val statusBanner: String?
     )
 
+    private data class DiscoveryAndLocalBundle(
+        val discoveredModels: Map<Long, List<DiscoveredModelInfo>>,
+        val isDiscovering: Boolean,
+        val localModels: List<LocalModelEntity>,
+        val localSetupDismissed: Boolean
+    )
+
     class Factory(
         private val appContext: Context? = null,
         private val aiProvider: AiProvider,
@@ -2293,6 +2358,11 @@ class AssistantViewModel(
             }
         }
 
+        private val RESEARCH_HINTS = listOf(
+            "search the web", "web search", "search online", "look up online",
+            "latest news", "current price", "today's news", "research ",
+            "fact check", "find online", "browse ", "google "
+        )
         private val REASONING_HINTS = listOf(
             "step by step", "step-by-step", "analyze", "architecture", "debug", "proof",
             "trade-off", "tradeoff", "compare", "algorithm", "refactor", "root cause"

@@ -123,6 +123,7 @@ class KeystoreCryptoManager(context: Context) {
         const val SLOT_TAVILY_API_KEY = "tavily_api_key"
         const val SLOT_GOOGLE_CSE_KEY = "google_cse_api_key"
         const val SLOT_GOOGLE_CSE_CX = "google_cse_cx"
+        const val SLOT_HUGGINGFACE_TOKEN = "huggingface_download_token"
 
         fun providerSlot(providerId: Long): String = "ai_provider_secret_$providerId"
         fun integrationSlot(integrationId: Long): String = "external_integration_secret_$integrationId"

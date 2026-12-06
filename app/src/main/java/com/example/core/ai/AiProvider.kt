@@ -316,7 +316,6 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         val modelId = modelOverride?.takeIf { it.isNotBlank() } ?: config.modelName.ifBlank { "gemini-4-hydrogen" }
         val level = if (modelId == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
         val primary = createChatModel(modelId, level, config.maxTokens, systemInstructionText)
-        val fallback = createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, config.maxTokens, systemInstructionText)
         val timeoutMs = config.timeoutSeconds.coerceIn(10, 120) * 1000L
 
         val chatHistory: List<Content> = history
@@ -341,8 +340,8 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
             text(effectivePrompt)
         }
 
-        return runWithFallback(primary, fallback, primaryTimeoutMs = timeoutMs.coerceAtMost(PRIMARY_TIMEOUT_MS)) { model ->
-            val chat = model.startChat(history = chatHistory)
+        return withTimeout(timeoutMs) {
+            val chat = primary.startChat(history = chatHistory)
             val buffer = StringBuilder()
             chat.sendMessageStream(messageContent).collect { chunk ->
                 val delta = chunk.text
@@ -420,36 +419,6 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
             isVerifiedCatalog = true,
             isChatRecommended = true,
             providerTag = "Firebase AI Logic"
-        ),
-        DiscoveredModelInfo(
-            id = "gemini-2.5-pro",
-            displayName = "Gemini 2.5 Pro (Firebase AI Logic)",
-            family = "Gemini",
-            capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION, ModelCapability.REASONING),
-            supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
-            isVerifiedCatalog = true,
-            isChatRecommended = true,
-            providerTag = "Firebase AI Logic"
-        ),
-        DiscoveredModelInfo(
-            id = "gemini-2.5-flash",
-            displayName = "Gemini 2.5 Flash (Firebase AI Logic)",
-            family = "Gemini",
-            capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION, ModelCapability.REASONING),
-            supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
-            isVerifiedCatalog = true,
-            isChatRecommended = true,
-            providerTag = "Firebase AI Logic"
-        ),
-        DiscoveredModelInfo(
-            id = "gemini-2.5-flash-lite",
-            displayName = "Gemini 2.5 Flash Lite (Firebase AI Logic)",
-            family = "Gemini",
-            capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION),
-            supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
-            isVerifiedCatalog = true,
-            isChatRecommended = true,
-            providerTag = "Firebase AI Logic"
         )
     )
 
@@ -489,23 +458,12 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         val resolvedModel = modelName.ifBlank { "gemini-4-hydrogen" }
         val primaryLevel = if (resolvedModel == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
         val primary = createPlanModel(resolvedModel, primaryLevel, systemContext)
-        val jsonText = if (resolvedModel == "gemini-3.5-flash-lite") {
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                val buffer = StringBuilder()
-                primary.generateContentStream(userPrompt).collect { chunk ->
-                    buffer.append(chunk.text.orEmpty())
-                }
-                buffer.toString()
+        val jsonText = withTimeout(FALLBACK_TIMEOUT_MS) {
+            val buffer = StringBuilder()
+            primary.generateContentStream(userPrompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
             }
-        } else {
-            val fallback = createPlanModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, systemContext)
-            runWithFallback(primary, fallback) { model ->
-                val buffer = StringBuilder()
-                model.generateContentStream(userPrompt).collect { chunk ->
-                    buffer.append(chunk.text.orEmpty())
-                }
-                buffer.toString()
-            }
+            buffer.toString()
         }
         return parsePlanSuggestion(jsonText)
     }
@@ -657,6 +615,12 @@ class AiRouter(
             ?: throw IllegalStateException("No adapter registered for provider type $kindName")
     }
 
+    private fun isGeminiKind(providerType: String): Boolean =
+        providerType == AiProviderKind.GEMINI_REST.name || providerType == AiProviderKind.FIREBASE_GEMINI.name
+
+    suspend fun localAvailabilityStatus(): LocalGatewayStatus? =
+        localInferenceGateway?.gatewayStatus()
+
     suspend fun resolveProviderChain(
         taskKind: AiTaskKind,
         preferredProviderId: Long? = null
@@ -667,9 +631,10 @@ class AiRouter(
             .sortedWith(compareByDescending<AiProviderConfigEntity> { it.isDefault }.thenBy { it.priorityOrder }.thenBy { it.id })
 
         val ordered = LinkedHashMap<Long, AiProviderConfigEntity>()
-        fun addIfPresent(id: Long?) {
+        fun addCloudIfPresent(id: Long?) {
             if (id == null || id <= 0L) return
-            allProviders.firstOrNull { it.id == id }?.let { ordered[it.id] = it }
+            allProviders.firstOrNull { it.id == id && it.providerType != AiProviderKind.LOCAL_LLM.name }
+                ?.let { ordered[it.id] = it }
         }
 
         val taskSelectedId = when (taskKind) {
@@ -679,53 +644,108 @@ class AiRouter(
             AiTaskKind.REASONING -> prefs.modelRouting.reasoningProviderId
             AiTaskKind.MULTIMODAL -> prefs.modelRouting.multimodalProviderId
         }
-
-        // 1. Conversation/explicit preference or task-specific route or user default
-        addIfPresent(preferredProviderId)
-        addIfPresent(taskSelectedId)
-        allProviders.firstOrNull { it.isDefault }?.let { ordered[it.id] = it }
-
-        // 2. User-configured ordered fallback chain + legacy single fallback ID
-        prefs.modelRouting.fallbackProviderIds.forEach { addIfPresent(it) }
-        addIfPresent(prefs.modelRouting.fallbackProviderId)
-
-        // 3. Remaining enabled cloud providers sorted by user priorityOrder (Local LLM always stays last)
-        val cloudRemaining = allProviders.filter {
-            it.providerType != AiProviderKind.LOCAL_LLM.name && it.id !in ordered
+        val explicitPreferred = preferredProviderId?.takeIf { it > 0L }?.let { pid ->
+            allProviders.firstOrNull { it.id == pid }
         }
-        cloudRemaining.forEach { ordered[it.id] = it }
+        val taskSpecific = taskSelectedId.takeIf { it > 0L }?.let { pid ->
+            allProviders.firstOrNull { it.id == pid }
+        }
 
-        // 4. Local LLM as final fallback only when enabled AND a compatible verified/trusted model is installed
         val localReady = prefs.localAiEnabled && (localInferenceGateway?.isReadyForFallback() == true)
         val offlineOrBlocked = !prefs.isExternalAiPermitted() ||
             (appContext != null && !OfflineCapabilityInspector.isInternetAvailable(appContext))
-        val configuredLocal = allProviders.filter { it.providerType == AiProviderKind.LOCAL_LLM.name }
-        val baseList = if (offlineOrBlocked) {
-            // In offline / no-network / Local Private mode, exclude all cloud providers
-            emptyList()
+        val configuredLocal = allProviders.firstOrNull { it.providerType == AiProviderKind.LOCAL_LLM.name }
+        val localLabel = if (localReady) {
+            localInferenceGateway?.selectedModelLabel().orEmpty().ifBlank { "LiteRT-LM" }
         } else {
-            ordered.values.toList()
+            "LiteRT-LM"
+        }
+        val localNode = if (localReady) {
+            configuredLocal?.copy(modelName = localLabel) ?: AiProviderConfigEntity(
+                id = LOCAL_FALLBACK_SYNTHETIC_ID,
+                name = "Local On-Device LLM",
+                providerType = AiProviderKind.LOCAL_LLM.name,
+                baseUrl = "local://litert-lm",
+                endpointPath = "",
+                authMethod = AiAuthMethod.NONE.name,
+                authHeaderName = "",
+                modelName = localLabel,
+                requestFormat = AiRequestFormat.LOCAL_LITERT_LM.name,
+                enabled = true,
+                isDefault = false,
+                priorityOrder = Int.MAX_VALUE
+            )
+        } else null
+
+        // Offline / No-Internet / Local-Private: never call external cloud providers
+        if (offlineOrBlocked) {
+            return if (localNode != null) listOf(localNode) else emptyList()
         }
 
-        if (!localReady) {
-            return baseList
+        val defaultProvider = allProviders.firstOrNull { it.isDefault && it.providerType != AiProviderKind.LOCAL_LLM.name }
+        val configuredGeminiFallback = allProviders.filter { isGeminiKind(it.providerType) }
+
+        val localIsPrimaryForChat = localNode != null &&
+            taskKind == AiTaskKind.CHAT &&
+            (explicitPreferred == null || explicitPreferred.providerType == AiProviderKind.LOCAL_LLM.name) &&
+            (taskSpecific == null || taskSpecific.providerType == AiProviderKind.LOCAL_LLM.name)
+
+        if (taskKind == AiTaskKind.RESEARCH) {
+            // Research / Web Search always prefers Gemini (or explicitly configured cloud research provider)
+            if (explicitPreferred != null && explicitPreferred.providerType != AiProviderKind.LOCAL_LLM.name) {
+                ordered[explicitPreferred.id] = explicitPreferred
+            }
+            if (taskSpecific != null && taskSpecific.providerType != AiProviderKind.LOCAL_LLM.name) {
+                ordered[taskSpecific.id] = taskSpecific
+            }
+            if (defaultProvider != null && isGeminiKind(defaultProvider.providerType)) {
+                ordered[defaultProvider.id] = defaultProvider
+            }
+            configuredGeminiFallback.forEach { ordered[it.id] = it }
+            if (defaultProvider != null && defaultProvider.id !in ordered) {
+                ordered[defaultProvider.id] = defaultProvider
+            }
+            prefs.modelRouting.fallbackProviderIds.forEach { addCloudIfPresent(it) }
+            addCloudIfPresent(prefs.modelRouting.fallbackProviderId)
+            return ordered.values.toList()
         }
 
-        val localNode = configuredLocal.firstOrNull() ?: AiProviderConfigEntity(
-            id = LOCAL_FALLBACK_SYNTHETIC_ID,
-            name = "Local On-Device LLM",
-            providerType = AiProviderKind.LOCAL_LLM.name,
-            baseUrl = "local://litert-lm",
-            endpointPath = "",
-            authMethod = AiAuthMethod.NONE.name,
-            authHeaderName = "",
-            modelName = localInferenceGateway.selectedModelLabel().ifBlank { "LiteRT-LM" },
-            requestFormat = AiRequestFormat.LOCAL_LITERT_LM.name,
-            enabled = true,
-            isDefault = false,
-            priorityOrder = Int.MAX_VALUE
-        )
-        return (baseList + localNode).distinctBy { it.id }
+        if (localIsPrimaryForChat) {
+            // Local LLM primary for ordinary CHAT when enabled & verified/trusted;
+            // explicit fallback chain + configured Gemini are online fallbacks only.
+            prefs.modelRouting.fallbackProviderIds.forEach { addCloudIfPresent(it) }
+            addCloudIfPresent(prefs.modelRouting.fallbackProviderId)
+            if (defaultProvider != null && isGeminiKind(defaultProvider.providerType)) {
+                ordered[defaultProvider.id] = defaultProvider
+            }
+            configuredGeminiFallback.firstOrNull()?.let { ordered[it.id] = it }
+            return (listOf(localNode!!) + ordered.values).distinctBy { it.id }
+        }
+
+        // Standard cloud routing (no Local LLM ready, non-CHAT task, or explicit cloud provider selection)
+        addCloudIfPresent(explicitPreferred?.id)
+        addCloudIfPresent(taskSpecific?.id)
+        if (defaultProvider != null) {
+            ordered[defaultProvider.id] = defaultProvider
+        }
+        prefs.modelRouting.fallbackProviderIds.forEach { addCloudIfPresent(it) }
+        addCloudIfPresent(prefs.modelRouting.fallbackProviderId)
+
+        // Only fill remaining cloud providers if nothing was explicitly selected yet,
+        // or append configured Gemini when user didn't build an explicit multi-step chain.
+        if (ordered.isEmpty()) {
+            allProviders.filter { it.providerType != AiProviderKind.LOCAL_LLM.name }
+                .forEach { ordered[it.id] = it }
+        } else if (prefs.modelRouting.fallbackProviderIds.isEmpty() && prefs.modelRouting.fallbackProviderId <= 0L) {
+            configuredGeminiFallback.firstOrNull { it.id !in ordered }?.let { ordered[it.id] = it }
+        }
+
+        val cloudList = ordered.values.toList()
+        return if (localNode != null) {
+            (cloudList + localNode).distinctBy { it.id }
+        } else {
+            cloudList
+        }
     }
 
     suspend fun hasLocalFallbackReady(): Boolean {
@@ -912,7 +932,8 @@ class AiRouter(
                     aiMemoryRepo.logPrivacyAccess(
                         category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
                         actor = "${provider.name} ($modelLabel)",
-                        detail = "${taskKind.label} • ${effectiveUserMsg.length} chars + ${attachments.size} attachment(s)" +
+                        detail = "${taskKind.label} • type=${provider.providerType} • model=$modelLabel" +
+                            " • ${effectiveUserMsg.length} chars + ${attachments.size} attachment(s)" +
                             (if (index > 0) " [Fallback]" else "") +
                             if (prefs.privacyCategories.redactPiiInPrompts) " (PII redacted)" else "",
                         allowed = true
@@ -927,13 +948,17 @@ class AiRouter(
                     throw e
                 } catch (e: Exception) {
                     val latency = System.currentTimeMillis() - startMs
-                    lastError = e
-                    aiMemoryRepo.recordProviderFailure(provider.id, latency, e.message ?: "failed")
-                    Log.w(TAG, "Provider '${provider.name}' failed (chain=$index, attempt=$attempt)", e)
+                    val safeErr = sanitizeDiagnosticMessage(e.message ?: "failed", apiKey)
+                    lastError = if (safeErr != e.message) IllegalStateException(safeErr, e) else e
+                    aiMemoryRepo.recordProviderFailure(provider.id, latency, safeErr)
+                    Log.w(
+                        TAG,
+                        "Provider '${provider.name}' [${provider.providerType}] model='$modelLabel' failed (chain=$index, attempt=$attempt): $safeErr"
+                    )
                     aiMemoryRepo.logPrivacyAccess(
                         category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
-                        actor = provider.name,
-                        detail = "${taskKind.label} error: ${e.message?.take(100) ?: "failed"}",
+                        actor = "${provider.name} ($modelLabel)",
+                        detail = "${taskKind.label} [${provider.providerType}] error: ${safeErr.take(100)}",
                         allowed = true
                     )
                     if (!emittedAnyToken && attempt < maxAttempts && isRetryableTransportError(e)) {

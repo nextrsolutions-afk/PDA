@@ -412,7 +412,7 @@ internal fun ProviderEditorDialog(
                                         AiProviderKind.GEMINI_REST -> {
                                             baseUrl = "https://generativelanguage.googleapis.com/v1beta"
                                             endpointPath = ""
-                                            modelName = "gemini-2.5-flash"
+                                            modelName = "gemini-4-hydrogen"
                                             authMethod = AiAuthMethod.API_KEY_HEADER
                                             authHeaderName = "x-goog-api-key"
                                             responseJsonPath = "candidates[0].content.parts[0].text"
@@ -436,7 +436,7 @@ internal fun ProviderEditorDialog(
                                         AiProviderKind.LOCAL_LLM -> {
                                             baseUrl = "local://litert-lm"
                                             endpointPath = ""
-                                            modelName = "gemma-local"
+                                            modelName = "qwen2_5_1_5b_litertlm"
                                             authMethod = AiAuthMethod.NONE
                                             authHeaderName = ""
                                             responseJsonPath = ""
@@ -479,6 +479,27 @@ internal fun ProviderEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("provider_model_input")
                 )
+                if (kind == AiProviderKind.GEMINI_REST || kind == AiProviderKind.FIREBASE_GEMINI) {
+                    Text(
+                        text = if (kind == AiProviderKind.FIREBASE_GEMINI) {
+                            "Firebase AI Logic uses App Check (no REST key)"
+                        } else {
+                            "Gemini REST uses your Google AI Studio API key"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite").forEach { suggested ->
+                            FilterChip(
+                                selected = modelName.trim() == suggested,
+                                onClick = { modelName = suggested },
+                                label = { Text(suggested) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            )
+                        }
+                    }
+                }
 
                 if (kind != AiProviderKind.FIREBASE_GEMINI && kind != AiProviderKind.LOCAL_LLM) {
                     OutlinedTextField(

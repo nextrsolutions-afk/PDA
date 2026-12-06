@@ -139,39 +139,28 @@ object OfflineCapabilityInspector {
             it.contains("arm64", ignoreCase = true) || it.contains("x86_64", ignoreCase = true)
         }
 
-        val candidates = listOf(
+        val candidates = LocalLlmManager.DEFAULT_CURATED_MODELS.map { spec ->
             LocalAiModelOption(
-                id = "gemma3_1b_it_litertlm",
-                name = "Gemma 3 1B IT (int4 .litertlm)",
-                sizeMb = 550,
-                minRamMb = 4096,
-                minStorageMb = 1400,
-                description = "Compact instruction model formatted for Android LiteRT-LM.",
-                downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT",
-                compatible = isArm64 && totalRamMb >= 4096 && availableStorageMb >= 1400,
-                compatibilityReason = buildReason(isArm64, totalRamMb, 4096, availableStorageMb, 1400)
-            ),
-            LocalAiModelOption(
-                id = "qwen2_5_1_5b_litertlm",
-                name = "Qwen 2.5 1.5B Instruct (int8 .litertlm)",
-                sizeMb = 1550,
-                minRamMb = 4096,
-                minStorageMb = 2500,
-                description = "General reasoning LiteRT-LM bundle; requires ~2.5 GB free space.",
-                downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct",
-                compatible = isArm64 && totalRamMb >= 4096 && availableStorageMb >= 2500,
-                compatibilityReason = buildReason(isArm64, totalRamMb, 4096, availableStorageMb, 2500)
+                id = spec.id,
+                name = spec.displayName,
+                sizeMb = spec.approximateSizeMb.toInt(),
+                minRamMb = spec.minRamMb,
+                minStorageMb = spec.minStorageMb,
+                description = spec.description,
+                downloadUrl = spec.downloadUrl,
+                compatible = isArm64 && totalRamMb >= spec.minRamMb && availableStorageMb >= spec.minStorageMb,
+                compatibilityReason = buildReason(isArm64, totalRamMb, spec.minRamMb, availableStorageMb, spec.minStorageMb)
             )
-        )
+        }
 
         val canRunSmall = candidates.any { it.compatible }
         val tier = when {
-            totalRamMb >= 6144 && isArm64 -> "Capable (1B–3B quantized)"
-            totalRamMb >= 4096 && isArm64 -> "Standard (0.5B–1B quantized)"
+            totalRamMb >= 6144 && isArm64 -> "Capable (1.5B–3B quantized)"
+            totalRamMb >= 4096 && isArm64 -> "Standard (1B–1.5B quantized)"
             else -> "Basic (Deterministic offline engine recommended)"
         }
         val summary = "RAM: ${totalRamMb} MB • Free storage: ${availableStorageMb} MB • ABI: $primaryAbi. " +
-            if (canRunSmall) "On-device quantized models can be downloaded manually with your consent; basic offline commands always run without any model."
+            if (canRunSmall) "Verified .litertlm models can be downloaded manually with your confirmation; deterministic offline commands always run without any model."
             else "Insufficient RAM/storage or unsupported ABI for local LLMs. PDA's deterministic offline system remains 100% functional."
 
         return DeviceAiCompatibilityReport(

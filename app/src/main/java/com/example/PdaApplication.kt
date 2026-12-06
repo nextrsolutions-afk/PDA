@@ -72,7 +72,8 @@ class PdaAppContainer(context: Context) {
         LocalLlmManager(
             context = appContext,
             aiMemoryRepo = aiAndMemoryRepository,
-            preferencesRepo = preferencesRepository
+            preferencesRepo = preferencesRepository,
+            keystoreCrypto = keystoreCryptoManager
         )
     }
 
@@ -218,6 +219,7 @@ class PdaApplication : Application() {
         ReminderNotificationHelper.ensureChannel(this)
         appScope.launch {
             container.aiAndMemoryRepository.ensureDefaultAiProvider()
+            container.aiAndMemoryRepository.repairUntouchedLegacyDefaults()
             container.aiAndMemoryRepository.ensureDefaultPermissionPolicies()
             container.googleWorkspaceAuthManager.migrateLegacyIntegrationsIfNeeded()
             container.focusModeManager.recoverExpiredSessionOnStartup()

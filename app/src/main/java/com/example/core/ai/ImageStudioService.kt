@@ -395,7 +395,7 @@ class ImageStudioService(
             put("contents", JSONArray().put(JSONObject().put("parts", parts)))
         }
         val req = Request.Builder()
-            .url("$baseUrl/models/gemini-2.5-flash:generateContent")
+            .url("$baseUrl/models/${GeminiRestAdapter.DEFAULT_GEMINI_MODEL}:generateContent")
             .addHeader("x-goog-api-key", apiKey)
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .build()

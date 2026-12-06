@@ -170,6 +170,18 @@ data class DashboardWidgetConfig(
 )
 
 @Serializable
+data class PendingLocalDownloadSpec(
+    val modelId: String,
+    val displayName: String,
+    val url: String,
+    val expectedSha256: String = "",
+    val minRamGb: Int = 4,
+    val totalBytes: Long = 0L,
+    val isPaused: Boolean = false,
+    val lastError: String = ""
+)
+
+@Serializable
 data class UserPreferences(
     val userName: String = "Alex",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -207,6 +219,8 @@ data class UserPreferences(
     val localAiEnabled: Boolean = false,
     val allowUnverifiedLocalAi: Boolean = false,
     val selectedLocalAiModelId: String = "",
+    val localAiWifiOnlyDownload: Boolean = true,
+    val pendingLocalDownloadJson: String = "",
     val focusBlockingFeatureEnabled: Boolean = false,
     val focusBlockedPackagesCsv: String = "com.instagram.android,com.zhiliaoapp.musically,com.google.android.youtube",
     val examPlannerEnabled: Boolean = false,
@@ -293,6 +307,8 @@ class UserPreferencesRepository(
         val LOCAL_AI_ENABLED = booleanPreferencesKey("local_ai_enabled")
         val ALLOW_UNVERIFIED_LOCAL_AI = booleanPreferencesKey("allow_unverified_local_ai")
         val SELECTED_LOCAL_MODEL_ID = stringPreferencesKey("selected_local_model_id")
+        val LOCAL_AI_WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("local_ai_wifi_only_download")
+        val PENDING_LOCAL_DOWNLOAD_JSON = stringPreferencesKey("pending_local_download_json")
         val FOCUS_BLOCKING_FEATURE = booleanPreferencesKey("focus_blocking_feature")
         val FOCUS_BLOCKED_PACKAGES = stringPreferencesKey("focus_blocked_packages")
         val EXAM_PLANNER_ENABLED = booleanPreferencesKey("exam_planner_enabled")
@@ -383,6 +399,8 @@ class UserPreferencesRepository(
             localAiEnabled = prefs[Keys.LOCAL_AI_ENABLED] ?: false,
             allowUnverifiedLocalAi = prefs[Keys.ALLOW_UNVERIFIED_LOCAL_AI] ?: false,
             selectedLocalAiModelId = prefs[Keys.SELECTED_LOCAL_MODEL_ID] ?: "",
+            localAiWifiOnlyDownload = prefs[Keys.LOCAL_AI_WIFI_ONLY_DOWNLOAD] ?: true,
+            pendingLocalDownloadJson = prefs[Keys.PENDING_LOCAL_DOWNLOAD_JSON] ?: "",
             focusBlockingFeatureEnabled = prefs[Keys.FOCUS_BLOCKING_FEATURE] ?: false,
             focusBlockedPackagesCsv = prefs[Keys.FOCUS_BLOCKED_PACKAGES]
                 ?: "com.instagram.android,com.zhiliaoapp.musically,com.google.android.youtube",
@@ -461,6 +479,14 @@ class UserPreferencesRepository(
 
     suspend fun updateSelectedLocalAiModelId(modelId: String) {
         dataStore.edit { it[Keys.SELECTED_LOCAL_MODEL_ID] = modelId }
+    }
+
+    suspend fun updateLocalAiWifiOnlyDownload(wifiOnly: Boolean) {
+        dataStore.edit { it[Keys.LOCAL_AI_WIFI_ONLY_DOWNLOAD] = wifiOnly }
+    }
+
+    suspend fun updatePendingLocalDownloadJson(rawJson: String) {
+        dataStore.edit { it[Keys.PENDING_LOCAL_DOWNLOAD_JSON] = rawJson }
     }
 
     suspend fun updateFocusBlockingFeatureEnabled(enabled: Boolean) {

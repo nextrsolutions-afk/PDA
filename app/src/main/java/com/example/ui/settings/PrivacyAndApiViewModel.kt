@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiRouter
 import com.example.core.ai.DiscoveredModelInfo
+import com.example.core.ai.GeminiRestAdapter
 import com.example.core.ai.ProviderConnectivityResult
 import com.example.core.security.KeystoreCryptoManager
 import com.example.core.security.SecurityCenterManager
@@ -207,13 +208,18 @@ class PrivacyAndApiViewModel(
                 AiProviderKind.CUSTOM_REST -> 50
                 AiProviderKind.LOCAL_LLM -> 900
             }
+            val normalizedEndpointPath = if (kind == AiProviderKind.GEMINI_REST && endpointPath.trim().isNotBlank()) {
+                GeminiRestAdapter.resolveGeminiEndpointPath(endpointPath.trim(), modelName.trim())
+            } else {
+                endpointPath.trim()
+            }
             val savedId = aiMemoryRepo.saveAiProvider(
                 AiProviderConfigEntity(
                     id = id,
                     name = name.trim(),
                     providerType = kind.name,
                     baseUrl = cleanBase,
-                    endpointPath = endpointPath.trim(),
+                    endpointPath = normalizedEndpointPath,
                     authMethod = authMethod.name,
                     authHeaderName = authHeaderName.trim().ifBlank { "Authorization" },
                     modelName = modelName.trim(),
@@ -251,7 +257,16 @@ class PrivacyAndApiViewModel(
         val clean = modelId.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
-            val savedId = aiMemoryRepo.saveAiProvider(provider.copy(modelName = clean))
+            val updatedPath = if (provider.providerType == AiProviderKind.GEMINI_REST.name &&
+                provider.endpointPath.trim().isNotBlank()
+            ) {
+                GeminiRestAdapter.resolveGeminiEndpointPath(provider.endpointPath, clean)
+            } else {
+                provider.endpointPath
+            }
+            val savedId = aiMemoryRepo.saveAiProvider(
+                provider.copy(modelName = clean, endpointPath = updatedPath)
+            )
             val catalog = _discoveredModelsDetailed.value[savedId]
             val verifiedNote = if (catalog != null && catalog.none { it.id == clean }) " (manual/unverified ID)" else ""
             _statusMessage.value = "${provider.name}: active model set to $clean$verifiedNote."
@@ -323,7 +338,8 @@ class PrivacyAndApiViewModel(
             val result = aiRouter.testProviderConnection(provider)
             _lastTestResult.value = provider.id to result
             _testingProviderId.value = null
-            _statusMessage.value = "${provider.name}: ${result.message}"
+            val codeTag = result.statusCode?.let { " [HTTP $it]" }.orEmpty()
+            _statusMessage.value = "${provider.name} (${provider.modelName})$codeTag: ${result.message}"
         }
     }
 

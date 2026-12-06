@@ -291,7 +291,7 @@ fun AssistantScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    PdaStatusDot(active = !state.preferences.offlineModeEnabled)
+                                    PdaStatusDot(active = !state.preferences.offlineModeEnabled || state.localAiPrimaryActive)
                                     Text(
                                         text = state.activeProviderLabel,
                                         style = MaterialTheme.typography.labelMedium,
@@ -507,6 +507,42 @@ fun AssistantScreen(
                         }
                     ) {
                         Text("Open")
+                    }
+                }
+            }
+        }
+
+        if (state.localAiNeedsSetupPrompt) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("assistant_local_setup_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Local AI needs a LiteRT-LM model (~1.52 GB) to run on-device.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = { onNavigate(PdaRoute.OfflineSystem) },
+                            modifier = Modifier.testTag("assistant_local_setup_button")
+                        ) {
+                            Text("Setup")
+                        }
+                        TextButton(
+                            onClick = viewModel::dismissLocalSetupPrompt,
+                            modifier = Modifier.testTag("assistant_local_setup_dismiss")
+                        ) {
+                            Text("Later")
+                        }
                     }
                 }
             }

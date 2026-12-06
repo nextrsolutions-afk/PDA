@@ -427,15 +427,8 @@ class GeminiRestAdapter(
             config.baseUrl.ifBlank { "https://generativelanguage.googleapis.com/v1beta" }
         ).getOrElse { throw IllegalArgumentException(it.message ?: "Invalid HTTPS base URL") }
 
-        val model = modelOverride?.takeIf { it.isNotBlank() } ?: config.modelName.ifBlank { "gemini-2.5-flash" }
-        val rawEndpoint = config.endpointPath.ifBlank { "/models/$model:streamGenerateContent?alt=sse" }
-            .replace("{{model}}", model)
-        val endpoint = if (":streamGenerateContent" in rawEndpoint && "alt=" !in rawEndpoint) {
-            val sep = if ('?' in rawEndpoint) '&' else '?'
-            "$rawEndpoint${sep}alt=sse"
-        } else {
-            rawEndpoint
-        }
+        val model = modelOverride?.takeIf { it.isNotBlank() } ?: config.modelName.ifBlank { DEFAULT_GEMINI_MODEL }
+        val endpoint = resolveGeminiEndpointPath(config.endpointPath, model)
         val rawUrl = "$validatedBase${if (endpoint.startsWith("/")) endpoint else "/$endpoint"}"
         val finalUrl = buildTargetUrl(rawUrl, config.authMethod, apiKey)
 
@@ -488,7 +481,11 @@ class GeminiRestAdapter(
         executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
-                throw IllegalStateException("Gemini REST HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
+                val safeMsg = sanitizeDiagnosticMessage(
+                    extractStructuredHttpError(resp.code, resp.message, errBody, "Gemini REST"),
+                    apiKey
+                )
+                throw ProviderHttpException(resp.code, safeMsg)
             }
             val contentType = resp.header("Content-Type").orEmpty().lowercase()
             val body = resp.body ?: throw IllegalStateException("Empty response body from Gemini REST.")
@@ -604,10 +601,12 @@ class GeminiRestAdapter(
                 sampleReply = reply.take(80)
             )
         }.getOrElse { e ->
+            val statusCode = (e as? ProviderHttpException)?.statusCode ?: extractHttpStatusCode(e.message)
             ProviderConnectivityResult(
                 success = false,
+                statusCode = statusCode,
                 latencyMs = System.currentTimeMillis() - start,
-                message = e.message ?: "Gemini REST test failed"
+                message = sanitizeDiagnosticMessage(e.message ?: "Gemini REST test failed", apiKey)
             )
         }
     }
@@ -684,6 +683,9 @@ class GeminiRestAdapter(
     }
 
     companion object {
+        const val DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+        const val FAST_LITE_GEMINI_MODEL = "gemini-3.5-flash-lite"
+        private val STALE_MODEL_PATH_REGEX = Regex("(?i)(/?models/)([^/:?]+)((?::[^/?]+)?(?:\\?.*)?)")
         private val BLOCKED_FINISH_REASONS = setOf(
             "SAFETY",
             "RECITATION",
@@ -691,7 +693,53 @@ class GeminiRestAdapter(
             "PROHIBITED_CONTENT",
             "SPII"
         )
+
+        fun resolveGeminiEndpointPath(configuredPath: String, selectedModel: String): String {
+            val cleanModel = selectedModel.trim().removePrefix("models/").ifBlank { DEFAULT_GEMINI_MODEL }
+            val trimmed = configuredPath.trim()
+            val match = if (trimmed.isNotBlank() && "{{model}}" !in trimmed) {
+                STALE_MODEL_PATH_REGEX.find(trimmed)
+            } else null
+            val substituted = when {
+                trimmed.isBlank() -> "/models/$cleanModel:streamGenerateContent?alt=sse"
+                "{{model}}" in trimmed -> trimmed.replace("{{model}}", cleanModel)
+                match != null -> trimmed.replaceRange(
+                    match.range,
+                    "${match.groupValues[1]}$cleanModel${match.groupValues[3]}"
+                )
+                else -> trimmed
+            }
+            return if (":streamGenerateContent" in substituted && "alt=" !in substituted) {
+                val sep = if ('?' in substituted) '&' else '?'
+                "$substituted${sep}alt=sse"
+            } else {
+                substituted
+            }
+        }
     }
+}
+
+internal class ProviderHttpException(
+    val statusCode: Int,
+    message: String
+) : IllegalStateException(message)
+
+internal fun extractHttpStatusCode(message: String?): Int? {
+    if (message.isNullOrBlank()) return null
+    return Regex("\\bHTTP\\s+(\\d{3})\\b", RegexOption.IGNORE_CASE)
+        .find(message)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toIntOrNull()
+}
+
+internal fun sanitizeDiagnosticMessage(message: String, secret: String?): String {
+    var clean = message.replace(Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+    val trimmedSecret = secret?.trim().orEmpty()
+    if (trimmedSecret.length >= 4) {
+        clean = clean.replace(trimmedSecret, "[REDACTED]")
+    }
+    return clean
 }
 
 class CustomRestAdapter(
@@ -1085,10 +1133,30 @@ class AnthropicClaudeAdapter(
     }
 }
 
+data class LocalGatewayStatus(
+    val ready: Boolean,
+    val reasonCode: String,
+    val reasonLabel: String,
+    val detail: String,
+    val activeModelId: String = "",
+    val activeModelName: String = ""
+)
+
 interface LocalInferenceGateway {
     suspend fun isReadyForFallback(): Boolean
     suspend fun selectedModelLabel(): String
     suspend fun installedModelsInfo(): List<DiscoveredModelInfo> = emptyList()
+    suspend fun gatewayStatus(): LocalGatewayStatus {
+        val ready = isReadyForFallback()
+        val label = selectedModelLabel()
+        return LocalGatewayStatus(
+            ready = ready,
+            reasonCode = if (ready) "READY" else "UNAVAILABLE",
+            reasonLabel = if (ready) "Ready" else "Unavailable",
+            detail = if (ready) "Local LLM ($label) ready." else "Local LLM is unavailable.",
+            activeModelName = label
+        )
+    }
     suspend fun streamGenerate(
         history: List<ChatMessageEntity>,
         userMessage: String,

@@ -267,6 +267,38 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
 
     suspend fun getAiProvidersSync(): List<AiProviderConfigEntity> = ensureDefaultAiProvider()
 
+    /**
+     * Repairs only untouched legacy gemini-2.5-flash default rows/paths cleanly in place
+     * without destroying existing user data or overwriting user-selected custom models.
+     */
+    suspend fun repairUntouchedLegacyDefaults() {
+        val existing = dao.getAiProvidersSync()
+        existing.forEach { p ->
+            val isGemini = p.providerType == AiProviderKind.GEMINI_REST.name ||
+                p.providerType == AiProviderKind.FIREBASE_GEMINI.name
+            if (isGemini && p.modelName.equals("gemini-2.5-flash", ignoreCase = true)) {
+                val trimmedPath = p.endpointPath.trim()
+                val isLegacyPath = p.providerType == AiProviderKind.FIREBASE_GEMINI.name ||
+                    trimmedPath.isBlank() ||
+                    trimmedPath == "/chat/completions" ||
+                    trimmedPath.startsWith("/models/gemini-2.5-flash", ignoreCase = true) ||
+                    trimmedPath.startsWith("models/gemini-2.5-flash", ignoreCase = true)
+                if (isLegacyPath) {
+                    dao.updateAiProvider(
+                        p.copy(
+                            modelName = "gemini-4-hydrogen",
+                            endpointPath = if (trimmedPath.isNotBlank() && p.providerType == AiProviderKind.GEMINI_REST.name) {
+                                ""
+                            } else {
+                                p.endpointPath
+                            }
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     suspend fun getAiProviderById(id: Long): AiProviderConfigEntity? = dao.getAiProviderById(id)
 
     suspend fun saveAiProvider(provider: AiProviderConfigEntity): Long {

@@ -23,11 +23,14 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Queue
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,14 +51,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.PdaAppContainer
 import com.example.core.offline.CapabilityAvailability
+import com.example.core.offline.CuratedLiteRtModelSpec
+import com.example.core.offline.LocalLlmAvailabilityReason
 import com.example.core.offline.LocalLlmRuntimeState
 import com.example.core.offline.OfflineCapabilityInspector
 import com.example.core.offline.OfflineCapabilityStatus
 import com.example.core.offline.OfflineCommandResult
+import com.example.core.offline.WifiRequiredDownloadException
 import com.example.core.security.SecurityScope
 import com.example.data.preferences.UserPreferences
 import com.example.ui.components.PdaCard
@@ -109,8 +116,42 @@ fun OfflineSystemScreen(
     var customModelName by remember { mutableStateOf("") }
     var customModelUrl by remember { mutableStateOf("") }
     var customExpectedSha by remember { mutableStateOf("") }
+    var hfTokenInput by remember { mutableStateOf("") }
+    var hasSavedHfToken by remember { mutableStateOf(container.localLlmManager.hasHuggingFaceToken()) }
+    var firstUsePromptDismissed by remember { mutableStateOf(false) }
+    var meteredPromptRequest by remember { mutableStateOf<(() -> Unit)?>(null) }
     var localTestPrompt by remember { mutableStateOf("") }
     var localTestResponse by remember { mutableStateOf<String?>(null) }
+
+    fun launchCuratedDownload(spec: CuratedLiteRtModelSpec, allowMeteredOnce: Boolean = false) {
+        scope.launch {
+            val res = container.localLlmManager.downloadCuratedModel(spec, allowMeteredOverride = allowMeteredOnce)
+            modelActionMessage = res.fold(
+                onSuccess = { "Installed & activated ${it.displayName} (${it.status})." },
+                onFailure = { err ->
+                    if (err is WifiRequiredDownloadException) {
+                        meteredPromptRequest = { launchCuratedDownload(spec, allowMeteredOnce = true) }
+                    }
+                    err.localizedMessage ?: "Download failed."
+                }
+            )
+        }
+    }
+
+    fun launchPendingResume(allowMeteredOnce: Boolean = false) {
+        scope.launch {
+            val res = container.localLlmManager.resumePendingDownload(allowMeteredOnce = allowMeteredOnce)
+            modelActionMessage = res.fold(
+                onSuccess = { "Resumed & activated ${it.displayName} (${it.status})." },
+                onFailure = { err ->
+                    if (err is WifiRequiredDownloadException) {
+                        meteredPromptRequest = { launchPendingResume(allowMeteredOnce = true) }
+                    }
+                    err.localizedMessage ?: "Resume failed."
+                }
+            )
+        }
+    }
 
     val importModelLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -305,6 +346,29 @@ fun OfflineSystemScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(deviceReport.summary, style = MaterialTheme.typography.bodySmall)
                 Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val reasonBg = if (llmSnapshot.availabilityReason == LocalLlmAvailabilityReason.READY) {
+                        LocalPdaColors.current.successContainer
+                    } else {
+                        LocalPdaColors.current.warningContainer
+                    }
+                    val reasonFg = if (llmSnapshot.availabilityReason == LocalLlmAvailabilityReason.READY) {
+                        LocalPdaColors.current.success
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    PdaStatusChip(
+                        label = llmSnapshot.availabilityReason.label,
+                        containerColor = reasonBg,
+                        contentColor = reasonFg,
+                        modifier = Modifier.testTag("local_llm_availability_reason_chip")
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = llmSnapshot.statusDetail,
                     style = MaterialTheme.typography.labelMedium,
@@ -312,7 +376,7 @@ fun OfflineSystemScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Supported format: .litertlm only (.gguf is NOT supported by LiteRT-LM). Models load on demand when Local AI is ON and release RAM when turned OFF or unloaded. Zero background LLM inference.",
+                    text = "Supported format: .litertlm only (.gguf is NOT supported by LiteRT-LM). When Local AI is ON and a verified model is active, ordinary chat runs locally first and falls back to Gemini only when permitted.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -321,18 +385,30 @@ fun OfflineSystemScreen(
                 PdaSwitchRow(
                     title = "Local AI Enabled",
                     subtitle = if (prefs.localAiEnabled) {
-                        "ON — Selected .litertlm model loads lazily only when needed as final fallback or offline chat"
+                        "ON — Primary local chat when verified .litertlm model is ready; loads lazily on demand"
                     } else {
                         "OFF — Stops active generation and releases loaded model RAM"
                     },
                     checked = prefs.localAiEnabled,
                     onCheckedChange = { enabled ->
+                        firstUsePromptDismissed = false
                         scope.launch {
                             container.localLlmManager.setLocalAiEnabled(enabled)
                             modelActionMessage = if (enabled) "Local AI enabled (on-demand load)." else "Local AI disabled and RAM released."
                         }
                     },
                     switchTestTag = "local_ai_toggle_switch"
+                )
+                PdaSwitchRow(
+                    title = "Download on Wi-Fi Only",
+                    subtitle = "Protects mobile data when downloading 1.5 GB+ .litertlm bundles; metered downloads prompt before continuing",
+                    checked = prefs.localAiWifiOnlyDownload,
+                    onCheckedChange = { wifiOnly ->
+                        scope.launch {
+                            container.localLlmManager.setLocalAiWifiOnlyDownload(wifiOnly)
+                        }
+                    },
+                    switchTestTag = "local_ai_wifi_only_switch"
                 )
                 PdaSwitchRow(
                     title = "Allow Unverified Local Models",
@@ -351,34 +427,147 @@ fun OfflineSystemScreen(
                     switchTestTag = "local_ai_allow_unverified_switch"
                 )
 
-                if (llmSnapshot.runtimeState == LocalLlmRuntimeState.DOWNLOADING) {
+                val recommendedSpec = container.localLlmManager.curatedModels.firstOrNull()
+                if (llmSnapshot.needsFirstUseSetup &&
+                    !firstUsePromptDismissed &&
+                    recommendedSpec != null &&
+                    llmSnapshot.runtimeState != LocalLlmRuntimeState.DOWNLOADING &&
+                    llmSnapshot.pendingDownload == null
+                ) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { (llmSnapshot.downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    PdaCard(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.testTag("local_llm_first_use_setup_card")
                     ) {
                         Text(
-                            text = llmSnapshot.downloadState.statusMessage,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
+                            "Local AI Model Setup Required",
+                            style = MaterialTheme.typography.titleSmall
                         )
-                        TextButton(
-                            onClick = {
-                                container.localLlmManager.cancelActiveDownload()
-                                modelActionMessage = "Download paused — partial file kept for resume."
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("cancel_local_model_download_button")
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "${recommendedSpec.displayName} requires ${recommendedSpec.approximateSizeMb} MB download " +
+                                "(${recommendedSpec.minStorageMb} MB free storage recommended; detected ${deviceReport.availableStorageMb} MB free). Nothing downloads automatically without confirmation.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Cancel")
+                            PdaPrimaryButton(
+                                label = "Download & Activate (${recommendedSpec.approximateSizeMb} MB)",
+                                icon = Icons.Rounded.CloudDownload,
+                                onClick = { launchCuratedDownload(recommendedSpec) },
+                                modifier = Modifier.testTag("first_use_confirm_download_button")
+                            )
+                            TextButton(
+                                onClick = { firstUsePromptDismissed = true },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text("Later")
+                            }
+                        }
+                    }
+                }
+
+                if (llmSnapshot.runtimeState == LocalLlmRuntimeState.DOWNLOADING) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    PdaCard(containerColor = MaterialTheme.colorScheme.surface) {
+                        val dl = llmSnapshot.downloadState
+                        val mbDone = dl.bytesDownloaded / (1024L * 1024L)
+                        val mbTotal = if (dl.totalBytes > 0L) dl.totalBytes / (1024L * 1024L) else 0L
+                        Text(
+                            text = if (mbTotal > 0L) {
+                                "${dl.displayName.ifBlank { "Downloading model" }} • ${dl.progressPercent}% ($mbDone / $mbTotal MB)"
+                            } else {
+                                "${dl.displayName.ifBlank { "Downloading model" }} • $mbDone MB"
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { (dl.progressPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = dl.statusMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    container.localLlmManager.pauseActiveDownload()
+                                    modelActionMessage = "Download paused — partial file kept for resume."
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pause_local_model_download_button")
+                            ) {
+                                Icon(Icons.Rounded.Pause, contentDescription = null)
+                                Text(" Pause")
+                            }
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        container.localLlmManager.cancelAndDeleteDownload()
+                                        modelActionMessage = "Download cancelled and partial file deleted."
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("cancel_local_model_download_button")
+                            ) {
+                                Text("Cancel & Delete")
+                            }
+                        }
+                    }
+                } else if (llmSnapshot.pendingDownload != null) {
+                    val pending = llmSnapshot.pendingDownload!!
+                    val dl = llmSnapshot.downloadState
+                    val savedMb = dl.bytesDownloaded / (1024L * 1024L)
+                    val totalMb = if (dl.totalBytes > 0L) dl.totalBytes / (1024L * 1024L) else 0L
+                    Spacer(modifier = Modifier.height(8.dp))
+                    PdaCard(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.testTag("pending_local_download_card")
+                    ) {
+                        Text(
+                            text = "Incomplete Download: ${pending.displayName}",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = if (totalMb > 0L) {
+                                "Saved $savedMb MB of $totalMb MB (${dl.progressPercent}%) • ${dl.statusMessage}"
+                            } else {
+                                "Saved $savedMb MB • ${dl.statusMessage}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PdaPrimaryButton(
+                                label = if (pending.lastError.isNotBlank()) "Retry / Resume" else "Resume",
+                                icon = Icons.Rounded.Refresh,
+                                onClick = { launchPendingResume(allowMeteredOnce = false) },
+                                modifier = Modifier.testTag("resume_pending_download_button")
+                            )
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        container.localLlmManager.cancelAndDeleteDownload()
+                                        modelActionMessage = "Partial download deleted."
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("delete_pending_download_button")
+                            ) {
+                                Text("Delete Partial")
+                            }
                         }
                     }
                 }
@@ -553,23 +742,10 @@ fun OfflineSystemScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PdaSecondaryButton(
-                                label = if (partialBytes > 0L) "Resume (${partialBytes / (1024 * 1024)} MB)" else "Download Model",
+                                label = if (partialBytes > 0L) "Resume (${partialBytes / (1024 * 1024)} MB)" else "Download & Activate",
                                 icon = Icons.Rounded.CloudDownload,
                                 enabled = llmSnapshot.runtimeState != LocalLlmRuntimeState.DOWNLOADING,
-                                onClick = {
-                                    scope.launch {
-                                        val res = container.localLlmManager.downloadModelManually(
-                                            modelId = spec.id,
-                                            displayName = spec.displayName,
-                                            url = spec.downloadUrl,
-                                            expectedSha256 = spec.expectedSha256
-                                        )
-                                        modelActionMessage = res.fold(
-                                            onSuccess = { "Installed ${it.displayName} (${it.status})." },
-                                            onFailure = { it.localizedMessage ?: "Download failed." }
-                                        )
-                                    }
-                                },
+                                onClick = { launchCuratedDownload(spec) },
                                 modifier = Modifier.testTag("download_${spec.id}_button")
                             )
                             TextButton(
@@ -585,7 +761,7 @@ fun OfflineSystemScreen(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("Custom .litertlm URL & Optional SHA-256", style = MaterialTheme.typography.titleSmall)
+                Text("Custom .litertlm URL & Optional SHA-256 / HF Token", style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
                     value = customModelName,
@@ -610,24 +786,61 @@ fun OfflineSystemScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = hfTokenInput,
+                        onValueChange = { hfTokenInput = it },
+                        label = { Text(if (hasSavedHfToken) "HF Token (saved in Keystore)" else "Optional HF Token (for gated URLs)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val saved = container.localLlmManager.saveHuggingFaceToken(hfTokenInput)
+                            hasSavedHfToken = container.localLlmManager.hasHuggingFaceToken()
+                            hfTokenInput = ""
+                            modelActionMessage = if (saved) {
+                                if (hasSavedHfToken) "Hugging Face token saved securely in Keystore." else "Hugging Face token cleared."
+                            } else "Could not update token."
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(if (hfTokenInput.isBlank() && hasSavedHfToken) "Clear" else "Save")
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 PdaSecondaryButton(
                     label = "Download Custom .litertlm",
                     enabled = customModelUrl.isNotBlank() && llmSnapshot.runtimeState != LocalLlmRuntimeState.DOWNLOADING,
                     onClick = {
-                        scope.launch {
-                            val name = customModelName.trim().ifBlank { "Custom LiteRT-LM" }
-                            val res = container.localLlmManager.downloadModelManually(
-                                modelId = "custom_${System.currentTimeMillis()}",
-                                displayName = name,
-                                url = customModelUrl.trim(),
-                                expectedSha256 = customExpectedSha.trim()
-                            )
-                            modelActionMessage = res.fold(
-                                onSuccess = { "Installed ${it.displayName}." },
-                                onFailure = { it.localizedMessage ?: "Custom download failed." }
-                            )
+                        fun launchCustom(allowMeteredOnce: Boolean) {
+                            scope.launch {
+                                val name = customModelName.trim().ifBlank { "Custom LiteRT-LM" }
+                                val res = container.localLlmManager.downloadModelManually(
+                                    modelId = "custom_${System.currentTimeMillis()}",
+                                    displayName = name,
+                                    url = customModelUrl.trim(),
+                                    expectedSha256 = customExpectedSha.trim(),
+                                    allowMeteredOverride = allowMeteredOnce
+                                )
+                                modelActionMessage = res.fold(
+                                    onSuccess = { "Installed ${it.displayName}." },
+                                    onFailure = { err ->
+                                        if (err is WifiRequiredDownloadException) {
+                                            meteredPromptRequest = { launchCustom(true) }
+                                        }
+                                        err.localizedMessage ?: "Custom download failed."
+                                    }
+                                )
+                            }
                         }
+                        launchCustom(false)
                     }
                 )
 
@@ -835,5 +1048,37 @@ fun OfflineSystemScreen(
                 }
             }
         }
+    }
+
+    if (meteredPromptRequest != null) {
+        AlertDialog(
+            onDismissRequest = { meteredPromptRequest = null },
+            title = { Text("Download Over Cellular Data?") },
+            text = {
+                Text(
+                    "Wi-Fi-only download is enabled and your current network is metered. " +
+                        "This model download uses ~1.5 GB. Wait for Wi-Fi (partial progress is saved) or proceed once over cellular?"
+                )
+            },
+            confirmButton = {
+                PdaPrimaryButton(
+                    label = "Use Cellular Once",
+                    onClick = {
+                        val action = meteredPromptRequest
+                        meteredPromptRequest = null
+                        action?.invoke()
+                    },
+                    modifier = Modifier.testTag("confirm_metered_download_button")
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { meteredPromptRequest = null },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text("Wait for Wi-Fi")
+                }
+            }
+        )
     }
 }

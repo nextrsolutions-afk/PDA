@@ -139,7 +139,7 @@ fun ApiManagementScreen(
                                     endpointPath = "",
                                     authMethod = AiAuthMethod.API_KEY_HEADER.name,
                                     authHeaderName = "x-goog-api-key",
-                                    modelName = "gemini-2.5-flash",
+                                    modelName = "gemini-4-hydrogen",
                                     responseJsonPath = "candidates[0].content.parts[0].text"
                                 )
                                 showEditor = true
@@ -193,7 +193,7 @@ fun ApiManagementScreen(
                                     endpointPath = "",
                                     authMethod = AiAuthMethod.NONE.name,
                                     authHeaderName = "",
-                                    modelName = "gemma3-1b-it-int4",
+                                    modelName = "qwen2_5_1_5b_litertlm",
                                     responseJsonPath = ""
                                 )
                                 showEditor = true
@@ -352,8 +352,14 @@ fun ApiManagementScreen(
                                     )
                                 }
                             }
+                            val backendChannel = when (kind) {
+                                AiProviderKind.FIREBASE_GEMINI -> "Firebase AI Logic (App Check)"
+                                AiProviderKind.GEMINI_REST -> "Google Gemini REST API (API Key)"
+                                AiProviderKind.LOCAL_LLM -> "On-Device LiteRT-LM"
+                                else -> kind.label
+                            }
                             Text(
-                                text = "${kind.label} • ${provider.modelName}",
+                                text = "$backendChannel • Model: ${provider.modelName}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -365,12 +371,14 @@ fun ApiManagementScreen(
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
+                    val latestResultForProvider = state.lastTestResult?.takeIf { it.first == provider.id }?.second
+                    val httpCodeNote = latestResultForProvider?.statusCode?.let { " (HTTP $it)" }.orEmpty()
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PdaStatusChip(
-                            label = provider.lastTestStatus,
+                            label = "${provider.lastTestStatus}$httpCodeNote",
                             containerColor = when (provider.lastTestStatus) {
                                 "OK" -> LocalPdaColors.current.successContainer
                                 "ERROR" -> MaterialTheme.colorScheme.errorContainer
@@ -383,7 +391,7 @@ fun ApiManagementScreen(
                             }
                         )
                         Text(
-                            text = "Key: $maskedKey • $limitText" +
+                            text = "${if (kind == AiProviderKind.FIREBASE_GEMINI) "Auth: App Check" else "Key: $maskedKey"} • $limitText" +
                                 (if (provider.lastLatencyMs > 0) " • ${provider.lastLatencyMs}ms" else "") +
                                 (if (provider.errorCount > 0) " • ${provider.errorCount} err" else ""),
                             style = MaterialTheme.typography.labelSmall,
@@ -397,6 +405,26 @@ fun ApiManagementScreen(
                             color = if (provider.lastErrorMessage.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp)
                         )
+                    }
+                    if (detailedCatalog.isEmpty() &&
+                        (kind == AiProviderKind.GEMINI_REST || kind == AiProviderKind.FIREBASE_GEMINI)
+                    ) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite").forEach { quickModel ->
+                                FilterChip(
+                                    selected = provider.modelName == quickModel,
+                                    onClick = { viewModel.selectProviderModel(provider, quickModel) },
+                                    label = { Text(quickModel) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("quick_model_chip_${provider.id}_$quickModel")
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(PdaSpacing.xs))
