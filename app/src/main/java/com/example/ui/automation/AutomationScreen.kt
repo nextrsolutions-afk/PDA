@@ -139,6 +139,7 @@ fun AutomationScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<AutomationRuleEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<AutomationRuleEntity?>(null) }
+    var runTarget by remember { mutableStateOf<AutomationRuleEntity?>(null) }
 
     val filteredRules = remember(state.rules, ruleFilter, state.emergencyShutdown) {
         when (ruleFilter) {
@@ -407,7 +408,7 @@ fun AutomationScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { viewModel.runNow(rule) },
+                                    onClick = { runTarget = rule },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -527,6 +528,20 @@ fun AutomationScreen(
                 )
                 showEditor = false
             }
+        )
+    }
+
+    runTarget?.let { target ->
+        PdaConfirmDialog(
+            title = "Run Automation Now?",
+            message = "Run \"${target.name}\" immediately? This will execute its configured action now.\n\nAction: ${target.actionType}\nDetails: ${target.actionPayload.ifBlank { "No additional details" }}",
+            confirmLabel = "Run Now",
+            isDestructive = false,
+            onConfirm = {
+                viewModel.runNow(target)
+                runTarget = null
+            },
+            onDismiss = { runTarget = null }
         )
     }
 
