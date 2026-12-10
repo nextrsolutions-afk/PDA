@@ -500,6 +500,43 @@ class AgentToolRegistry(
                 val slug = DynamicPageSchemaEngine.generateSlug(proposal.params["title"].orEmpty())
                 aiMemoryRepo.getDynamicPageBySlug(slug) != null
             }
+            "start_focus_mode" -> {
+                val repo = preferencesRepo ?: return ToolExecutionResult(
+                    false,
+                    "Focus Mode verification unavailable: preferences repository is not configured.",
+                    verified = false
+                )
+                val title = proposal.params["title"].orEmpty().ifBlank { "Deep Focus" }
+                val durationMinutes = proposal.params["durationMinutes"]?.toIntOrNull()?.coerceIn(5, 480) ?: 30
+                val allowedActivities = proposal.params["allowedActivities"].orEmpty()
+                    .ifBlank { "Tasks, Notes, Offline Assistant" }
+                val prefs = repo.preferencesFlow.first()
+                val expectedRemaining = TimeUnit.MINUTES.toMillis(durationMinutes.toLong())
+                prefs.focusModeActive &&
+                    prefs.focusModeTitle == title &&
+                    prefs.focusModeAllowedActivities == allowedActivities &&
+                    kotlin.math.abs(
+                        (prefs.focusModeEndMillis - System.currentTimeMillis()) - expectedRemaining
+                    ) < TimeUnit.MINUTES.toMillis(2)
+            }
+            "stop_focus_mode" -> {
+                val repo = preferencesRepo ?: return ToolExecutionResult(
+                    false,
+                    "Focus Mode verification unavailable: preferences repository is not configured.",
+                    verified = false
+                )
+                val prefs = repo.preferencesFlow.first()
+                !prefs.focusModeActive && prefs.focusModeEndMillis == 0L
+            }
+            "set_offline_mode" -> {
+                val repo = preferencesRepo ?: return ToolExecutionResult(
+                    false,
+                    "Offline Mode verification unavailable: preferences repository is not configured.",
+                    verified = false
+                )
+                val expectedEnabled = proposal.params["enabled"]?.toBooleanStrictOrNull() ?: true
+                repo.preferencesFlow.first().offlineModeEnabled == expectedEnabled
+            }
             "update_setting" -> verifySettingReadback(proposal.params)
             else -> null
         }
