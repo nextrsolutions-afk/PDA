@@ -468,6 +468,22 @@ class AgentToolRegistry(
                         it.dateEpochDay == LocalDate.now().toEpochDay()
                 }
             }
+            "queue_message" -> {
+                val queueId = Regex("""\[queueId=(\\d+)]""")
+                    .find(initial.message)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                val channel = runCatching {
+                    QueuedMessageChannel.valueOf(proposal.params["channel"].orEmpty().uppercase())
+                }.getOrDefault(QueuedMessageChannel.SMS)
+                val recipient = proposal.params["recipient"].orEmpty().trim()
+                val subject = proposal.params["subject"].orEmpty()
+                val body = proposal.params["body"].orEmpty().trim()
+                val saved = queueId?.let { aiMemoryRepo.getQueuedMessageById(it) }
+                saved != null &&
+                    saved.channel == channel.name &&
+                    saved.recipient == recipient &&
+                    saved.subject == subject.trim() &&
+                    saved.body == body
+            }
             "create_note" -> {
                 val title = proposal.params["title"].orEmpty().trim().ifBlank { "PDA Note" }
                 productivityRepo.notes.first().any { it.title.equals(title, ignoreCase = true) }
@@ -801,7 +817,7 @@ class AgentToolRegistry(
         )
         return ToolExecutionResult(
             true,
-            "Queued ${channel.label} to \"$recipient\" (status: ${saved.status})."
+            "Queued ${channel.label} to \"$recipient\" (status: ${saved.status}) [queueId=${saved.id}]."
         )
     }
 
