@@ -70,6 +70,45 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private fun automationTriggerLabel(value: String): String =
+    runCatching { AutomationTriggerType.valueOf(value).label }
+        .getOrDefault(value.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() })
+
+private fun automationConditionLabel(value: String): String =
+    runCatching { AutomationConditionType.valueOf(value).label }
+        .getOrDefault(value.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() })
+
+private fun automationActionLabel(value: String): String =
+    runCatching { AutomationActionType.valueOf(value).label }
+        .getOrDefault(value.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() })
+
+private fun automationStatusLabel(value: String): String =
+    value.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+
+private fun automationScheduleSummary(
+    triggerValue: String,
+    hour: Int,
+    minute: Int,
+    dayOfWeek: Int,
+    dayOfMonth: Int
+): String {
+    val trigger = runCatching { AutomationTriggerType.valueOf(triggerValue) }.getOrNull()
+    val time = "%02d:%02d".format(hour, minute)
+    return when (trigger) {
+        AutomationTriggerType.MANUAL -> "Manual only"
+        AutomationTriggerType.APP_EVENT -> "On app check"
+        AutomationTriggerType.WEEKLY -> {
+            val day = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+                .getOrNull(dayOfWeek - 1) ?: "Selected weekday"
+            "Weekly · $day · $time"
+        }
+        AutomationTriggerType.MONTHLY -> "Monthly · Day $dayOfMonth · $time"
+        AutomationTriggerType.ONE_TIME -> "One-time · $time"
+        AutomationTriggerType.DAILY -> "Daily · $time"
+        null -> "$triggerValue · $time"
+    }
+}
+
 private enum class AutomationSectionTab(val label: String) {
     RULES("Rules"),
     HISTORY("History")
@@ -270,9 +309,7 @@ fun AutomationScreen(
                         PdaCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)) {
                             Text("Draft: ${draft.name}", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "${draft.triggerType} (%02d:%02d) → ${draft.conditionType} → ${draft.actionType}".format(
-                                    draft.hourOfDay, draft.minuteOfDay
-                                ),
+                                text = "${automationScheduleSummary(draft.triggerType, draft.hourOfDay, draft.minuteOfDay, draft.dayOfWeek, draft.dayOfMonth)} → ${automationConditionLabel(draft.conditionType)} → ${automationActionLabel(draft.actionType)}",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -359,7 +396,7 @@ fun AutomationScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(rule.name, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        text = "${rule.triggerType} (%02d:%02d)".format(rule.hourOfDay, rule.minuteOfDay),
+                                        text = automationScheduleSummary(rule.triggerType, rule.hourOfDay, rule.minuteOfDay, rule.dayOfWeek, rule.dayOfMonth),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -377,18 +414,18 @@ fun AutomationScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 PdaStatusChip(
-                                    label = rule.conditionType,
+                                    label = automationConditionLabel(rule.conditionType),
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 PdaStatusChip(
-                                    label = rule.actionType,
+                                    label = automationActionLabel(rule.actionType),
                                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 if (rule.lastRunStatus != "NEVER") {
                                     PdaStatusChip(
-                                        label = rule.lastRunStatus,
+                                        label = automationStatusLabel(rule.lastRunStatus),
                                         containerColor = when (rule.lastRunStatus) {
                                             "SUCCESS" -> LocalPdaColors.current.successContainer
                                             "FAILED" -> MaterialTheme.colorScheme.errorContainer
@@ -476,7 +513,7 @@ fun AutomationScreen(
                                     Text("$ts • ${log.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 PdaStatusChip(
-                                    label = log.status,
+                                    label = automationStatusLabel(log.status),
                                     containerColor = when (log.status) {
                                         "SUCCESS" -> LocalPdaColors.current.successContainer
                                         "FAILED" -> MaterialTheme.colorScheme.errorContainer
