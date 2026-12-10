@@ -469,7 +469,7 @@ class AgentToolRegistry(
                 }
             }
             "queue_message" -> {
-                val queueId = Regex("""\[queueId=(\\d+)]""")
+                val queueId = Regex("""\[queueId=(\d+)]""")
                     .find(initial.message)?.groupValues?.getOrNull(1)?.toLongOrNull()
                 val channel = runCatching {
                     QueuedMessageChannel.valueOf(proposal.params["channel"].orEmpty().uppercase())
