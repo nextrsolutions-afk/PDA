@@ -582,6 +582,13 @@ private fun AutomationRuleEditorDialog(
     var hour by remember(initial) { mutableStateOf((initial?.hourOfDay ?: 8).toString()) }
     var minute by remember(initial) { mutableStateOf((initial?.minuteOfDay ?: 0).toString()) }
     var useExact by remember(initial) { mutableStateOf(initial?.useExactAlarmIfPermitted ?: false) }
+    val showTimeFields = triggerType != AutomationTriggerType.MANUAL &&
+        triggerType != AutomationTriggerType.APP_EVENT
+    val hourValue = hour.toIntOrNull()
+    val minuteValue = minute.toIntOrNull()
+    val isHourValid = hourValue != null && hourValue in 0..23
+    val isMinuteValid = minuteValue != null && minuteValue in 0..59
+    val isScheduleValid = !showTimeFields || (isHourValid && isMinuteValid)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -599,10 +606,26 @@ private fun AutomationRuleEditorDialog(
                         FilterChip(selected = triggerType == t, onClick = { triggerType = t }, label = { Text(t.label) })
                     }
                 }
-                if (triggerType != AutomationTriggerType.MANUAL && triggerType != AutomationTriggerType.APP_EVENT) {
+                if (showTimeFields) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(value = hour, onValueChange = { hour = it }, label = { Text("Hour (0-23)") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = minute, onValueChange = { minute = it }, label = { Text("Minute (0-59)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = hour,
+                            onValueChange = { hour = it.filter(Char::isDigit).take(2) },
+                            label = { Text("Hour (0-23)") },
+                            supportingText = { if (!isHourValid) Text("Enter 0–23") },
+                            isError = !isHourValid,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = minute,
+                            onValueChange = { minute = it.filter(Char::isDigit).take(2) },
+                            label = { Text("Minute (0-59)") },
+                            supportingText = { if (!isMinuteValid) Text("Enter 0–59") },
+                            isError = !isMinuteValid,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 Text("Condition", style = MaterialTheme.typography.labelLarge)
@@ -640,8 +663,8 @@ private fun AutomationRuleEditorDialog(
                             name = title,
                             description = description,
                             triggerType = triggerType.name,
-                            hourOfDay = hour.toIntOrNull()?.coerceIn(0, 23) ?: 8,
-                            minuteOfDay = minute.toIntOrNull()?.coerceIn(0, 59) ?: 0,
+                            hourOfDay = hourValue ?: 8,
+                            minuteOfDay = minuteValue ?: 0,
                             conditionType = conditionType.name,
                             actionType = actionType.name,
                             actionPayload = actionPayload,
@@ -650,7 +673,7 @@ private fun AutomationRuleEditorDialog(
                         )
                     )
                 },
-                enabled = title.isNotBlank()
+                enabled = title.isNotBlank() && isScheduleValid
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
