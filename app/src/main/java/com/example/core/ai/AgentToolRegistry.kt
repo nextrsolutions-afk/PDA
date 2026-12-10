@@ -419,10 +419,70 @@ class AgentToolRegistry(
         proposal: ToolProposal,
         initial: ToolExecutionResult
     ): ToolExecutionResult {
-        val verified = when (proposal.tool) {
+        val verified: Boolean? = when (proposal.tool) {
             "create_task" -> {
                 val title = proposal.params["title"].orEmpty().trim()
                 productivityRepo.tasks.first().any { it.title.equals(title, ignoreCase = true) }
+            }
+            "complete_task" -> {
+                val query = proposal.params["taskTitleQuery"].orEmpty().trim()
+                query.isNotEmpty() && productivityRepo.tasks.first().any {
+                    it.isCompleted && it.title.contains(query, ignoreCase = true)
+                }
+            }
+            "create_reminder" -> {
+                val title = proposal.params["title"].orEmpty().trim()
+                val notes = proposal.params["notes"].orEmpty()
+                val minutes = (proposal.params["minutesFromNow"]?.toLongOrNull() ?: 30L).coerceIn(1L, 525600L)
+                val expectedTrigger = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes)
+                title.isNotEmpty() && productivityRepo.reminders.first().any {
+                    it.title == title &&
+                        it.notes == notes &&
+                        kotlin.math.abs(it.triggerAtMillis - expectedTrigger) < TimeUnit.MINUTES.toMillis(2)
+                }
+            }
+            "schedule_event" -> {
+                val title = proposal.params["title"].orEmpty().trim()
+                val daysOffset = proposal.params["daysFromToday"]?.toLongOrNull()?.coerceIn(0L, 365L) ?: 0L
+                val hour = proposal.params["startHour"]?.toIntOrNull()?.coerceIn(0, 23) ?: 9
+                val minute = proposal.params["startMinute"]?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+                val duration = proposal.params["durationMinutes"]?.toIntOrNull()?.coerceIn(15, 480) ?: 60
+                val expectedDate = LocalDate.now().plusDays(daysOffset).toEpochDay()
+                title.isNotEmpty() && productivityRepo.plannerEvents.first().any {
+                    it.title == title &&
+                        it.dateEpochDay == expectedDate &&
+                        it.startMinuteOfDay == hour * 60 + minute &&
+                        it.durationMinutes == duration
+                }
+            }
+            "log_expense_pkr", "log_income_pkr" -> {
+                val type = if (proposal.tool == "log_income_pkr") TransactionType.INCOME.name else TransactionType.EXPENSE.name
+                val title = proposal.params["title"].orEmpty().trim().ifBlank { type }
+                val amount = proposal.params["amountPkr"]?.toDoubleOrNull() ?: 0.0
+                val category = proposal.params["category"].orEmpty().ifBlank { "Other" }
+                amount > 0.0 && lifeModulesRepo.transactions.first().any {
+                    it.type == type &&
+                        it.title == title &&
+                        it.amountPkr == amount &&
+                        it.category == category &&
+                        it.dateEpochDay == LocalDate.now().toEpochDay()
+                }
+            }
+            "queue_message" -> {
+                val queueId = Regex("""\[queueId=(\d+)]""")
+                    .find(initial.message)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                val channel = runCatching {
+                    QueuedMessageChannel.valueOf(proposal.params["channel"].orEmpty().uppercase())
+                }.getOrDefault(QueuedMessageChannel.SMS)
+                val recipient = proposal.params["recipient"].orEmpty().trim()
+                val subject = proposal.params["subject"].orEmpty()
+                val body = proposal.params["body"].orEmpty().trim()
+                val saved = queueId?.let { aiMemoryRepo.getQueuedMessageById(it) }
+                saved != null &&
+                    saved.channel == channel.name &&
+                    saved.recipient == recipient &&
+                    saved.subject == subject.trim() &&
+                    saved.body == body
             }
             "create_note" -> {
                 val title = proposal.params["title"].orEmpty().trim().ifBlank { "PDA Note" }
@@ -440,16 +500,56 @@ class AgentToolRegistry(
                 val slug = DynamicPageSchemaEngine.generateSlug(proposal.params["title"].orEmpty())
                 aiMemoryRepo.getDynamicPageBySlug(slug) != null
             }
+            "start_focus_mode" -> {
+                val repo = preferencesRepo ?: return ToolExecutionResult(
+                    false,
+                    "Focus Mode verification unavailable: preferences repository is not configured.",
+                    verified = false
+                )
+                val title = proposal.params["title"].orEmpty().ifBlank { "Deep Focus" }
+                val durationMinutes = proposal.params["durationMinutes"]?.toIntOrNull()?.coerceIn(5, 480) ?: 30
+                val allowedActivities = proposal.params["allowedActivities"].orEmpty()
+                    .ifBlank { "Tasks, Notes, Offline Assistant" }
+                val prefs = repo.preferencesFlow.first()
+                val expectedRemaining = TimeUnit.MINUTES.toMillis(durationMinutes.toLong())
+                prefs.focusModeActive &&
+                    prefs.focusModeTitle == title &&
+                    prefs.focusModeAllowedActivities == allowedActivities &&
+                    kotlin.math.abs(
+                        (prefs.focusModeEndMillis - System.currentTimeMillis()) - expectedRemaining
+                    ) < TimeUnit.MINUTES.toMillis(2)
+            }
+            "stop_focus_mode" -> {
+                val repo = preferencesRepo ?: return ToolExecutionResult(
+                    false,
+                    "Focus Mode verification unavailable: preferences repository is not configured.",
+                    verified = false
+                )
+                val prefs = repo.preferencesFlow.first()
+                !prefs.focusModeActive && prefs.focusModeEndMillis == 0L
+            }
+            "set_offline_mode" -> {
+                val repo = preferencesRepo ?: return ToolExecutionResult(
+                    false,
+                    "Offline Mode verification unavailable: preferences repository is not configured.",
+                    verified = false
+                )
+                val expectedEnabled = proposal.params["enabled"]?.toBooleanStrictOrNull() ?: true
+                repo.preferencesFlow.first().offlineModeEnabled == expectedEnabled
+            }
             "update_setting" -> verifySettingReadback(proposal.params)
-            else -> true
+            else -> null
         }
-        return if (verified) {
-            initial.copy(verified = true)
-        } else {
-            ToolExecutionResult(
+        return when (verified) {
+            true -> initial.copy(verified = true)
+            false -> ToolExecutionResult(
                 success = false,
-                message = "Verification check did not find saved record for ${proposal.tool}.",
+                message = "Verification check did not find the expected saved state for ${proposal.tool}.",
                 verified = false
+            )
+            null -> initial.copy(
+                verified = false,
+                message = "${initial.message} Execution completed, but PDA has no independent read-back verifier for this action."
             )
         }
     }
@@ -754,7 +854,7 @@ class AgentToolRegistry(
         )
         return ToolExecutionResult(
             true,
-            "Queued ${channel.label} to \"$recipient\" (status: ${saved.status})."
+            "Queued ${channel.label} to \"$recipient\" (status: ${saved.status}) [queueId=${saved.id}]."
         )
     }
 
@@ -991,7 +1091,7 @@ class AgentToolRegistry(
                 val expected = resolveProviderByQuery(value) ?: return false
                 aiMemoryRepo.getAiProvidersSync().firstOrNull { it.isDefault }?.id == expected.id
             }
-            else -> true
+            else -> false
         }
     }
 

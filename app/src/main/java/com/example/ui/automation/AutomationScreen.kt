@@ -70,6 +70,45 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private fun automationTriggerLabel(value: String): String =
+    runCatching { AutomationTriggerType.valueOf(value).label }
+        .getOrDefault(value.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() })
+
+private fun automationConditionLabel(value: String): String =
+    runCatching { AutomationConditionType.valueOf(value).label }
+        .getOrDefault(value.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() })
+
+private fun automationActionLabel(value: String): String =
+    runCatching { AutomationActionType.valueOf(value).label }
+        .getOrDefault(value.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() })
+
+private fun automationStatusLabel(value: String): String =
+    value.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+
+private fun automationScheduleSummary(
+    triggerValue: String,
+    hour: Int,
+    minute: Int,
+    dayOfWeek: Int,
+    dayOfMonth: Int
+): String {
+    val trigger = runCatching { AutomationTriggerType.valueOf(triggerValue) }.getOrNull()
+    val time = "%02d:%02d".format(hour, minute)
+    return when (trigger) {
+        AutomationTriggerType.MANUAL -> "Manual only"
+        AutomationTriggerType.APP_EVENT -> "On app check"
+        AutomationTriggerType.WEEKLY -> {
+            val day = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+                .getOrNull(dayOfWeek - 1) ?: "Selected weekday"
+            "Weekly · $day · $time"
+        }
+        AutomationTriggerType.MONTHLY -> "Monthly · Day $dayOfMonth · $time"
+        AutomationTriggerType.ONE_TIME -> "One-time · $time"
+        AutomationTriggerType.DAILY -> "Daily · $time"
+        null -> "$triggerValue · $time"
+    }
+}
+
 private enum class AutomationSectionTab(val label: String) {
     RULES("Rules"),
     HISTORY("History")
@@ -139,6 +178,7 @@ fun AutomationScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<AutomationRuleEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<AutomationRuleEntity?>(null) }
+    var runTarget by remember { mutableStateOf<AutomationRuleEntity?>(null) }
 
     val filteredRules = remember(state.rules, ruleFilter, state.emergencyShutdown) {
         when (ruleFilter) {
@@ -269,9 +309,7 @@ fun AutomationScreen(
                         PdaCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)) {
                             Text("Draft: ${draft.name}", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "${draft.triggerType} (%02d:%02d) → ${draft.conditionType} → ${draft.actionType}".format(
-                                    draft.hourOfDay, draft.minuteOfDay
-                                ),
+                                text = "${automationScheduleSummary(draft.triggerType, draft.hourOfDay, draft.minuteOfDay, draft.dayOfWeek, draft.dayOfMonth)} → ${automationConditionLabel(draft.conditionType)} → ${automationActionLabel(draft.actionType)}",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -358,7 +396,7 @@ fun AutomationScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(rule.name, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        text = "${rule.triggerType} (%02d:%02d)".format(rule.hourOfDay, rule.minuteOfDay),
+                                        text = automationScheduleSummary(rule.triggerType, rule.hourOfDay, rule.minuteOfDay, rule.dayOfWeek, rule.dayOfMonth),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -376,18 +414,18 @@ fun AutomationScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 PdaStatusChip(
-                                    label = rule.conditionType,
+                                    label = automationConditionLabel(rule.conditionType),
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 PdaStatusChip(
-                                    label = rule.actionType,
+                                    label = automationActionLabel(rule.actionType),
                                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 if (rule.lastRunStatus != "NEVER") {
                                     PdaStatusChip(
-                                        label = rule.lastRunStatus,
+                                        label = automationStatusLabel(rule.lastRunStatus),
                                         containerColor = when (rule.lastRunStatus) {
                                             "SUCCESS" -> LocalPdaColors.current.successContainer
                                             "FAILED" -> MaterialTheme.colorScheme.errorContainer
@@ -407,7 +445,7 @@ fun AutomationScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { viewModel.runNow(rule) },
+                                    onClick = { runTarget = rule },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -475,7 +513,7 @@ fun AutomationScreen(
                                     Text("$ts • ${log.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 PdaStatusChip(
-                                    label = log.status,
+                                    label = automationStatusLabel(log.status),
                                     containerColor = when (log.status) {
                                         "SUCCESS" -> LocalPdaColors.current.successContainer
                                         "FAILED" -> MaterialTheme.colorScheme.errorContainer
@@ -530,6 +568,20 @@ fun AutomationScreen(
         )
     }
 
+    runTarget?.let { target ->
+        PdaConfirmDialog(
+            title = "Run Automation Now?",
+            message = "Run \"${target.name}\" immediately? This will execute its configured action now.\n\nAction: ${target.actionType}\nDetails: ${target.actionPayload.ifBlank { "No additional details" }}",
+            confirmLabel = "Run Now",
+            isDestructive = false,
+            onConfirm = {
+                viewModel.runNow(target)
+                runTarget = null
+            },
+            onDismiss = { runTarget = null }
+        )
+    }
+
     deleteTarget?.let { target ->
         PdaConfirmDialog(
             title = "Delete Automation Rule",
@@ -566,7 +618,22 @@ private fun AutomationRuleEditorDialog(
     var actionPayload by remember(initial) { mutableStateOf(initial?.actionPayload ?: "") }
     var hour by remember(initial) { mutableStateOf((initial?.hourOfDay ?: 8).toString()) }
     var minute by remember(initial) { mutableStateOf((initial?.minuteOfDay ?: 0).toString()) }
+    var dayOfWeek by remember(initial) { mutableStateOf((initial?.dayOfWeek ?: 1).toString()) }
+    var dayOfMonth by remember(initial) { mutableStateOf((initial?.dayOfMonth ?: 1).toString()) }
     var useExact by remember(initial) { mutableStateOf(initial?.useExactAlarmIfPermitted ?: false) }
+    val showTimeFields = triggerType != AutomationTriggerType.MANUAL &&
+        triggerType != AutomationTriggerType.APP_EVENT
+    val hourValue = hour.toIntOrNull()
+    val minuteValue = minute.toIntOrNull()
+    val isHourValid = hourValue != null && hourValue in 0..23
+    val isMinuteValid = minuteValue != null && minuteValue in 0..59
+    val dayOfWeekValue = dayOfWeek.toIntOrNull()
+    val dayOfMonthValue = dayOfMonth.toIntOrNull()
+    val isDayOfWeekValid = dayOfWeekValue != null && dayOfWeekValue in 1..7
+    val isDayOfMonthValid = dayOfMonthValue != null && dayOfMonthValue in 1..28
+    val isScheduleValid = (!showTimeFields || (isHourValid && isMinuteValid)) &&
+        (triggerType != AutomationTriggerType.WEEKLY || isDayOfWeekValid) &&
+        (triggerType != AutomationTriggerType.MONTHLY || isDayOfMonthValid)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -584,10 +651,48 @@ private fun AutomationRuleEditorDialog(
                         FilterChip(selected = triggerType == t, onClick = { triggerType = t }, label = { Text(t.label) })
                     }
                 }
-                if (triggerType != AutomationTriggerType.MANUAL && triggerType != AutomationTriggerType.APP_EVENT) {
+                if (triggerType == AutomationTriggerType.WEEKLY) {
+                    OutlinedTextField(
+                        value = dayOfWeek,
+                        onValueChange = { dayOfWeek = it.filter(Char::isDigit).take(1) },
+                        label = { Text("Day of week (1=Mon, 7=Sun)") },
+                        supportingText = { if (!isDayOfWeekValid) Text("Enter 1–7") },
+                        isError = !isDayOfWeekValid,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (triggerType == AutomationTriggerType.MONTHLY) {
+                    OutlinedTextField(
+                        value = dayOfMonth,
+                        onValueChange = { dayOfMonth = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Day of month (1–28)") },
+                        supportingText = { if (!isDayOfMonthValid) Text("Enter 1–28") },
+                        isError = !isDayOfMonthValid,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (showTimeFields) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(value = hour, onValueChange = { hour = it }, label = { Text("Hour (0-23)") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = minute, onValueChange = { minute = it }, label = { Text("Minute (0-59)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = hour,
+                            onValueChange = { hour = it.filter(Char::isDigit).take(2) },
+                            label = { Text("Hour (0-23)") },
+                            supportingText = { if (!isHourValid) Text("Enter 0–23") },
+                            isError = !isHourValid,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = minute,
+                            onValueChange = { minute = it.filter(Char::isDigit).take(2) },
+                            label = { Text("Minute (0-59)") },
+                            supportingText = { if (!isMinuteValid) Text("Enter 0–59") },
+                            isError = !isMinuteValid,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 Text("Condition", style = MaterialTheme.typography.labelLarge)
@@ -625,8 +730,10 @@ private fun AutomationRuleEditorDialog(
                             name = title,
                             description = description,
                             triggerType = triggerType.name,
-                            hourOfDay = hour.toIntOrNull()?.coerceIn(0, 23) ?: 8,
-                            minuteOfDay = minute.toIntOrNull()?.coerceIn(0, 59) ?: 0,
+                            hourOfDay = hourValue ?: 8,
+                            minuteOfDay = minuteValue ?: 0,
+                            dayOfWeek = dayOfWeekValue ?: 1,
+                            dayOfMonth = dayOfMonthValue ?: 1,
                             conditionType = conditionType.name,
                             actionType = actionType.name,
                             actionPayload = actionPayload,
@@ -635,7 +742,7 @@ private fun AutomationRuleEditorDialog(
                         )
                     )
                 },
-                enabled = title.isNotBlank()
+                enabled = title.isNotBlank() && isScheduleValid
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
