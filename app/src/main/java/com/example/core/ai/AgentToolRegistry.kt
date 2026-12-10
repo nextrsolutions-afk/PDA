@@ -419,10 +419,16 @@ class AgentToolRegistry(
         proposal: ToolProposal,
         initial: ToolExecutionResult
     ): ToolExecutionResult {
-        val verified = when (proposal.tool) {
+        val verified: Boolean? = when (proposal.tool) {
             "create_task" -> {
                 val title = proposal.params["title"].orEmpty().trim()
                 productivityRepo.tasks.first().any { it.title.equals(title, ignoreCase = true) }
+            }
+            "complete_task" -> {
+                val query = proposal.params["taskTitleQuery"].orEmpty().trim()
+                query.isNotEmpty() && productivityRepo.tasks.first().any {
+                    it.isCompleted && it.title.contains(query, ignoreCase = true)
+                }
             }
             "create_note" -> {
                 val title = proposal.params["title"].orEmpty().trim().ifBlank { "PDA Note" }
@@ -441,15 +447,18 @@ class AgentToolRegistry(
                 aiMemoryRepo.getDynamicPageBySlug(slug) != null
             }
             "update_setting" -> verifySettingReadback(proposal.params)
-            else -> true
+            else -> null
         }
-        return if (verified) {
-            initial.copy(verified = true)
-        } else {
-            ToolExecutionResult(
+        return when (verified) {
+            true -> initial.copy(verified = true)
+            false -> ToolExecutionResult(
                 success = false,
-                message = "Verification check did not find saved record for ${proposal.tool}.",
+                message = "Verification check did not find the expected saved state for ${proposal.tool}.",
                 verified = false
+            )
+            null -> initial.copy(
+                verified = false,
+                message = "${initial.message} Execution completed, but PDA has no independent read-back verifier for this action."
             )
         }
     }
@@ -991,7 +1000,7 @@ class AgentToolRegistry(
                 val expected = resolveProviderByQuery(value) ?: return false
                 aiMemoryRepo.getAiProvidersSync().firstOrNull { it.isDefault }?.id == expected.id
             }
-            else -> true
+            else -> false
         }
     }
 
