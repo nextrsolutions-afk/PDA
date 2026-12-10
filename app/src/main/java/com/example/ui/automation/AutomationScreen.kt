@@ -581,6 +581,8 @@ private fun AutomationRuleEditorDialog(
     var actionPayload by remember(initial) { mutableStateOf(initial?.actionPayload ?: "") }
     var hour by remember(initial) { mutableStateOf((initial?.hourOfDay ?: 8).toString()) }
     var minute by remember(initial) { mutableStateOf((initial?.minuteOfDay ?: 0).toString()) }
+    var dayOfWeek by remember(initial) { mutableStateOf((initial?.dayOfWeek ?: 1).toString()) }
+    var dayOfMonth by remember(initial) { mutableStateOf((initial?.dayOfMonth ?: 1).toString()) }
     var useExact by remember(initial) { mutableStateOf(initial?.useExactAlarmIfPermitted ?: false) }
     val showTimeFields = triggerType != AutomationTriggerType.MANUAL &&
         triggerType != AutomationTriggerType.APP_EVENT
@@ -588,7 +590,13 @@ private fun AutomationRuleEditorDialog(
     val minuteValue = minute.toIntOrNull()
     val isHourValid = hourValue != null && hourValue in 0..23
     val isMinuteValid = minuteValue != null && minuteValue in 0..59
-    val isScheduleValid = !showTimeFields || (isHourValid && isMinuteValid)
+    val dayOfWeekValue = dayOfWeek.toIntOrNull()
+    val dayOfMonthValue = dayOfMonth.toIntOrNull()
+    val isDayOfWeekValid = dayOfWeekValue != null && dayOfWeekValue in 1..7
+    val isDayOfMonthValid = dayOfMonthValue != null && dayOfMonthValue in 1..28
+    val isScheduleValid = (!showTimeFields || (isHourValid && isMinuteValid)) &&
+        (triggerType != AutomationTriggerType.WEEKLY || isDayOfWeekValid) &&
+        (triggerType != AutomationTriggerType.MONTHLY || isDayOfMonthValid)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -605,6 +613,28 @@ private fun AutomationRuleEditorDialog(
                     AutomationTriggerType.entries.forEach { t ->
                         FilterChip(selected = triggerType == t, onClick = { triggerType = t }, label = { Text(t.label) })
                     }
+                }
+                if (triggerType == AutomationTriggerType.WEEKLY) {
+                    OutlinedTextField(
+                        value = dayOfWeek,
+                        onValueChange = { dayOfWeek = it.filter(Char::isDigit).take(1) },
+                        label = { Text("Day of week (1=Mon, 7=Sun)") },
+                        supportingText = { if (!isDayOfWeekValid) Text("Enter 1–7") },
+                        isError = !isDayOfWeekValid,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (triggerType == AutomationTriggerType.MONTHLY) {
+                    OutlinedTextField(
+                        value = dayOfMonth,
+                        onValueChange = { dayOfMonth = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Day of month (1–28)") },
+                        supportingText = { if (!isDayOfMonthValid) Text("Enter 1–28") },
+                        isError = !isDayOfMonthValid,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 if (showTimeFields) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -665,6 +695,8 @@ private fun AutomationRuleEditorDialog(
                             triggerType = triggerType.name,
                             hourOfDay = hourValue ?: 8,
                             minuteOfDay = minuteValue ?: 0,
+                            dayOfWeek = dayOfWeekValue ?: 1,
+                            dayOfMonth = dayOfMonthValue ?: 1,
                             conditionType = conditionType.name,
                             actionType = actionType.name,
                             actionPayload = actionPayload,
