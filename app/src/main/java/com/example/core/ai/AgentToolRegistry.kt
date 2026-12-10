@@ -430,6 +430,44 @@ class AgentToolRegistry(
                     it.isCompleted && it.title.contains(query, ignoreCase = true)
                 }
             }
+            "create_reminder" -> {
+                val title = proposal.params["title"].orEmpty().trim()
+                val notes = proposal.params["notes"].orEmpty()
+                val minutes = (proposal.params["minutesFromNow"]?.toLongOrNull() ?: 30L).coerceIn(1L, 525600L)
+                val expectedTrigger = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes)
+                title.isNotEmpty() && productivityRepo.reminders.first().any {
+                    it.title == title &&
+                        it.notes == notes &&
+                        kotlin.math.abs(it.triggerAtMillis - expectedTrigger) < TimeUnit.MINUTES.toMillis(2)
+                }
+            }
+            "schedule_event" -> {
+                val title = proposal.params["title"].orEmpty().trim()
+                val daysOffset = proposal.params["daysFromToday"]?.toLongOrNull()?.coerceIn(0L, 365L) ?: 0L
+                val hour = proposal.params["startHour"]?.toIntOrNull()?.coerceIn(0, 23) ?: 9
+                val minute = proposal.params["startMinute"]?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+                val duration = proposal.params["durationMinutes"]?.toIntOrNull()?.coerceIn(15, 480) ?: 60
+                val expectedDate = LocalDate.now().plusDays(daysOffset).toEpochDay()
+                title.isNotEmpty() && productivityRepo.plannerEvents.first().any {
+                    it.title == title &&
+                        it.dateEpochDay == expectedDate &&
+                        it.startMinuteOfDay == hour * 60 + minute &&
+                        it.durationMinutes == duration
+                }
+            }
+            "log_expense_pkr", "log_income_pkr" -> {
+                val type = if (proposal.tool == "log_income_pkr") TransactionType.INCOME.name else TransactionType.EXPENSE.name
+                val title = proposal.params["title"].orEmpty().trim().ifBlank { type }
+                val amount = proposal.params["amountPkr"]?.toDoubleOrNull() ?: 0.0
+                val category = proposal.params["category"].orEmpty().ifBlank { "Other" }
+                amount > 0.0 && lifeModulesRepo.transactions.first().any {
+                    it.type == type &&
+                        it.title == title &&
+                        it.amountPkr == amount &&
+                        it.category == category &&
+                        it.dateEpochDay == LocalDate.now().toEpochDay()
+                }
+            }
             "create_note" -> {
                 val title = proposal.params["title"].orEmpty().trim().ifBlank { "PDA Note" }
                 productivityRepo.notes.first().any { it.title.equals(title, ignoreCase = true) }
