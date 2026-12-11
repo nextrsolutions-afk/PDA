@@ -293,7 +293,7 @@ class AiRouter(
     override val providerName: String = "PDA Multi-AI Router"
 
     private fun adapterFor(kindName: String): AiProviderAdapter {
-        val kind = runCatching { AiProviderKind.valueOf(kindName) }.getOrDefault(AiProviderKind.GEMINI_REST)
+        val kind = runCatching { AiProviderKind.valueOf(kindName) }.getOrElse { throw IllegalStateException("Unsupported AI provider type: $kindName", it) }
         return adapters.firstOrNull { kind in it.supportedKinds }
             ?: throw IllegalStateException("No adapter registered for provider type $kindName")
     }
