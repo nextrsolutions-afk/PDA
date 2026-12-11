@@ -32,6 +32,7 @@ import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.QueuedMessageChannel
 import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.QueuedMessageStatus
+import com.example.data.local.entity.ProjectEntity
 import com.example.data.local.entity.RecurrenceType
 import com.example.data.local.entity.TaskEntity
 import com.example.data.preferences.ModelRoutingConfig
