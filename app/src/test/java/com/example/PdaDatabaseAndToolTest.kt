@@ -162,6 +162,29 @@ class PdaDatabaseAndToolTest {
     }
 
     @Test
+    fun projectLinkedTaskCompletion_preservesProjectAndUpdatesCompletion() = runTest {
+        val projectId = lifeRepo.saveProject(
+            ProjectEntity(title = "PDA UI", description = "Project workspace test")
+        )
+        val taskId = prodRepo.saveTask(
+            TaskEntity(title = "Wire project task action", projectId = projectId)
+        )
+        val task = prodRepo.tasks.first().first { it.id == taskId }
+
+        prodRepo.toggleTaskComplete(task)
+
+        val completed = prodRepo.tasks.first().first { it.id == taskId }
+        assertTrue(completed.isCompleted)
+        assertEquals(projectId, completed.projectId)
+
+        prodRepo.toggleTaskComplete(completed)
+
+        val reopened = prodRepo.tasks.first().first { it.id == taskId }
+        assertFalse(reopened.isCompleted)
+        assertEquals(projectId, reopened.projectId)
+    }
+
+    @Test
     fun toolRegistry_validatesRiskLevelsPermissionsAndBatchVerification() = runTest {
         assertEquals(ToolRiskLevel.LOW, toolRegistry.riskLevelOf("create_note"))
         assertEquals(ToolRiskLevel.MEDIUM, toolRegistry.riskLevelOf("create_task"))
