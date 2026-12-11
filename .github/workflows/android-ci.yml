@@ -85,6 +85,7 @@ jobs:
 
   build-apk:
     name: Build Debug APK
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
