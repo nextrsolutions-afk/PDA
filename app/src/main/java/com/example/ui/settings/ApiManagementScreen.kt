@@ -522,19 +522,19 @@ fun ApiManagementScreen(
                                 Text(" Set Default")
                             }
                         }
-                        IconButton(
+                        if (!isLegacyFirebase) IconButton(
                             onClick = { viewModel.moveProviderPriority(provider.id, -1) },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move ${provider.name} higher priority")
                         }
-                        IconButton(
+                        if (!isLegacyFirebase) IconButton(
                             onClick = { viewModel.moveProviderPriority(provider.id, 1) },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move ${provider.name} lower priority")
                         }
-                        IconButton(
+                        if (!isLegacyFirebase) IconButton(
                             onClick = {
                                 editorSeed = provider
                                 showEditor = true
@@ -543,9 +543,8 @@ fun ApiManagementScreen(
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Edit ${provider.name}")
                         }
-                        if (true) {
-                            IconButton(
-                                onClick = { deleteTarget = provider },
+                        IconButton(
+                            onClick = { deleteTarget = provider },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
@@ -553,8 +552,6 @@ fun ApiManagementScreen(
                                     contentDescription = "Delete ${provider.name}",
                                     tint = MaterialTheme.colorScheme.error
                                 )
-                            }
-                        }
                     }
                 }
             }
