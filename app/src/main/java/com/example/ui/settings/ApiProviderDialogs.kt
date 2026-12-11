@@ -412,7 +412,7 @@ internal fun ProviderEditorDialog(
                                         AiProviderKind.GEMINI_REST -> {
                                             baseUrl = "https://generativelanguage.googleapis.com/v1beta"
                                             endpointPath = ""
-                                            modelName = "gemini-4-hydrogen"
+                                            modelName = "gemini-3.8-flash"
                                             authMethod = AiAuthMethod.API_KEY_HEADER
                                             authHeaderName = "x-goog-api-key"
                                             responseJsonPath = "candidates[0].content.parts[0].text"
@@ -479,7 +479,7 @@ internal fun ProviderEditorDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite").forEach { suggested ->
+                        listOf("gemini-3.8-flash", "gemini-3.5-flash-lite").forEach { suggested ->
                             FilterChip(
                                 selected = modelName.trim() == suggested,
                                 onClick = { modelName = suggested },
