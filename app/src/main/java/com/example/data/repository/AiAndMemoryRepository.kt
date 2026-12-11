@@ -242,28 +242,43 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     // AI Providers
     suspend fun ensureDefaultAiProvider(): List<AiProviderConfigEntity> {
         val existing = dao.getAiProvidersSync()
+        val hasGeminiRest = existing.any { it.providerType == AiProviderKind.GEMINI_REST.name }
+        val legacyFirebaseProviders = existing.filter { it.providerType == AiProviderKind.FIREBASE_GEMINI.name }
+
+        // Existing installs with the removed Firebase provider receive a disabled Gemini REST
+        // preset. Keep the legacy row for safe cleanup, but move its default status if needed.
+        if (legacyFirebaseProviders.isNotEmpty() && !hasGeminiRest) {
+            val legacyWasDefault = legacyFirebaseProviders.any { it.isDefault }
+            legacyFirebaseProviders.filter { it.isDefault || it.enabled }.forEach { legacy ->
+                dao.updateAiProvider(legacy.copy(isDefault = false, enabled = false))
+            }
+            dao.insertAiProvider(createGeminiRestPreset(isDefault = legacyWasDefault))
+            return dao.getAiProvidersSync()
+        }
+
         if (existing.isNotEmpty()) return existing
-        dao.insertAiProvider(
-            AiProviderConfigEntity(
-                name = "Google Gemini REST (AI Studio)",
-                providerType = AiProviderKind.GEMINI_REST.name,
-                baseUrl = "https://generativelanguage.googleapis.com/v1beta",
-                endpointPath = "",
-                authMethod = AiAuthMethod.API_KEY_HEADER.name,
-                authHeaderName = "x-goog-api-key",
-                modelName = "gemini-3.8-flash",
-                requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name,
-                responseJsonPath = "candidates[0].content.parts[0].text",
-                timeoutSeconds = 30,
-                temperature = 0.7f,
-                maxTokens = 4096,
-                enabled = false,
-                isDefault = true,
-                apiKeySlot = ""
-            )
-        )
+
+        dao.insertAiProvider(createGeminiRestPreset(isDefault = true))
         return dao.getAiProvidersSync()
     }
+
+    private fun createGeminiRestPreset(isDefault: Boolean) = AiProviderConfigEntity(
+        name = "Google Gemini REST (AI Studio)",
+        providerType = AiProviderKind.GEMINI_REST.name,
+        baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+        endpointPath = "",
+        authMethod = AiAuthMethod.API_KEY_HEADER.name,
+        authHeaderName = "x-goog-api-key",
+        modelName = "gemini-3.8-flash",
+        requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name,
+        responseJsonPath = "candidates[0].content.parts[0].text",
+        timeoutSeconds = 30,
+        temperature = 0.7f,
+        maxTokens = 4096,
+        enabled = false,
+        isDefault = isDefault,
+        apiKeySlot = ""
+    )
 
     suspend fun getAiProvidersSync(): List<AiProviderConfigEntity> = ensureDefaultAiProvider()
 
