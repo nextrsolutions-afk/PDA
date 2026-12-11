@@ -157,7 +157,16 @@ class VoiceController(context: Context) {
             runCatching {
                 runCatching { speechRecognizer?.cancel() }
                 runCatching { speechRecognizer?.destroy() }
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+                val recognizer = if (
+                    preferOffline &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+                ) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(appContext)
+                }
+                speechRecognizer = recognizer.apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             _voiceState.value = if (wakePhraseMode) {
