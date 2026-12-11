@@ -261,7 +261,7 @@ fun PdaApp(
         } || currentDestination == null
 
         val screenTitle = when {
-            currentDestination == null || currentDestination.hasRoute<PdaRoute.Assistant>() -> "Assistant"
+            currentDestination == null || currentDestination.hasRoute<PdaRoute.Assistant>() -> "PDA"
             currentDestination.hasRoute<PdaRoute.Home>() -> "PDA"
             currentDestination.hasRoute<PdaRoute.Automations>() -> "Automations"
             currentDestination.hasRoute<PdaRoute.Library>() -> "Library"
@@ -447,15 +447,6 @@ fun PdaApp(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (isTopLevel) {
-                                                Text(
-                                                    text = if (prefs.masterExternalLockdown) "Lockdown Active" else assistantUiState.activeProviderLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
                                         }
                                     }
                                 },
@@ -471,101 +462,7 @@ fun PdaApp(
                                             contentDescription = "New Chat"
                                         )
                                     }
-                                    if (currentDestination?.hasRoute<PdaRoute.GlobalSearch>() != true) {
-                                        IconButton(
-                                            onClick = { navigateAny(PdaRoute.GlobalSearch) },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("topbar_search_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Search,
-                                                contentDescription = "Global Search"
-                                            )
-                                        }
-                                    }
-                                    Box {
-                                        IconButton(
-                                            onClick = { showProfileMenu = true },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("topbar_profile_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AccountCircle,
-                                                contentDescription = "Account and settings"
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = showProfileMenu,
-                                            onDismissRequest = { showProfileMenu = false }
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(
-                                                    horizontal = PdaSpacing.md,
-                                                    vertical = PdaSpacing.xs
-                                                )
-                                            ) {
-                                                Text(
-                                                    text = prefs.userName,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = if (prefs.masterExternalLockdown) {
-                                                        "External Lockdown Active"
-                                                    } else {
-                                                        prefs.privacyMode.label
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            HorizontalDivider()
-                                            DropdownMenuItem(
-                                                text = { Text("Edit Home Dashboard") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.EditDashboard)
-                                                },
-                                                modifier = Modifier.testTag("profile_menu_edit_dashboard")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Owner Security Center") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.SecurityCenter)
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Settings") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.Settings)
-                                                },
-                                                modifier = Modifier.testTag("profile_menu_settings")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Help & About") },
-                                                leadingIcon = {
-                                                    Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.HelpAbout)
-                                                }
-                                            )
-                                        }
-                                    }
+
                                 }
                             )
                             }
