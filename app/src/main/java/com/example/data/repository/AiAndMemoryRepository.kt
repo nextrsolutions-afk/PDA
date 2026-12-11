@@ -245,19 +245,19 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         if (existing.isNotEmpty()) return existing
         dao.insertAiProvider(
             AiProviderConfigEntity(
-                name = "Firebase Gemini (Built-in)",
-                providerType = AiProviderKind.FIREBASE_GEMINI.name,
-                baseUrl = "https://firebase.google.com",
+                name = "Google Gemini REST (AI Studio)",
+                providerType = AiProviderKind.GEMINI_REST.name,
+                baseUrl = "https://generativelanguage.googleapis.com/v1beta",
                 endpointPath = "",
-                authMethod = AiAuthMethod.FIREBASE_APP_CHECK.name,
-                authHeaderName = "",
-                modelName = "gemini-4-hydrogen",
-                requestFormat = AiRequestFormat.FIREBASE_AI_LOGIC.name,
-                responseJsonPath = "",
+                authMethod = AiAuthMethod.API_KEY_HEADER.name,
+                authHeaderName = "x-goog-api-key",
+                modelName = "gemini-3.8-flash",
+                requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name,
+                responseJsonPath = "candidates[0].content.parts[0].text",
                 timeoutSeconds = 30,
                 temperature = 0.7f,
                 maxTokens = 4096,
-                enabled = true,
+                enabled = false,
                 isDefault = true,
                 apiKeySlot = ""
             )
@@ -268,7 +268,7 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     suspend fun getAiProvidersSync(): List<AiProviderConfigEntity> = ensureDefaultAiProvider()
 
     /**
-     * Repairs only untouched legacy gemini-2.5-flash default rows/paths cleanly in place
+     * Repairs only untouched legacy Gemini default rows/paths cleanly in place
      * without destroying existing user data or overwriting user-selected custom models.
      */
     suspend fun repairUntouchedLegacyDefaults() {
@@ -276,17 +276,21 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         existing.forEach { p ->
             val isGemini = p.providerType == AiProviderKind.GEMINI_REST.name ||
                 p.providerType == AiProviderKind.FIREBASE_GEMINI.name
-            if (isGemini && p.modelName.equals("gemini-2.5-flash", ignoreCase = true)) {
+            val isOutdatedDefaultModel = p.modelName.equals("gemini-2.5-flash", ignoreCase = true) ||
+                p.modelName.equals("gemini-4-hydrogen", ignoreCase = true)
+            if (isGemini && isOutdatedDefaultModel) {
                 val trimmedPath = p.endpointPath.trim()
                 val isLegacyPath = p.providerType == AiProviderKind.FIREBASE_GEMINI.name ||
                     trimmedPath.isBlank() ||
                     trimmedPath == "/chat/completions" ||
                     trimmedPath.startsWith("/models/gemini-2.5-flash", ignoreCase = true) ||
-                    trimmedPath.startsWith("models/gemini-2.5-flash", ignoreCase = true)
+                    trimmedPath.startsWith("models/gemini-2.5-flash", ignoreCase = true) ||
+                    trimmedPath.startsWith("/models/gemini-4-hydrogen", ignoreCase = true) ||
+                    trimmedPath.startsWith("models/gemini-4-hydrogen", ignoreCase = true)
                 if (isLegacyPath) {
                     dao.updateAiProvider(
                         p.copy(
-                            modelName = "gemini-4-hydrogen",
+                            modelName = "gemini-3.8-flash",
                             endpointPath = if (trimmedPath.isNotBlank() && p.providerType == AiProviderKind.GEMINI_REST.name) {
                                 ""
                             } else {
