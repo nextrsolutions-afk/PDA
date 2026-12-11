@@ -1590,6 +1590,19 @@ class LocalLlmManager(
                 expectedSha256 = "2ac49902133f729199bbd23ad6714df32b20585c786f2546d2293cc371f35278",
                 requiresAuth = false,
                 description = "Official LiteRT Community Qwen 2.5 1.5B Instruct (q8, 4096 context, Apache 2.0). Size: 1.52 GB • Auto SHA-256 verified."
+            ),
+            CuratedLiteRtModelSpec(
+                id = "qwen2_0_5b_instruct_litertlm",
+                displayName = "Qwen 2 0.5B Instruct (int8 .litertlm)",
+                fileName = "Qwen2_0.5B_Instruct.litertlm",
+                approximateSizeMb = 647L,
+                exactSizeBytes = 0L,
+                minRamMb = 2048,
+                minStorageMb = 750,
+                downloadUrl = "https://huggingface.co/litert-community/Qwen2-0.5B-Instruct/resolve/main/Qwen2_0.5B_Instruct.litertlm",
+                expectedSha256 = "0f01cc004b8eb62b92ba6be85ed05a248ba0d2f78af94c4949b313eccfb4c157",
+                requiresAuth = false,
+                description = "Official LiteRT Community Qwen 2 0.5B Instruct, dynamic int8, Apache 2.0. Approx. 647 MB; lower-memory option with publisher SHA-256 verification."
             )
         )
 
