@@ -145,11 +145,7 @@ private data class TopLevelNavItem(
 )
 
 private val topLevelDestinations = listOf(
-    TopLevelNavItem(PdaRoute.Home, "Home", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_home"),
-    TopLevelNavItem(PdaRoute.Assistant, "Chat", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_assistant"),
-    TopLevelNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, Icons.Outlined.Bolt, "nav_automations"),
-    TopLevelNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Rounded.MenuBook, "nav_library"),
-    TopLevelNavItem(PdaRoute.More, "More", Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_more")
+    TopLevelNavItem(PdaRoute.Assistant, "Chat", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_assistant")
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -573,7 +569,7 @@ fun PdaApp(
                         }
                     },
                     bottomBar = {
-                        if (!isProjectWorkspace && !useNavRail && isTopLevel) {
+                        if (!isProjectWorkspace && !useNavRail && isTopLevel && topLevelDestinations.size > 1) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 tonalElevation = 3.dp
@@ -628,7 +624,7 @@ fun PdaApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        if (useNavRail && !isProjectWorkspace) {
+                        if (useNavRail && !isProjectWorkspace && topLevelDestinations.size > 1) {
                             NavigationRail(
                                 modifier = Modifier.fillMaxHeight(),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
