@@ -110,7 +110,8 @@ class HelloPdaWakeService : Service() {
             return START_NOT_STICKY
         }
 
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this) &&
+            !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(this))) {
             HelloPdaBus.updateRunning(false, "SpeechRecognizer unavailable on this device")
             stopSelf()
             return START_NOT_STICKY
@@ -131,7 +132,7 @@ class HelloPdaWakeService : Service() {
             preferOfflineSpeech = prefs?.offlineModeEnabled == true
             mainHandler.post {
                 if (!shouldKeepListening) return@post
-                HelloPdaBus.updateRunning(true, "Listening for \"Hey PDA\" / \"Hello PDA\" ($preferredLocaleTag)")
+                HelloPdaBus.updateRunning(true, "Listening for Hey PDA / Hey PD / PDA / PD ($preferredLocaleTag; on-device preferred)")
                 startRecognitionCycle()
             }
         }
@@ -150,7 +151,14 @@ class HelloPdaWakeService : Service() {
         }
         runCatching {
             speechRecognizer?.destroy()
-            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            val recognizer = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+            ) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
             speechRecognizer = recognizer
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
@@ -216,9 +224,8 @@ class HelloPdaWakeService : Service() {
                         )
                     )
                 }
-                if (preferOfflineSpeech) {
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                }
+                // Wake detection should prefer the Android on-device speech provider.
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             recognizer.startListening(recIntent)
         }.onFailure {
