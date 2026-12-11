@@ -17,7 +17,6 @@ import com.example.core.ai.AssistantReplyParser
 import com.example.core.ai.ChatAttachment
 import com.example.core.ai.ChatAttachmentCodec
 import com.example.core.ai.DiscoveredModelInfo
-import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
 import com.example.core.device.DeviceIntegrationManager
@@ -2229,7 +2228,7 @@ class AssistantViewModel(
             }
         }.trim()
 
-        return FirebaseGeminiAiProvider.buildSystemInstruction(
+        return PdaAssistantInstructions.buildSystemInstruction(
             userName = prefs.userName,
             language = prefs.language,
             memoriesSummary = memoriesText,
