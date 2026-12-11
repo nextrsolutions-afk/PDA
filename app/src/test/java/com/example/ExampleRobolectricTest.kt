@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -31,6 +32,12 @@ import java.io.FileOutputStream
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
+    private fun waitForTag(tag: String) {
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
@@ -53,14 +60,16 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("pda_navigation_drawer").assertIsDisplayed()
         composeRule.onNodeWithTag("drawer_library").performClick()
         composeRule.waitForIdle()
+        waitForTag("library_screen")
         composeRule.onNodeWithTag("library_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("top_back_button").performClick()
-        composeRule.waitForIdle()
+        waitForTag("drawer_menu_button")
 
         composeRule.onNodeWithTag("drawer_menu_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
+        waitForTag("global_search_screen")
         composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
 
         composeRule.onNodeWithTag("top_back_button").performClick()
@@ -69,6 +78,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_settings").performClick()
         composeRule.waitForIdle()
+        waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
 
         composeRule.onNodeWithTag("top_back_button").performClick()
@@ -77,6 +87,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_automations").performClick()
         composeRule.waitForIdle()
+        waitForTag("automation_screen")
         composeRule.onNodeWithTag("automation_screen").assertIsDisplayed()
     }
 
@@ -88,6 +99,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
+        waitForTag("global_search_screen")
         composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("global_search_input").performTextInput("pda")
 
@@ -100,6 +112,8 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_search_input").performTextInput("privacy")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen")
+            .performScrollToNode(hasTestTag("settings_section_privacy"))
         composeRule.onNodeWithTag("settings_section_privacy").assertIsDisplayed()
 
         composeRule.onNodeWithTag("top_back_button").performClick()
@@ -178,6 +192,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
+        waitForTag("global_search_screen")
         composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
         composeRule.onNodeWithText("memories locked (Code A)", substring = true).assertIsDisplayed()
 
