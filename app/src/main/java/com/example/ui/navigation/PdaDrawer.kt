@@ -315,8 +315,8 @@ fun PdaDrawerContent(
                         },
                         selected = selected,
                         onClick = {
-                            onCloseDrawer()
                             onNavigate(item.route)
+                            onCloseDrawer()
                         },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
