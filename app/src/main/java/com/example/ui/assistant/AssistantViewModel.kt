@@ -13,6 +13,7 @@ import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiProvider
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
+import com.example.core.ai.PdaAssistantInstructions
 import com.example.core.ai.AssistantReplyParser
 import com.example.core.ai.ChatAttachment
 import com.example.core.ai.ChatAttachmentCodec
