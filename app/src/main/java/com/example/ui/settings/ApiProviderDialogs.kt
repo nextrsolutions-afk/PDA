@@ -407,6 +407,7 @@ internal fun ProviderEditorDialog(
                                             authHeaderName = "Authorization"
                                             responseJsonPath = "choices[0].message.content"
                                         }
+                                        AiProviderKind.FIREBASE_GEMINI -> Unit
                                         AiProviderKind.GEMINI_REST -> {
                                             baseUrl = "https://generativelanguage.googleapis.com/v1beta"
                                             endpointPath = ""
