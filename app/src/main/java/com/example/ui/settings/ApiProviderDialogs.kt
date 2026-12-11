@@ -509,7 +509,7 @@ internal fun ProviderEditorDialog(
                     )
                     Text("Authentication", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AiAuthMethod.entries.forEach { m ->
+                        AiAuthMethod.entries.filter { it != AiAuthMethod.FIREBASE_APP_CHECK }.forEach { m ->
                             FilterChip(
                                 selected = authMethod == m,
                                 onClick = { authMethod = m },
