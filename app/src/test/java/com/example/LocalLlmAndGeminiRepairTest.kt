@@ -10,7 +10,6 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
-import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.GeminiRestAdapter
 import com.example.core.ai.LocalGatewayStatus
 import com.example.core.ai.LocalInferenceGateway
@@ -509,7 +508,7 @@ class LocalLlmAndGeminiRepairTest {
     }
 
     @Test
-    fun geminiRestAndFirebase_enforceDefaultsDynamicEndpointRewriteSafeErrorsAndMigrationRepair() = runTest {
+    fun geminiRestAndLegacyDefaults_enforceDefaultsDynamicEndpointRewriteSafeErrorsAndMigrationRepair() = runTest {
         assertEquals("gemini-4-hydrogen", GeminiRestAdapter.DEFAULT_GEMINI_MODEL)
         assertEquals("gemini-3.5-flash-lite", GeminiRestAdapter.FAST_LITE_GEMINI_MODEL)
 
@@ -527,18 +526,6 @@ class LocalLlmAndGeminiRepairTest {
                 "gemini-3.5-flash-lite"
             )
         )
-
-        val firebaseModels = FirebaseGeminiAiProvider().fetchAvailableModelDetails(
-            config = AiProviderConfigEntity(
-                name = "Firebase",
-                providerType = AiProviderKind.FIREBASE_GEMINI.name,
-                modelName = "gemini-4-hydrogen"
-            ),
-            apiKey = null
-        )
-        assertTrue(firebaseModels.any { it.id == "gemini-4-hydrogen" })
-        assertTrue(firebaseModels.any { it.id == "gemini-3.5-flash-lite" })
-        assertFalse(firebaseModels.any { it.id.startsWith("gemini-2.5") })
 
         // Verify repairUntouchedLegacyDefaults updates untouched defaults while preserving custom user model
         aiRepo.saveAiProvider(
