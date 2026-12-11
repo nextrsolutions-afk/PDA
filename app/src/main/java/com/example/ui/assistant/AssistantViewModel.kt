@@ -1702,7 +1702,7 @@ class AssistantViewModel(
             kind = kind,
             modelName = params["modelName"].orEmpty().ifBlank {
                 when (kind) {
-                    AiProviderKind.GEMINI_REST -> "gemini-4-hydrogen"
+                    AiProviderKind.GEMINI_REST -> "gemini-3.8-flash"
                     AiProviderKind.ANTHROPIC_CLAUDE -> "claude-sonnet-4-20250514"
                     AiProviderKind.DEEPSEEK -> "deepseek-chat"
                     else -> "gpt-4o-mini"
