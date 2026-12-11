@@ -621,6 +621,8 @@ fun ApiManagementScreen(
     }
 }
 
+}
+
 @Composable
 private fun RoutingDropdown(
     label: String,
@@ -638,4 +640,4 @@ private fun RoutingDropdown(
         onOptionSelected = { onSelect(it.first) }
     )
 }
-}
+
