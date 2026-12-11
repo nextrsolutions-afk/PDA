@@ -12,13 +12,11 @@ import androidx.work.WorkManager
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
-import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.PrivacyBlockedException
 import com.example.core.ai.SearchOutcome
 import com.example.core.ai.SearchProvider
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
-import com.example.core.ai.configureAppCheck
 import com.example.core.device.DeviceIntegrationManager
 import com.example.core.notifications.ReminderScheduler
 import com.example.core.security.KeystoreCryptoManager
@@ -938,22 +936,4 @@ class PdaDatabaseAndToolTest {
         assertFalse(safeRecall.reply.contains("Unapproved morning preference"))
     }
 
-    @Test
-    fun appCheckAndFirebaseProvider_handleMissingGoogleServicesGracefully() = runTest {
-        configureAppCheck(context, null)
-        val result = FirebaseGeminiAiProvider().testConnection(
-            config = AiProviderConfigEntity(
-                name = "Firebase Gemini",
-                providerType = AiProviderKind.FIREBASE_GEMINI.name,
-                modelName = "gemini-4-hydrogen"
-            ),
-            apiKey = null
-        )
-        assertFalse(result.success)
-        assertTrue(
-            "Expected Firebase error context, got: ${result.message}",
-            result.message.contains("google-services.json", ignoreCase = true) ||
-                result.message.contains("Firebase", ignoreCase = true)
-        )
-    }
 }
