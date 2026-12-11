@@ -204,8 +204,8 @@ fun PdaDrawerContent(
                                 }
                                 IconButton(
                                     onClick = {
-                                        onCloseDrawer()
                                         onNavigate(PdaRoute.Settings)
+                                        onCloseDrawer()
                                     },
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
@@ -252,8 +252,8 @@ fun PdaDrawerContent(
 
                 Surface(
                     onClick = {
-                        onCloseDrawer()
                         onNewChat()
+                        onCloseDrawer()
                     },
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primary,
@@ -360,8 +360,8 @@ fun PdaDrawerContent(
                         },
                         selected = conversation.id == activeConversationId,
                         onClick = {
-                            onCloseDrawer()
                             onSelectConversation(conversation.id)
+                            onCloseDrawer()
                         },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
