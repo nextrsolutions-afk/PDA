@@ -174,7 +174,9 @@ class ExampleRobolectricTest {
         container.securityCenterManager.setOrChangeCode(SecurityScope.CODE_A, "4321")
         container.securityCenterManager.lockAllSessions()
 
-        composeRule.onNodeWithTag("topbar_search_button").performClick()
+        composeRule.onNodeWithTag("drawer_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
         composeRule.onNodeWithText("memories locked (Code A)", substring = true).assertIsDisplayed()
