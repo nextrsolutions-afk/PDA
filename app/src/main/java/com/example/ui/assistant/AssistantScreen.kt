@@ -365,16 +365,6 @@ fun AssistantScreen(
                                     showLanguageMenu = true
                                 }
                             )
-                            if (state.messages.isNotEmpty()) {
-                                DropdownMenuItem(
-                                    text = { Text("Share / Export Chat") },
-                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showExportSheet = true
-                                    }
-                                )
-                            }
                             DropdownMenuItem(
                                 text = { Text("Voice & Speech Options") },
                                 leadingIcon = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -883,6 +873,27 @@ fun AssistantScreen(
                             Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send message")
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showLanguageMenu) {
+        ModalBottomSheet(onDismissRequest = { showLanguageMenu = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm)
+            ) {
+                Text("Response language", style = MaterialTheme.typography.titleMedium)
+                AssistantLanguage.entries.forEach { language ->
+                    DropdownMenuItem(
+                        text = { Text(language.label) },
+                        onClick = {
+                            viewModel.setLanguage(language)
+                            showLanguageMenu = false
+                        }
+                    )
                 }
             }
         }
