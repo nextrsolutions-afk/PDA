@@ -376,7 +376,7 @@ fun OfflineSystemScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Supported format: .litertlm only (.gguf is NOT supported by LiteRT-LM). When Local AI is ON and a verified model is active, ordinary chat runs locally first and falls back to Gemini only when permitted.",
+                    text = "Supported format: .litertlm only (.gguf is NOT supported by LiteRT-LM). Download multiple models on demand; they stay on the phone and use available internal storage (up to 20 GB if the device has that much free). When Local AI is ON, ordinary chat runs locally first and uses Gemini only when permitted.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -401,7 +401,7 @@ fun OfflineSystemScreen(
                 )
                 PdaSwitchRow(
                     title = "Download on Wi-Fi Only",
-                    subtitle = "Protects mobile data when downloading 1.5 GB+ .litertlm bundles; metered downloads prompt before continuing",
+                    subtitle = "Protects mobile data during large .litertlm model downloads; metered downloads prompt before continuing",
                     checked = prefs.localAiWifiOnlyDownload,
                     onCheckedChange = { wifiOnly ->
                         scope.launch {
