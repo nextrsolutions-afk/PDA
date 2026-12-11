@@ -82,32 +82,24 @@ private data class DrawerNavSection(
 
 private val drawerSections = listOf(
     DrawerNavSection(
-        title = "CORE",
+        title = "YOUR SPACE",
         items = listOf(
-            DrawerNavItem(PdaRoute.Home, "Home Dashboard", Icons.Rounded.Dashboard, "drawer_home"),
-            DrawerNavItem(PdaRoute.Assistant, "Assistant Chat", Icons.Rounded.AutoAwesome, "drawer_chat"),
-            DrawerNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, "drawer_automations"),
-            DrawerNavItem(PdaRoute.Library, "Library & Research", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
-            DrawerNavItem(PdaRoute.More, "All Modules Hub", Icons.Rounded.GridView, "drawer_more")
-        )
-    ),
-    DrawerNavSection(
-        title = "WORKSPACES",
-        items = listOf(
-            DrawerNavItem(PdaRoute.GoogleAccountsHub, "Google Workspace", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
+            DrawerNavItem(PdaRoute.Assistant, "Chat", Icons.Rounded.AutoAwesome, "drawer_chat"),
             DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
-            DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
-            DrawerNavItem(PdaRoute.OfflineSystem, "Offline & Local AI", Icons.Rounded.CloudOff, "drawer_offline_system")
+            DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
+            DrawerNavItem(PdaRoute.GlobalSearch, "Search", Icons.Rounded.GridView, "drawer_search")
         )
     ),
     DrawerNavSection(
-        title = "CONTROL & PREFERENCES",
+        title = "SETTINGS",
         items = listOf(
-            DrawerNavItem(PdaRoute.ApiManagement, "AI & API Management", Icons.Rounded.Key, "drawer_api"),
-            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Lockdown", Icons.Rounded.Security, "drawer_privacy"),
-            DrawerNavItem(PdaRoute.SecurityCenter, "Owner Security Center", Icons.Rounded.VerifiedUser, "drawer_security_center"),
-            DrawerNavItem(PdaRoute.Settings, "Settings & Backup", Icons.Rounded.Settings, "drawer_settings"),
-            DrawerNavItem(PdaRoute.HelpAbout, "Help & About", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
+            DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings"),
+            DrawerNavItem(PdaRoute.Automations, "Automation", Icons.Rounded.Bolt, "drawer_automations"),
+            DrawerNavItem(PdaRoute.OfflineSystem, "Local AI", Icons.Rounded.CloudOff, "drawer_offline_system"),
+            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Security", Icons.Rounded.Security, "drawer_privacy"),
+            DrawerNavItem(PdaRoute.ApiManagement, "AI Providers", Icons.Rounded.Key, "drawer_api"),
+            DrawerNavItem(PdaRoute.GoogleAccountsHub, "Connected Accounts", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
+            DrawerNavItem(PdaRoute.HelpAbout, "Help", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
         )
     )
 )
