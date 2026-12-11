@@ -18,6 +18,7 @@ import com.example.core.offline.LocalLlmAvailabilityReason
 import com.example.core.offline.LocalLlmManager
 import com.example.core.offline.LocalLlmRuntimeState
 import com.example.core.offline.WifiRequiredDownloadException
+import com.example.core.voice.HelloPdaWakeService
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AiAuthMethod
@@ -619,4 +620,31 @@ class LocalLlmAndGeminiRepairTest {
         assertTrue(gemini.isDefault)
         assertEquals("gemini-3.8-flash", gemini.modelName)
     }
+    @Test
+    fun wakeWordMatcherAcceptsPdaPdAndPronunciationVariantsWithoutMatchingPdf() {
+        assertEquals("open ChatGPT", HelloPdaWakeService.extractWakeCommand("Hey PDA, open ChatGPT"))
+        assertEquals("open settings", HelloPdaWakeService.extractWakeCommand("Hello PD open settings"))
+        assertEquals("open settings", HelloPdaWakeService.extractWakeCommand("Hey P.D. open settings"))
+        assertEquals("open ChatGPT", HelloPdaWakeService.extractWakeCommand("Hey pee dee open ChatGPT"))
+        assertEquals("open ChatGPT", HelloPdaWakeService.extractWakeCommand("Hello pee dee ay, open ChatGPT"))
+        assertEquals("Hello PDA", HelloPdaWakeService.extractWakeCommand("PD"))
+        assertEquals("Hello PDA", HelloPdaWakeService.extractWakeCommand("PDA"))
+        assertNull(HelloPdaWakeService.extractWakeCommand("Open PDF reader"))
+    }
+
+    @Test
+    fun curatedModelCatalogIncludesSmallerVerifiedQwenModel() {
+        val model = LocalLlmManager.DEFAULT_CURATED_MODELS.first {
+            it.id == "qwen2_0_5b_instruct_litertlm"
+        }
+        assertEquals("Qwen2_0.5B_Instruct.litertlm", model.fileName)
+        assertEquals(647L, model.approximateSizeMb)
+        assertEquals(2048, model.minRamMb)
+        assertEquals(
+            "0f01cc004b8eb62b92ba6be85ed05a248ba0d2f78af94c4949b313eccfb4c157",
+            model.expectedSha256
+        )
+        assertTrue(model.downloadUrl.endsWith("/Qwen2_0.5B_Instruct.litertlm"))
+    }
+
 }
