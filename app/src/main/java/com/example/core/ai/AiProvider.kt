@@ -417,8 +417,10 @@ class AiRouter(
         // Only fill remaining cloud providers if nothing was explicitly selected yet,
         // or append configured Gemini when user didn't build an explicit multi-step chain.
         if (ordered.isEmpty()) {
-            allProviders.filter { it.providerType != AiProviderKind.LOCAL_LLM.name }
-                .forEach { ordered[it.id] = it }
+            // Never silently route to arbitrary enabled cloud providers.
+            // Gemini REST is the only automatic cloud fallback; other providers
+            // must be explicitly selected as default, task provider, or fallback.
+            configuredGeminiFallback.firstOrNull()?.let { ordered[it.id] = it }
         } else if (prefs.modelRouting.fallbackProviderIds.isEmpty() && prefs.modelRouting.fallbackProviderId <= 0L) {
             configuredGeminiFallback.firstOrNull { it.id !in ordered }?.let { ordered[it.id] = it }
         }
