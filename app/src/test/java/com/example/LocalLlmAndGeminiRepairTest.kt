@@ -597,4 +597,26 @@ class LocalLlmAndGeminiRepairTest {
         assertFalse(seeded.enabled)
         assertTrue(seeded.isDefault)
     }
+    @Test
+    fun existingFirebaseDefaultMigratesToDisabledGeminiRestPreset() = runTest {
+        aiRepo.saveAiProvider(
+            AiProviderConfigEntity(
+                name = "Legacy Firebase",
+                providerType = AiProviderKind.FIREBASE_GEMINI.name,
+                modelName = "gemini-2.5-flash",
+                enabled = true,
+                isDefault = true
+            )
+        )
+
+        val providers = aiRepo.getAiProvidersSync()
+        val legacy = providers.first { it.providerType == AiProviderKind.FIREBASE_GEMINI.name }
+        val gemini = providers.first { it.providerType == AiProviderKind.GEMINI_REST.name }
+
+        assertFalse(legacy.enabled)
+        assertFalse(legacy.isDefault)
+        assertFalse(gemini.enabled)
+        assertTrue(gemini.isDefault)
+        assertEquals("gemini-3.8-flash", gemini.modelName)
+    }
 }
