@@ -84,8 +84,6 @@ class HelloPdaWakeService : Service() {
     private var shouldKeepListening = false
     @Volatile
     private var preferredLocaleTag: String = "en-US"
-    @Volatile
-    private var preferOfflineSpeech: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -129,7 +127,6 @@ class HelloPdaWakeService : Service() {
                 UserPreferencesRepository(applicationContext).preferencesFlow.first()
             }.getOrNull()
             preferredLocaleTag = prefs?.language?.localeTag ?: "en-US"
-            preferOfflineSpeech = prefs?.offlineModeEnabled == true
             mainHandler.post {
                 if (!shouldKeepListening) return@post
                 HelloPdaBus.updateRunning(true, "Listening for Hey PDA / Hey PD / PDA / PD ($preferredLocaleTag; on-device preferred)")
@@ -328,7 +325,7 @@ class HelloPdaWakeService : Service() {
             val trimmed = spoken.trim()
             if (trimmed.isEmpty()) return null
             val pattern = Regex(
-                """(?i)(?<![a-z0-9])(?:(?:hey|hello|hi)\\s+)?(?:p\\s*\\.?\\s*d\\s*\\.?\\s*a|pda|pee\\s+dee(?:\\s+ay)?|p\\s*\\.?\\s*d|pd)(?![a-z0-9])"""
+                """(?i)(?<![a-z0-9])(?:(?:hey|hello|hi)\s+)?(?:p\s*\.?\s*d\s*\.?\s*a|pda|pee\s+dee(?:\s+ay)?|p\s*\.?\s*d|pd)(?![a-z0-9])"""
             )
             val match = pattern.find(trimmed) ?: return null
             val remainder = trimmed.substring(match.range.last + 1)
