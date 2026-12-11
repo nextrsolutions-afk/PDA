@@ -264,8 +264,13 @@ class LocalLlmManager(
             preferencesRepo.updatePendingLocalDownloadJson("")
         }
 
-        val minRamRequired = selected?.minRamGb?.times(1024L) ?: (DEFAULT_CURATED_MODELS.firstOrNull()?.minRamMb?.toLong() ?: 4096L)
-        val insufficientRam = deviceReport.isArm64 && deviceReport.totalRamMb < minRamRequired
+        val selectedProfile = selected?.let { model -> DEFAULT_CURATED_MODELS.firstOrNull { it.id == model.id } }
+        val minRamRequired = maxOf(selected?.minRamGb?.times(1024L) ?: 4096L, selectedProfile?.minRamMb?.toLong() ?: 0L)
+        val minAvailableRequired = selectedProfile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512).toLong() } ?: 3500L
+        val alreadyLoaded = selected != null && activeEngine != null && loadedModelPath == selected.localFilePath
+        val insufficientRam = deviceReport.isArm64 && (
+            deviceReport.totalRamMb < minRamRequired || (!alreadyLoaded && currentAvailableRamMb() < minAvailableRequired)
+        )
 
         val (availabilityReason, availabilityDetail) = computeAvailabilityLocked(
             localAiEnabled = prefs.localAiEnabled,
@@ -417,8 +422,11 @@ class LocalLlmManager(
         val fileValid = selected != null && selected.localFilePath.isNotBlank() &&
             File(selected.localFilePath).let { it.exists() && it.length() > 0L && it.name.lowercase().endsWith(".litertlm") }
         val trusted = selected != null && fileValid && isModelTrusted(selected, prefs.allowUnverifiedLocalAi)
-        val minRam = (selected?.minRamGb ?: 4) * 1024L
-        val lowRam = device.isArm64 && device.totalRamMb < minRam
+        val profile = selected?.let { model -> curatedModels.firstOrNull { it.id == model.id } }
+        val minRam = maxOf((selected?.minRamGb ?: 4) * 1024L, profile?.minRamMb ?: 0).toLong()
+        val minAvailable = profile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512) } ?: 3500
+        val alreadyLoaded = selected != null && activeEngine != null && loadedModelPath == selected.localFilePath
+        val lowRam = device.isArm64 && (device.totalRamMb < minRam || (!alreadyLoaded && currentAvailableRamMb() < minAvailable))
         val (reason, detail) = computeAvailabilityLocked(
             localAiEnabled = prefs.localAiEnabled,
             isArm64 = device.isArm64,
@@ -486,7 +494,7 @@ class LocalLlmManager(
         val f = File(selected.localFilePath)
         val profile = curatedModels.firstOrNull { it.id == selected.id }
         val minTotalRam = maxOf(selected.minRamGb.coerceAtLeast(1) * 1024, profile?.minRamMb ?: 0)
-        val minAvailableRam = profile?.minAvailableRamMb ?: 3500
+        val minAvailableRam = profile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512) } ?: 3500
         val alreadyLoaded = activeEngine != null && loadedModelPath == selected.localFilePath
         return f.exists() && f.length() > 0L &&
             selected.format.equals("LITERTLM", ignoreCase = true) &&
@@ -1660,22 +1668,6 @@ class LocalLlmManager(
          */
         val DEFAULT_CURATED_MODELS: List<CuratedLiteRtModelSpec> = listOf(
             CuratedLiteRtModelSpec(
-                id = "qwen2_5_1_5b_litertlm",
-                displayName = "Qwen 2.5 1.5B Instruct (q8 .litertlm)",
-                fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
-                approximateSizeMb = 1525L,
-                exactSizeBytes = 1598603264L,
-                minRamMb = 4096,
-                minStorageMb = 1650,
-                downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
-                expectedSha256 = "2ac49902133f729199bbd23ad6714df32b20585c786f2546d2293cc371f35278",
-                requiresAuth = false,
-                description = "Official LiteRT Community Qwen 2.5 1.5B Instruct (q8, 4096 context, Apache 2.0). Size: 1.52 GB • Auto SHA-256 verified.",
-                estimatedPeakRamMb = 3400,
-                minAvailableRamMb = 3900,
-                complexityRank = 3
-            ),
-            CuratedLiteRtModelSpec(
                 id = "qwen2_0_5b_instruct_litertlm",
                 displayName = "Qwen 2 0.5B Instruct (int8 .litertlm)",
                 fileName = "Qwen2_0.5B_Instruct.litertlm",
@@ -1690,6 +1682,22 @@ class LocalLlmManager(
                 estimatedPeakRamMb = 1900,
                 minAvailableRamMb = 2400,
                 complexityRank = 1
+            ),
+            CuratedLiteRtModelSpec(
+                id = "qwen2_5_1_5b_litertlm",
+                displayName = "Qwen 2.5 1.5B Instruct (q8 .litertlm)",
+                fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+                approximateSizeMb = 1525L,
+                exactSizeBytes = 1598603264L,
+                minRamMb = 4096,
+                minStorageMb = 1650,
+                downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+                expectedSha256 = "2ac49902133f729199bbd23ad6714df32b20585c786f2546d2293cc371f35278",
+                requiresAuth = false,
+                description = "Official LiteRT Community Qwen 2.5 1.5B Instruct (q8, 4096 context, Apache 2.0). Size: 1.52 GB • Auto SHA-256 verified.",
+                estimatedPeakRamMb = 3400,
+                minAvailableRamMb = 3900,
+                complexityRank = 3
             ),
             CuratedLiteRtModelSpec(
                 id = "qwen3_0_6b_litertlm",
