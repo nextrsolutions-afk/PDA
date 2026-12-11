@@ -139,7 +139,7 @@ fun ApiManagementScreen(
                                     endpointPath = "",
                                     authMethod = AiAuthMethod.API_KEY_HEADER.name,
                                     authHeaderName = "x-goog-api-key",
-                                    modelName = "gemini-4-hydrogen",
+                                    modelName = "gemini-3.8-flash",
                                     responseJsonPath = "candidates[0].content.parts[0].text"
                                 )
                                 showEditor = true
@@ -423,7 +423,7 @@ fun ApiManagementScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite").forEach { quickModel ->
+                            listOf("gemini-3.8-flash", "gemini-3.5-flash-lite").forEach { quickModel ->
                                 FilterChip(
                                     selected = provider.modelName == quickModel,
                                     onClick = { viewModel.selectProviderModel(provider, quickModel) },
