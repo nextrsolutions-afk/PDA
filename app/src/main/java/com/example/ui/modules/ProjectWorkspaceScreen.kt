@@ -135,11 +135,23 @@ fun ProjectWorkspaceScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(task.title, style = MaterialTheme.typography.titleMedium)
                         if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            if (task.isCompleted) "Completed" else "Open • ${task.priority} priority",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                if (task.isCompleted) "Completed" else "Open • ${task.priority} priority",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { viewModel.toggleProjectTask(task) },
+                                modifier = Modifier.testTag("project_task_toggle_${task.id}")
+                            ) {
+                                Text(if (task.isCompleted) "Reopen" else "Complete")
+                            }
+                        }
                     }
                 }
             }
