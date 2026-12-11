@@ -308,6 +308,7 @@ fun ApiManagementScreen(
             items(items = state.providers, key = { it.id }) { provider ->
                 val kind = runCatching { AiProviderKind.valueOf(provider.providerType) }
                     .getOrDefault(AiProviderKind.CUSTOM_REST)
+                val isLegacyFirebase = kind == AiProviderKind.FIREBASE_GEMINI
                 val isTesting = state.testingProviderId == provider.id
                 val isDiscovering = state.discoveringProviderId == provider.id
                 val maskedKey = state.maskedSecrets[provider.id] ?: "Not set"
@@ -364,10 +365,18 @@ fun ApiManagementScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
-                            checked = provider.enabled,
-                            onCheckedChange = { viewModel.toggleProviderEnabled(provider, it) }
-                        )
+                        if (isLegacyFirebase) {
+                            PdaStatusChip(
+                                label = "Inactive — delete and add Gemini REST",
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Switch(
+                                checked = provider.enabled,
+                                onCheckedChange = { viewModel.toggleProviderEnabled(provider, it) }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -407,7 +416,7 @@ fun ApiManagementScreen(
                         )
                     }
                     if (detailedCatalog.isEmpty() &&
-                        (kind == AiProviderKind.GEMINI_REST || kind == AiProviderKind.FIREBASE_GEMINI)
+                        kind == AiProviderKind.GEMINI_REST
                     ) {
                         Spacer(modifier = Modifier.height(6.dp))
                         FlowRow(
@@ -480,7 +489,7 @@ fun ApiManagementScreen(
                     ) {
                         OutlinedButton(
                             onClick = { viewModel.testProvider(provider) },
-                            enabled = !isTesting && !isDiscovering,
+                            enabled = !isLegacyFirebase && !isTesting && !isDiscovering,
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             if (isTesting) {
@@ -504,7 +513,7 @@ fun ApiManagementScreen(
                                 Text("Discover Models")
                             }
                         }
-                        if (!provider.isDefault && provider.enabled) {
+                        if (!isLegacyFirebase && !provider.isDefault && provider.enabled) {
                             OutlinedButton(
                                 onClick = { viewModel.setDefaultProvider(provider) },
                                 modifier = Modifier.minimumInteractiveComponentSize()
@@ -534,7 +543,7 @@ fun ApiManagementScreen(
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Edit ${provider.name}")
                         }
-                        if (provider.providerType != AiProviderKind.FIREBASE_GEMINI.name) {
+                        if (true) {
                             IconButton(
                                 onClick = { deleteTarget = provider },
                                 modifier = Modifier.minimumInteractiveComponentSize()
