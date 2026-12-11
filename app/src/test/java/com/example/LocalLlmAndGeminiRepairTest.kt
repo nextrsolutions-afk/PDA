@@ -313,7 +313,7 @@ class LocalLlmAndGeminiRepairTest {
         org.robolectric.Shadows.shadowOf(am).setMemoryInfo(
             ActivityManager.MemoryInfo().apply {
                 totalMem = 6L * 1024L * 1024L * 1024L
-                availMem = 3L * 1024L * 1024L * 1024L
+                availMem = 5L * 1024L * 1024L * 1024L
             }
         )
         val llm = LocalLlmManager(context, aiRepo, prefsRepo, keystoreCrypto = keystore)
