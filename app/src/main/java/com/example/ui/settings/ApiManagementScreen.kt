@@ -558,6 +558,8 @@ fun ApiManagementScreen(
         }
     }
 
+    }
+
     catalogPickerProvider?.let { target ->
         val freshTarget = state.providers.firstOrNull { it.id == target.id } ?: target
         val catalog = state.discoveredModelsDetailed[freshTarget.id].orEmpty()
