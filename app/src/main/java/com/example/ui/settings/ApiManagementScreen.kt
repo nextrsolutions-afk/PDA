@@ -621,8 +621,6 @@ fun ApiManagementScreen(
     }
 }
 
-}
-
 @Composable
 private fun RoutingDropdown(
     label: String,
