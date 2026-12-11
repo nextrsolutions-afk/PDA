@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import com.example.R
+import com.example.data.local.entity.ConversationEntity
 import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.UserPreferences
 import com.example.ui.components.PdaStatusChip
@@ -109,6 +110,9 @@ fun PdaDrawerContent(
     currentDestination: NavDestination?,
     preferences: UserPreferences,
     activeProviderLabel: String,
+    recentConversations: List<ConversationEntity>,
+    activeConversationId: Long?,
+    onSelectConversation: (Long) -> Unit,
     onNavigate: (PdaRoute) -> Unit,
     onNewChat: () -> Unit,
     onCloseDrawer: () -> Unit
@@ -329,6 +333,43 @@ fun PdaDrawerContent(
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.xs),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                }
+            }
+
+            if (recentConversations.isNotEmpty()) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.xs),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+                Text(
+                    text = "RECENT CHATS",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                )
+                recentConversations.take(15).forEach { conversation ->
+                    NavigationDrawerItem(
+                        label = {
+                            Text(
+                                text = conversation.title.ifBlank { "New chat" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        selected = conversation.id == activeConversationId,
+                        onClick = {
+                            onCloseDrawer()
+                            onSelectConversation(conversation.id)
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 1.dp)
+                            .testTag("drawer_conversation_${conversation.id}")
                     )
                 }
             }
