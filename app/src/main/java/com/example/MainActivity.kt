@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
-import com.example.core.ai.configureAppCheck
 import com.example.core.integrations.OAuthCallbackBus
 import com.example.core.voice.HelloPdaWakeService
 import com.example.ui.PdaApp
@@ -28,11 +27,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure Firebase App Check with launch intent BEFORE UI or ViewModels.
-        configureAppCheck(this, intent)
         handleIncomingIntent(intent)
 
-        // STEP 2: Enable edge-to-edge layout and render PDA UI.
+        // Enable edge-to-edge layout and render PDA UI.
         enableEdgeToEdge()
         val container = (application as PdaApplication).container
         appContainer = container
