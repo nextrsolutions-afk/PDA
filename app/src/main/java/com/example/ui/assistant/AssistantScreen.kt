@@ -310,80 +310,6 @@ fun AssistantScreen(
                                 .testTag("assistant_model_chip")
                         )
 
-                        FilterChip(
-                            selected = state.preferences.offlineModeEnabled,
-                            onClick = { viewModel.toggleOfflineMode(!state.preferences.offlineModeEnabled) },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = {
-                                Text(
-                                    if (state.preferences.offlineModeEnabled) "Offline ON" else "Offline",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("assistant_offline_chip")
-                        )
-
-                        FilterChip(
-                            selected = state.isTemporaryMode,
-                            onClick = viewModel::toggleTemporaryMode,
-                            leadingIcon = {
-                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = { Text("Incognito", style = MaterialTheme.typography.labelMedium) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("assistant_incognito_chip")
-                        )
-
-                        Box {
-                            FilterChip(
-                                selected = false,
-                                onClick = { showLanguageMenu = true },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(15.dp))
-                                },
-                                label = { Text(state.preferences.language.label, style = MaterialTheme.typography.labelMedium) },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            )
-                            DropdownMenu(
-                                expanded = showLanguageMenu,
-                                onDismissRequest = { showLanguageMenu = false }
-                            ) {
-                                AssistantLanguage.entries.forEach { lang ->
-                                    DropdownMenuItem(
-                                        text = { Text(lang.label) },
-                                        onClick = {
-                                            viewModel.setLanguage(lang)
-                                            showLanguageMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showHistorySheet = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("assistant_history_button")
-                    ) {
-                        Icon(Icons.Rounded.History, contentDescription = "Conversation history")
-                    }
-
-                    if (state.messages.isNotEmpty()) {
-                        IconButton(
-                            onClick = { showExportSheet = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("assistant_share_button")
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = "Share or export conversation")
-                        }
                     }
 
                     Box {
@@ -415,6 +341,40 @@ fun AssistantScreen(
                                     showHistorySheet = true
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text(if (state.preferences.offlineModeEnabled) "Turn Offline Mode Off" else "Turn Offline Mode On") },
+                                leadingIcon = { Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.toggleOfflineMode(!state.preferences.offlineModeEnabled)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (state.isTemporaryMode) "Turn Incognito Off" else "Turn Incognito On") },
+                                leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.toggleTemporaryMode()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Response Language: ${state.preferences.language.label}") },
+                                leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showLanguageMenu = true
+                                }
+                            )
+                            if (state.messages.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Share / Export Chat") },
+                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showExportSheet = true
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Voice & Speech Options") },
                                 leadingIcon = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp)) },
