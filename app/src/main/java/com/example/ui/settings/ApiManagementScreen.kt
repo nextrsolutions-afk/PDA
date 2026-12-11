@@ -103,7 +103,7 @@ fun ApiManagementScreen(
                 PdaCard {
                     PdaSectionHeader(
                         title = "AI Providers & API Management",
-                        subtitle = "Configure separate catalogs for Firebase AI Logic, Gemini REST, OpenAI, Claude, DeepSeek, Custom REST & Local LLM. Keys stay in Android Keystore AES-256-GCM."
+                        subtitle = "Configure Gemini REST, OpenAI, Claude, DeepSeek, Custom REST & Local LLM. Keys stay in Android Keystore AES-256-GCM."
                     )
                     Spacer(modifier = Modifier.height(PdaSpacing.xs))
                     Text("Quick Add Provider Preset", style = MaterialTheme.typography.labelLarge)
@@ -353,7 +353,6 @@ fun ApiManagementScreen(
                                 }
                             }
                             val backendChannel = when (kind) {
-                                AiProviderKind.FIREBASE_GEMINI -> "Firebase AI Logic (App Check)"
                                 AiProviderKind.GEMINI_REST -> "Google Gemini REST API (API Key)"
                                 AiProviderKind.LOCAL_LLM -> "On-Device LiteRT-LM"
                                 else -> kind.label
