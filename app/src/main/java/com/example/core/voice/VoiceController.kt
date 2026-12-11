@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
@@ -212,7 +213,8 @@ class VoiceController(context: Context) {
 
                         override fun onResults(results: Bundle?) {
                             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            val text = matches?.firstOrNull().orEmpty().trim()
+                            // Prefer the first non-empty candidate when a service returns alternatives.
+                            val text = matches?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                             _rmsLevel.value = 0f
                             _voiceState.value = VoiceState.IDLE
                             _partialTranscript.value = ""
@@ -275,7 +277,7 @@ class VoiceController(context: Context) {
 
                         override fun onPartialResults(partialResults: Bundle?) {
                             val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            val partial = matches?.firstOrNull().orEmpty()
+                            val partial = matches?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                             if (partial.isNotBlank()) {
                                 _partialTranscript.value = partial
                             }
@@ -290,7 +292,19 @@ class VoiceController(context: Context) {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.localeTag)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.localeTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                    // Bias supported Android recognition services toward common assistant
+                    // and device-control phrases without forcing a particular transcript.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        putStringArrayListExtra(
+                            RecognizerIntent.EXTRA_BIASING_STRINGS,
+                            arrayListOf(
+                                "Hey PDA", "Hello PDA", "open ChatGPT", "open settings",
+                                "call", "send a message", "battery settings",
+                                "Wi-Fi", "Bluetooth", "Google Assistant"
+                            )
+                        )
+                    }
                     if (preferOffline) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     }
