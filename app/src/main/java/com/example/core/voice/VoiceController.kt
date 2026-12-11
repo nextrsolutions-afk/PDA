@@ -232,15 +232,12 @@ class VoiceController(context: Context) {
                             if (text.isNotEmpty()) {
                                 _lastFinalTranscript.value = text
                                 if (wakePhraseMode) {
-                                    val normalized = text.lowercase()
-                                    if (normalized.contains("hello pda") || normalized.contains("hey pda") || normalized.contains("hi pda")) {
-                                        val stripped = text
-                                            .replace(Regex("(?i)(hello|hey|hi)\\s+pda[,:\\s]*"), "")
-                                            .trim()
-                                        if (stripped.isNotEmpty()) {
+                                    val wakeCommand = HelloPdaWakeService.extractWakeCommand(text)
+                                    if (wakeCommand != null) {
+                                        if (!wakeCommand.equals("Hello PDA", ignoreCase = true)) {
                                             activeCallback = null
                                             activeErrorCallback = null
-                                            cb?.invoke(stripped)
+                                            cb?.invoke(wakeCommand)
                                         } else {
                                             mainHandler.post {
                                                 startListening(
@@ -255,7 +252,7 @@ class VoiceController(context: Context) {
                                     } else {
                                         activeCallback = null
                                         activeErrorCallback = null
-                                        val msg = "Say \"Hey PDA\" or \"Hello PDA\" followed by your request."
+                                        val msg = "Say “Hey PDA”, “Hey PD”, “PDA” or “PD”, followed by your request."
                                         _voiceError.value = msg
                                         errCb?.invoke(msg)
                                     }
