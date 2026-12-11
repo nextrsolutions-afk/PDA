@@ -427,6 +427,38 @@ fun OfflineSystemScreen(
                     switchTestTag = "local_ai_allow_unverified_switch"
                 )
 
+                Text("Available Local Models", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "PDA checks live available RAM before loading. It uses a small model for normal chat and can automatically select a stronger installed model for complex or long requests. Only one chat model stays loaded at a time; the previous model is released before switching.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                container.localLlmManager.curatedModels.forEach { spec ->
+                    val installedModel = installedModels.firstOrNull { it.id == spec.id }
+                    PdaCard(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        Text(spec.displayName, style = MaterialTheme.typography.titleSmall)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Download: about ${spec.approximateSizeMb} MB • Estimated peak RAM: about ${spec.estimatedPeakRamMb} MB • Free RAM gate: ${maxOf(spec.minAvailableRamMb, spec.estimatedPeakRamMb + 512)} MB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(spec.description, style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        PdaPrimaryButton(
+                            label = if (installedModel != null) "Download Again" else "Download Model",
+                            icon = Icons.Rounded.CloudDownload,
+                            onClick = { launchCuratedDownload(spec) }
+                        )
+                    }
+                }
+
                 val recommendedSpec = container.localLlmManager.curatedModels.firstOrNull()
                 if (llmSnapshot.needsFirstUseSetup &&
                     !firstUsePromptDismissed &&
