@@ -423,8 +423,8 @@ class LocalLlmManager(
             File(selected.localFilePath).let { it.exists() && it.length() > 0L && it.name.lowercase().endsWith(".litertlm") }
         val trusted = selected != null && fileValid && isModelTrusted(selected, prefs.allowUnverifiedLocalAi)
         val profile = selected?.let { model -> curatedModels.firstOrNull { it.id == model.id } }
-        val minRam = maxOf((selected?.minRamGb ?: 4) * 1024L, profile?.minRamMb ?: 0).toLong()
-        val minAvailable = profile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512L) } ?: 3500L
+        val minRam = maxOf((selected?.minRamGb ?: 4) * 1024L, profile?.minRamMb?.toLong() ?: 0L)
+        val minAvailable = profile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512) } ?: 3500
         val alreadyLoaded = selected != null && activeEngine != null && loadedModelPath == selected.localFilePath
         val lowRam = device.isArm64 && (device.totalRamMb < minRam || (!alreadyLoaded && currentAvailableRamMb() < minAvailable))
         val (reason, detail) = computeAvailabilityLocked(
