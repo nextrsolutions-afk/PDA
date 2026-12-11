@@ -359,6 +359,7 @@ internal fun ProviderEditorDialog(
     var responseJsonPath by remember(initial) {
         mutableStateOf(
             initial?.responseJsonPath ?: when (kind) {
+                AiProviderKind.FIREBASE_GEMINI -> ""
                 AiProviderKind.GEMINI_REST -> "candidates[0].content.parts[0].text"
                 else -> "choices[0].message.content"
             }
