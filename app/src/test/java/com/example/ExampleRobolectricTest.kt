@@ -54,6 +54,8 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("drawer_library").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_back_button").performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("drawer_menu_button").performClick()
         composeRule.waitForIdle()
