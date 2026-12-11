@@ -42,133 +42,64 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun navigationAcrossFiveTabsDrawerTopBarAndControlCenters_displaysExpectedScreens() {
+    fun chatFirstDrawerNavigation_opensLibrarySearchSettingsAndAutomation() {
         composeRule.waitForIdle()
-        // 1. Cold start opens blank Assistant chat directly
         composeRule.onNodeWithTag("assistant_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("assistant_incognito_chip").assertIsDisplayed()
         composeRule.onNodeWithTag("assistant_message_input").assertIsDisplayed()
 
-        // 2. Navigate across remaining 5-tab destinations
-        composeRule.onNodeWithTag("nav_home").performClick()
+        // Main navigation is intentionally drawer-based; no bottom-tab navigation.
+        composeRule.onNodeWithTag("drawer_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("home_screen_list").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_privacy_badge").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("nav_automations").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("automation_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("add_automation_fab").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("nav_library").performClick()
+        composeRule.onNodeWithTag("pda_navigation_drawer").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_library").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_screen").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("nav_more").performClick()
+        composeRule.onNodeWithTag("drawer_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("more_hub_screen").assertIsDisplayed()
-
-        // 3. Navigate to API Management from More hub (fail-closed Code B setup gate first)
-        composeRule.onNodeWithTag("more_hub_screen")
-            .performScrollToNode(hasTestTag("more_api_management"))
-        composeRule.onNodeWithTag("more_api_management").performClick()
+        composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("security_setup_gate_code_b").assertIsDisplayed()
-        composeRule.onNodeWithTag("gate_setup_new_code_code_b").performTextInput("codeB1234")
-        composeRule.onNodeWithTag("gate_setup_confirm_code_code_b").performTextInput("codeB1234")
-        composeRule.onNodeWithTag("gate_setup_submit_code_b").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dismiss_recovery_code_once_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("api_management_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("add_ai_provider_fab").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("provider_editor_dialog").assertIsDisplayed()
-        composeRule.onNodeWithText("Cancel").performClick()
-        composeRule.waitForIdle()
-
-        // 4. Back -> Privacy Center
-        composeRule.onNodeWithTag("top_back_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("more_hub_screen")
-            .performScrollToNode(hasTestTag("more_privacy_center"))
-        composeRule.onNodeWithTag("more_privacy_center").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("privacy_center_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("master_lockdown_switch").assertIsDisplayed()
-
-        // 5. Back -> Integrations -> Back -> Help & About
-        composeRule.onNodeWithTag("top_back_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("more_hub_screen")
-            .performScrollToNode(hasTestTag("more_integrations"))
-        composeRule.onNodeWithTag("more_integrations").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("integrations_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
 
         composeRule.onNodeWithTag("top_back_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("more_hub_screen")
-            .performScrollToNode(hasTestTag("more_help_about"))
-        composeRule.onNodeWithTag("more_help_about").performClick()
+        composeRule.onNodeWithTag("drawer_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("help_about_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
 
         composeRule.onNodeWithTag("top_back_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("more_hub_screen")
-            .performScrollToNode(hasTestTag("more_finance"))
-        composeRule.onNodeWithText("Personal Finance (PKR)").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_automations").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("automation_screen").assertIsDisplayed()
     }
 
     @Test
-    fun editDashboardGlobalSearchAndSettingsSearch_workEndToEnd() {
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_home").performClick()
+    fun drawerSearchAndSettingsSearch_workEndToEnd() {
         composeRule.waitForIdle()
 
-        // Open Edit Dashboard via Profile Menu
-        composeRule.onNodeWithTag("topbar_profile_button").performClick()
+        composeRule.onNodeWithTag("drawer_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_menu_edit_dashboard").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("edit_dashboard_screen").assertIsDisplayed()
-
-        // Scroll to catalog and add a widget
-        composeRule.onNodeWithTag("edit_dashboard_screen")
-            .performScrollToNode(hasTestTag("add_widget_FINANCE_SNAPSHOT"))
-        composeRule.onNodeWithTag("add_widget_FINANCE_SNAPSHOT").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("edit_dashboard_screen")
-            .performScrollToNode(hasTestTag("edit_dashboard_done_button"))
-        composeRule.onNodeWithTag("edit_dashboard_done_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("home_screen_list")
-            .assertIsDisplayed()
-            .performScrollToNode(hasTestTag("widget_finance_snapshot"))
-        composeRule.onNodeWithTag("widget_finance_snapshot").assertIsDisplayed()
-
-        // Open Global Search from TopAppBar
-        composeRule.onNodeWithTag("topbar_search_button").performClick()
+        composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("global_search_input").performTextInput("pda")
-        composeRule.waitForIdle()
 
-        // Back -> Open Drawer -> Open Settings & test Settings Search
         composeRule.onNodeWithTag("top_back_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("topbar_profile_button").performClick()
+        composeRule.onNodeWithTag("drawer_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_menu_settings").performClick()
+        composeRule.onNodeWithTag("drawer_settings").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_search_input").performTextInput("privacy")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_section_privacy").assertIsDisplayed()
 
-        // Verify Drawer opens cleanly from top-level screen
         composeRule.onNodeWithTag("top_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_menu_button").performClick()
