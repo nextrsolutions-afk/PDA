@@ -496,3 +496,28 @@ The feature is not complete until all applicable tests pass:
 ---
 
 End of blueprint. This specification must be checked against exact repository source before implementation. Any mismatch between this document and current code must be recorded as a gap, not silently assumed to be implemented.
+
+
+## 19. Project records and Dropbox synchronization
+
+The canonical architecture source lives in this GitHub repository at docs/architecture/PDA_AUTONOMOUS_AGENT_BLUEPRINT.md on the migration/gemini-ai-studio-only branch. A readable Dropbox Paper copy is maintained alongside it. The two copies should be updated together whenever an architectural decision or implementation phase changes the design.
+
+Dropbox project folder:
+- /PDA-Autonomous-Agent/Blueprints — current and superseded blueprint versions, with version/date in each title.
+- /PDA-Autonomous-Agent/Progress-Logs — dated progress entries describing completed work, current state, blockers, and next verified action.
+- /PDA-Autonomous-Agent/Research-Notes — technical research, official documentation references, provider capability checks, and device findings.
+- /PDA-Autonomous-Agent/Decisions — user-approved decisions, changed preferences, and rationale.
+- /PDA-Autonomous-Agent/Build-Reports — CI run IDs/links, test outcomes, lint results, APK build details, and device test reports.
+- /PDA-Autonomous-Agent/Artifacts — approved project deliverables and generated non-secret files.
+
+Synchronization rules:
+1. Update the progress log after each meaningful implementation batch, not after every trivial edit.
+2. Record exact branch, commit SHA, file paths, test/CI run IDs, and whether the result is verified or still pending.
+3. Update the blueprint and decision log when scope, provider preference, timeout policy, permissions, safety rules, or architecture changes.
+4. Record failed attempts and unresolved blockers so work can resume without repeating investigation.
+5. Keep credentials, API keys, OAuth tokens, passwords, cookies, private session data, and sensitive personal data out of GitHub documentation and Dropbox notes.
+6. Do not overwrite or delete earlier progress records; use dated/versioned entries so project history remains auditable.
+7. Before claiming a phase complete, verify the repository state and CI/device evidence, then write the verified result to Progress-Logs and Build-Reports.
+8. If GitHub and Dropbox copies disagree, treat the latest reviewed GitHub commit as the technical source of truth, reconcile the Paper copy, and record the synchronization.
+
+The Dropbox folder structure is for durable project documentation and deliverables. Runtime task state, checkpoints, credentials, and private conversation context remain in the PDA app's local database/secure storage unless the user explicitly enables an approved backup policy.
