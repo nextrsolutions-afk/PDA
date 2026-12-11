@@ -354,6 +354,7 @@ fun ApiManagementScreen(
                             }
                             val backendChannel = when (kind) {
                                 AiProviderKind.GEMINI_REST -> "Google Gemini REST API (API Key)"
+                                AiProviderKind.FIREBASE_GEMINI -> "Legacy Firebase provider (inactive)"
                                 AiProviderKind.LOCAL_LLM -> "On-Device LiteRT-LM"
                                 else -> kind.label
                             }
@@ -390,7 +391,7 @@ fun ApiManagementScreen(
                             }
                         )
                         Text(
-                            text = "${if (kind == AiProviderKind.FIREBASE_GEMINI) "Auth: App Check" else "Key: $maskedKey"} • $limitText" +
+                            text = "${if (kind == AiProviderKind.FIREBASE_GEMINI) "Legacy Firebase config; create Gemini REST with your AI Studio key" else "Key: $maskedKey"} • $limitText" +
                                 (if (provider.lastLatencyMs > 0) " • ${provider.lastLatencyMs}ms" else "") +
                                 (if (provider.errorCount > 0) " • ${provider.errorCount} err" else ""),
                             style = MaterialTheme.typography.labelSmall,
