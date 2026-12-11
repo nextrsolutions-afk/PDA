@@ -549,7 +549,7 @@ class PdaUpgradeV2Test {
                 Uri.fromFile(litertFile),
                 expectedSha256 = expectedSha
             )
-            assertTrue(goodImport.isSuccess)
+            assertTrue("Verified model import failed: ${goodImport.exceptionOrNull()}", goodImport.isSuccess)
             val model = goodImport.getOrThrow()
             assertEquals("VERIFIED", model.status)
             assertEquals(expectedSha, model.sha256Actual)
