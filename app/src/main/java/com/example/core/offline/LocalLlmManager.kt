@@ -487,11 +487,12 @@ class LocalLlmManager(
         val profile = curatedModels.firstOrNull { it.id == selected.id }
         val minTotalRam = maxOf(selected.minRamGb.coerceAtLeast(1) * 1024, profile?.minRamMb ?: 0)
         val minAvailableRam = profile?.minAvailableRamMb ?: 3500
+        val alreadyLoaded = activeEngine != null && loadedModelPath == selected.localFilePath
         return f.exists() && f.length() > 0L &&
             selected.format.equals("LITERTLM", ignoreCase = true) &&
             f.name.lowercase().endsWith(".litertlm") &&
             isModelTrusted(selected, prefs.allowUnverifiedLocalAi) &&
-            device.totalRamMb >= minTotalRam && currentAvailableRamMb() >= minAvailableRam
+            device.totalRamMb >= minTotalRam && (alreadyLoaded || currentAvailableRamMb() >= minAvailableRam)
     }
 
     override suspend fun selectedModelLabel(): String {
@@ -621,11 +622,18 @@ class LocalLlmManager(
             val candidateFile = File(candidate.localFilePath)
             val profile = curatedModels.firstOrNull { it.id == candidate.id }
             val requiredTotalRam = maxOf(candidate.minRamGb.coerceAtLeast(1) * 1024, profile?.minRamMb ?: 0)
-            val requiredAvailableRam = profile?.minAvailableRamMb ?: 3500
+            val requiredAvailableRam = profile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512) } ?: 3500
+            val loadedAlready = activeEngine != null && loadedModelPath == candidate.localFilePath
+            val reclaimableRam = if (activeEngine != null && !loadedAlready) {
+                installed.firstOrNull { it.localFilePath == loadedModelPath }?.let { loaded ->
+                    curatedModels.firstOrNull { it.id == loaded.id }?.estimatedPeakRamMb ?: 0
+                } ?: 0
+            } else 0
             candidateFile.exists() && candidateFile.length() > 0L &&
                 candidateFile.name.lowercase().endsWith(".litertlm") &&
                 isModelTrusted(candidate, prefs.allowUnverifiedLocalAi) &&
-                device.totalRamMb >= requiredTotalRam && availableRamMb >= requiredAvailableRam
+                device.totalRamMb >= requiredTotalRam &&
+                (loadedAlready || availableRamMb + reclaimableRam >= requiredAvailableRam)
         }
         val selected = when {
             cleanOverride.isNotEmpty() -> selectedInitial
@@ -656,8 +664,9 @@ class LocalLlmManager(
         if (device.totalRamMb < requiredRamMb) {
             throw IllegalStateException("${LocalLlmAvailabilityReason.INSUFFICIENT_DEVICE_RESOURCES.label}: Requires ${requiredRamMb} MB total RAM (detected ${device.totalRamMb} MB).")
         }
-        val requiredAvailableRamMb = selectedProfile?.minAvailableRamMb?.toLong() ?: 3500L
-        if (availableRamMb < requiredAvailableRamMb) {
+        val requiredAvailableRamMb = selectedProfile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512).toLong() } ?: 3500L
+        val selectedAlreadyLoaded = activeEngine != null && loadedModelPath == modelFile.absolutePath
+        if (!selectedAlreadyLoaded && availableRamMb < requiredAvailableRamMb) {
             throw IllegalStateException("${LocalLlmAvailabilityReason.INSUFFICIENT_DEVICE_RESOURCES.label}: ${selected.displayName} needs about ${requiredAvailableRamMb} MB currently available RAM; only ${availableRamMb} MB is free. Close other apps or choose a smaller model.")
         }
         val safeMaxTokens = adaptiveMaxTokens(maxTokens, availableRamMb)
@@ -670,7 +679,7 @@ class LocalLlmManager(
                     if (!preferencesRepo.preferencesFlow.first().localAiEnabled) {
                         throw CancellationException("Local AI was disabled before inference started.")
                     }
-                    val engine = ensureEngineLoadedLocked(modelFile, selected.displayName, safeMaxTokens)
+                    val engine = ensureEngineLoadedLocked(modelFile, selected.displayName, safeMaxTokens, requiredAvailableRamMb.toInt())
                     phaseLoadFailed = false
                     lastRuntimeFailureReason = null
                     lastRuntimeFailureDetail = ""
@@ -780,7 +789,8 @@ class LocalLlmManager(
     private suspend fun ensureEngineLoadedLocked(
         modelFile: File,
         displayName: String,
-        maxTokens: Int
+        maxTokens: Int,
+        requiredAvailableRamMb: Int
     ): Engine {
         val requestedMaxTokens = maxTokens.coerceIn(256, 2048)
         val current = activeEngine
@@ -798,6 +808,11 @@ class LocalLlmManager(
             activeEngine = null
             loadedModelPath = null
             loadedMaxTokens = 0
+        }
+
+        val availableAfterPreviousEngineRelease = currentAvailableRamMb()
+        if (availableAfterPreviousEngineRelease < requiredAvailableRamMb) {
+            throw IllegalStateException("Insufficient free RAM to load $displayName: needs about ${requiredAvailableRamMb} MB available after releasing the previous model; ${availableAfterPreviousEngineRelease} MB is currently available.")
         }
 
         _snapshot.update {
@@ -1614,7 +1629,8 @@ class LocalLlmManager(
             "analyze", "analysis", "step by step", "compare", "debug", "refactor", "architecture",
             "implement", "complete project", "long task", "detailed", "multi-step", "multiple steps",
             "research", "summarize this document", "review this code", "build an app", "create a plan",
-            "tafseel", "mukammal", "poora project", "tashreeh", "muqabla", "lamba kaam", "code likho"
+            "tafseel", "mukammal", "poora project", "tashreeh", "muqabla", "lamba kaam", "code likho",
+            "تفصیل", "مکمل", "موازنہ", "تجزیہ", "طویل", "منصوبہ", "کوڈ", "پروجیکٹ", "درست کرنا", "سمجھاؤ"
         )
         return userMessage.length >= 1800 || historyCount >= 10 || complexityCues.any { it in normalized }
     }
