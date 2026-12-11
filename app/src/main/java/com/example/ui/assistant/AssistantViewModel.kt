@@ -670,6 +670,11 @@ class AssistantViewModel(
         baseUrl: String,
         apiKey: String
     ) {
+        if (kind == AiProviderKind.FIREBASE_GEMINI) {
+            _providerKeyPrompt.value = null
+            _statusBanner.value = "Firebase AI has been removed. Add Google Gemini REST with an AI Studio API key instead."
+            return
+        }
         val crypto = keystoreCrypto ?: return
         if (name.isBlank() || modelName.isBlank()) return
         val scm = securityCenterManager
@@ -702,7 +707,6 @@ class AssistantViewModel(
                     },
                     authMethod = when (kind) {
                         AiProviderKind.GEMINI_REST, AiProviderKind.ANTHROPIC_CLAUDE -> AiAuthMethod.API_KEY_HEADER.name
-                        AiProviderKind.FIREBASE_GEMINI -> AiAuthMethod.FIREBASE_APP_CHECK.name
                         AiProviderKind.LOCAL_LLM -> AiAuthMethod.NONE.name
                         else -> AiAuthMethod.BEARER_TOKEN.name
                     },
@@ -715,7 +719,6 @@ class AssistantViewModel(
                     requestFormat = when (kind) {
                         AiProviderKind.GEMINI_REST -> AiRequestFormat.GEMINI_GENERATE_CONTENT.name
                         AiProviderKind.ANTHROPIC_CLAUDE -> AiRequestFormat.ANTHROPIC_MESSAGES.name
-                        AiProviderKind.FIREBASE_GEMINI -> AiRequestFormat.FIREBASE_AI_LOGIC.name
                         AiProviderKind.LOCAL_LLM -> AiRequestFormat.LOCAL_LITERT_LM.name
                         else -> AiRequestFormat.OPENAI_CHAT.name
                     },
