@@ -33,6 +33,7 @@ import com.example.data.local.entity.QueuedMessageChannel
 import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.QueuedMessageStatus
 import com.example.data.local.entity.ProjectEntity
+import com.example.data.local.entity.ProjectMilestoneEntity
 import com.example.data.local.entity.RecurrenceType
 import com.example.data.local.entity.TaskEntity
 import com.example.data.preferences.ModelRoutingConfig
@@ -181,6 +182,25 @@ class PdaDatabaseAndToolTest {
         prodRepo.toggleTaskComplete(completed)
 
         val reopened = prodRepo.tasks.first().first { it.id == taskId }
+        assertFalse(reopened.isCompleted)
+        assertEquals(projectId, reopened.projectId)
+    }
+
+    @Test
+    fun projectMilestoneCompletion_canBeCompletedAndReopened() = runTest {
+        val projectId = lifeRepo.saveProject(
+            ProjectEntity(title = "PDA project milestone test")
+        )
+        lifeRepo.addProjectMilestone(projectId, "Review project workspace")
+        val milestone = lifeRepo.projectMilestones.first().single { it.projectId == projectId }
+
+        lifeRepo.toggleProjectMilestone(milestone)
+        val completed = lifeRepo.projectMilestones.first().single { it.id == milestone.id }
+        assertTrue(completed.isCompleted)
+        assertEquals(projectId, completed.projectId)
+
+        lifeRepo.toggleProjectMilestone(completed)
+        val reopened = lifeRepo.projectMilestones.first().single { it.id == milestone.id }
         assertFalse(reopened.isCompleted)
         assertEquals(projectId, reopened.projectId)
     }
