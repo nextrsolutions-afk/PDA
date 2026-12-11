@@ -358,6 +358,12 @@ fun PdaApp(
                     currentDestination = currentDestination,
                     preferences = prefs,
                     activeProviderLabel = assistantUiState.activeProviderLabel,
+                    recentConversations = assistantUiState.conversations,
+                    activeConversationId = assistantUiState.activeConversationId,
+                    onSelectConversation = { conversationId ->
+                        assistantViewModel.selectConversation(conversationId)
+                        navigateTopLevel(PdaRoute.Assistant)
+                    },
                     onNavigate = navigateAny,
                     onNewChat = startNewChatAndOpen,
                     onCloseDrawer = { coroutineScope.launch { drawerState.close() } }
