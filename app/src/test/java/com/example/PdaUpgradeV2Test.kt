@@ -743,4 +743,26 @@ class PdaUpgradeV2Test {
         assertEquals(8, savedExam!!.totalChapters)
         assertEquals(3, savedExam.preparedChapters)
     }
+    @Test
+    fun routerDoesNotSilentlyFallbackToUnselectedCloudProviders() = runTest {
+        aiRepo.saveAiProvider(
+            AiProviderConfigEntity(
+                name = "Unselected OpenAI",
+                providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                baseUrl = "https://api.openai.com/v1",
+                endpointPath = "/chat/completions",
+                authMethod = AiAuthMethod.BEARER_TOKEN.name,
+                modelName = "gpt-4o-mini",
+                requestFormat = AiRequestFormat.OPENAI_CHAT.name,
+                enabled = true,
+                isDefault = false
+            )
+        )
+        prefsRepo.updateLocalAiEnabled(false)
+
+        val router = AiRouter(aiRepo, prefsRepo, keystore)
+        val chain = router.resolveProviderChain(AiTaskKind.REASONING)
+
+        assertTrue("An enabled but unselected provider must not be called automatically", chain.isEmpty())
+    }
 }
