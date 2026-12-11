@@ -1,6 +1,6 @@
 # PDA — Personal Digital Assistant
 
-**PDA** is a native Android personal management, privacy-first automation, offline-capable command assistant, and provider-independent AI application built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Room** (non-destructive v1→v2→v3 migrations), **DataStore**, **WorkManager**, **AlarmManager**, **Android Keystore**, and **Firebase AI Logic**.
+**PDA** is a native Android personal management, privacy-first automation, offline-capable command assistant, and provider-independent AI application built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Room** (non-destructive v1→v2→v3 migrations), **DataStore**, **WorkManager**, **AlarmManager**, **Android Keystore**, a **Local LLM** runtime, and the **Google Gemini REST API** (optional cloud provider).
 
 - **App Name:** PDA (Personal Digital Assistant)
 - **Application ID:** `com.nextr.pda`
@@ -11,6 +11,8 @@
 ---
 
 ## Core Modules & Feature Status
+
+The table below describes code-level implementation. It does **not** mean every permission-gated integration or device-specific workflow has been physically tested on the target phone.
 
 | Module | Status | Implementation Notes |
 | :--- | :--- | :--- |
@@ -30,17 +32,15 @@
 
 ## AI, Privacy & Security Architecture
 
-1. **Multi-Provider AI & Keystore Protection:**
-   - Default built-in AI uses **Firebase AI Logic** (`Firebase.ai`) + **Firebase App Check** (no embedded Gemini API key).
-   - Optional external provider keys, OAuth access/refresh tokens, and connector secrets are encrypted using **Android Keystore AES-256-GCM** (`KeystoreCryptoManager`) and excluded from plaintext UI and JSON backups.
-2. **Privacy Enforcement (`AiRouter`, `ExternalConnectorService`, `AgentToolRegistry`):**
-   - When **Local Private Mode**, **Dedicated Offline Mode**, or **Master External Lockdown** is active, external AI calls, web searches, and external connectors are blocked at the service/router layer and recorded in the Privacy Access Log.
-
----
+1. **Local-first AI:** The Local LLM is intended for ordinary private/offline tasks. Actual speed and memory use depend on the selected model and the phone; device benchmarking is still required.
+2. **Gemini REST:** Google Gemini is an optional cloud provider configured with a Google AI Studio API key. The fresh-install preset is disabled until the owner adds a key and enables/tests it. No Firebase AI Logic or Firebase App Check runtime is used.
+3. **Credential protection:** API keys, OAuth access/refresh tokens, and connector secrets use the existing Android Keystore AES-256-GCM flow (`KeystoreCryptoManager`). Keys must never be committed to source control or included in a shared APK.
+4. **Routing safety:** An enabled provider is not automatically selected just because it exists. The user must configure the intended default/task/fallback route; an unselected cloud provider must not silently receive requests.
+5. **Privacy enforcement (`AiRouter`, `ExternalConnectorService`, `AgentToolRegistry`):** Local Private Mode, Dedicated Offline Mode, and Master External Lockdown are intended to block external AI calls, web searches, and external connectors at the service/router layer and record access in the Privacy Access Log.
 
 ## Personal APK Permissions Disclosure
 
-Built strictly for personal installation on the owner's device (e.g., Samsung Galaxy A25, Android 16):
+Designed for personal installation; the Samsung Galaxy A25 / Android 16 is the intended device for the owner's hands-on validation. The current CI build is not a substitute for testing on that phone:
 
 - Install-time: `INTERNET`, `ACCESS_NETWORK_STATE`, `VIBRATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION`, `RECEIVE_BOOT_COMPLETED`.
 - Runtime (contextual): `RECORD_AUDIO`, `POST_NOTIFICATIONS`, `READ_CALENDAR`, `WRITE_CALENDAR`, `READ_CONTACTS`, `ACCESS_COARSE_LOCATION`, `SEND_SMS`.
@@ -50,9 +50,20 @@ Built strictly for personal installation on the owner's device (e.g., Samsung Ga
 
 ## Build, Verification & GitHub Actions CI
 
-`.github/workflows/android-ci.yml` runs **two independent jobs** (`test` and `build-apk`), generating a temporary CI `debug.keystore` when absent so signing matches `app/build.gradle.kts` (`debugConfig`):
-- **`test` job:** Pre-caches and verifies `org.robolectric:android-all-instrumented:16-robolectric-13921718-i7` in `.robolectric-cache` and executes `./gradlew :app:testDebugUnitTest -Drobolectric.offline=true ...`, uploading `PDA-test-reports`.
-- **`build-apk` job:** Runs `./gradlew :app:assembleDebug` independently of test outcomes, verifies `app/build/outputs/apk/debug/app-debug.apk`, and uploads `PDA-debug-apk`.
+`.github/workflows/android-ci.yml` runs the validation job first. The Debug APK job has `needs: test`, so it starts only after unit/Robolectric tests and Android Lint pass. The workflow verifies the APK ZIP and uploads `PDA-debug-apk`; test and lint reports are uploaded separately. The latest verified run is [Run #69](https://github.com/nextrsolutions-afk/PDA/actions/runs/48727108149). The APK is approximately **74 MB** before GitHub's artifact ZIP compression. GitHub Actions artifacts expire according to the retention date shown on the run page; they are not permanent releases.
+
+## Remaining Validation Before Final Sign-off
+
+These checks cannot be truthfully marked complete from CI alone:
+
+- Install the APK on the actual Samsung Galaxy A25 and verify first launch, navigation, and app upgrade/data preservation.
+- Add the owner's Gemini API key in the app, enable the Gemini REST provider, and test a real request. The key must remain inside the app's secure settings and must not be sent in chat or committed to GitHub.
+- Download/select the intended Local LLM model and benchmark startup, response speed, RAM use, storage use, and thermal/battery impact on the phone.
+- Grant each Android permission only when testing its feature: microphone, notifications, accessibility, notification listener, screen capture, SMS, calendar/contacts, and DND.
+- Complete real OAuth authorization and test Gmail, Drive, Calendar, and other connectors with the owner's own accounts. CI cannot validate the owner's account permissions or external provider quotas.
+- Check background scheduling, reboot recovery, and battery-optimization behavior on the phone. Android may delay background work; continuous execution is not guaranteed.
+
+No claim of device-tested, production-ready, unlimited background operation, or self-training is made by a successful CI build.
 
 ```bash
 # Run unit & Robolectric tests
