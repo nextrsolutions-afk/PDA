@@ -521,3 +521,23 @@ Synchronization rules:
 8. If GitHub and Dropbox copies disagree, treat the latest reviewed GitHub commit as the technical source of truth, reconcile the Paper copy, and record the synchronization.
 
 The Dropbox folder structure is for durable project documentation and deliverables. Runtime task state, checkpoints, credentials, and private conversation context remain in the PDA app's local database/secure storage unless the user explicitly enables an approved backup policy.
+
+
+## 20. Single-project focus workspace
+
+When a user opens a project, PDA should switch into a dedicated full-screen workspace for that project. The global project list, drawer gestures, bottom navigation, navigation rail, global search, profile menu, and unrelated app actions are hidden while the workspace is active. The visible shell keeps only a clear Back control and the project workspace title; the selected project's content occupies the available width and height.
+
+Back returns to the project list without deleting, stopping, or resetting the project. It must not cancel an active background task. Re-entering the project restores its latest persisted state.
+
+The workspace should consolidate:
+- Project name, status, description, deadline, and progress.
+- Project instructions, approved scope, and current context.
+- Milestones and linked tasks.
+- Autonomous agent current phase, current action, execution timeline, and checkpoint.
+- Provider/tool currently in use, fallback reason, and quota/cost state.
+- User approvals and blockers requiring intervention.
+- Pause, resume, stop, and cancel controls for an actual running agent task.
+
+The first UI implementation may display existing project records, milestones, and linked tasks. It must not imply that the autonomous task runner, provider orchestration, execution timeline, or pause/resume controls are already implemented. These appear only when backed by real persisted execution state.
+
+The project workspace must use the full available app content width rather than the standard centered content constraint. Hardware/system Back and the visible Back button should navigate to the prior project list. Global navigation must not be accessible by drawer swipe while focus mode is active. The project itself remains active after leaving the workspace unless the user explicitly pauses or stops its execution.
