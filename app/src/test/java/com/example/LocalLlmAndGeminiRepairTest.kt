@@ -509,14 +509,14 @@ class LocalLlmAndGeminiRepairTest {
 
     @Test
     fun geminiRestAndLegacyDefaults_enforceDefaultsDynamicEndpointRewriteSafeErrorsAndMigrationRepair() = runTest {
-        assertEquals("gemini-4-hydrogen", GeminiRestAdapter.DEFAULT_GEMINI_MODEL)
+        assertEquals("gemini-3.8-flash", GeminiRestAdapter.DEFAULT_GEMINI_MODEL)
         assertEquals("gemini-3.5-flash-lite", GeminiRestAdapter.FAST_LITE_GEMINI_MODEL)
 
         assertEquals(
-            "/models/gemini-4-hydrogen:streamGenerateContent?alt=sse",
+            "/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
             GeminiRestAdapter.resolveGeminiEndpointPath(
                 "/models/gemini-2.5-flash:streamGenerateContent",
-                "gemini-4-hydrogen"
+                "gemini-3.8-flash"
             )
         )
         assertEquals(
@@ -548,7 +548,7 @@ class LocalLlmAndGeminiRepairTest {
         )
         aiRepo.repairUntouchedLegacyDefaults()
         val allProviders = aiRepo.getAiProvidersSync()
-        assertEquals("gemini-4-hydrogen", allProviders.first { it.name == "Built-in Firebase" }.modelName)
+        assertEquals("gemini-3.8-flash", allProviders.first { it.name == "Built-in Firebase" }.modelName)
         assertEquals("gemini-custom-tuned", allProviders.first { it.name == "User Custom Gemini" }.modelName)
 
         // Verify GeminiRestAdapter testConnection surfaces HTTP status without leaking secret API key
