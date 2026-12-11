@@ -101,6 +101,7 @@ import com.example.ui.modules.LibraryScreen
 import com.example.ui.modules.LifeModulesViewModel
 import com.example.ui.modules.MoreHubScreen
 import com.example.ui.modules.ProjectsScreen
+import com.example.ui.modules.ProjectWorkspaceScreen
 import com.example.ui.navigation.PdaDrawerContent
 import com.example.ui.navigation.PdaEmblem
 import com.example.ui.navigation.PdaRoute
@@ -255,6 +256,7 @@ fun PdaApp(
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentDestination = backStackEntry?.destination
+        val isProjectWorkspace = currentDestination?.hasRoute<PdaRoute.ProjectWorkspace>() == true
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val coroutineScope = rememberCoroutineScope()
 
@@ -277,6 +279,7 @@ fun PdaApp(
             currentDestination.hasRoute<PdaRoute.Finance>() -> "Finance"
             currentDestination.hasRoute<PdaRoute.Learning>() -> "Learning"
             currentDestination.hasRoute<PdaRoute.Projects>() -> "Projects"
+            currentDestination.hasRoute<PdaRoute.ProjectWorkspace>() -> "Project Workspace"
             currentDestination.hasRoute<PdaRoute.Memory>() -> "Personal Memory"
             currentDestination.hasRoute<PdaRoute.Research>() -> "Knowledge & Research"
             currentDestination.hasRoute<PdaRoute.AuditLog>() -> "Agent Audit Log"
@@ -353,6 +356,7 @@ fun PdaApp(
         Box(modifier = Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
+                gesturesEnabled = !isProjectWorkspace,
             drawerContent = {
                 PdaDrawerContent(
                     currentDestination = currentDestination,
@@ -372,6 +376,26 @@ fun PdaApp(
                     containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
                         Column {
+                            if (isProjectWorkspace) {
+                                TopAppBar(
+                                    title = { Text("Project Workspace", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    navigationIcon = {
+                                        IconButton(
+                                            onClick = { navController.popBackStack() },
+                                            modifier = Modifier.testTag("project_workspace_back")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = "Back to projects"
+                                            )
+                                        }
+                                    },
+                                    colors = TopAppBarDefaults.topAppBarColors(
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        titleContentColor = MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            } else {
                             TopAppBar(
                                 colors = TopAppBarDefaults.topAppBarColors(
                                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -542,13 +566,14 @@ fun PdaApp(
                                     }
                                 }
                             )
+                            }
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                             )
                         }
                     },
                     bottomBar = {
-                        if (!useNavRail && isTopLevel) {
+                        if (!isProjectWorkspace && !useNavRail && isTopLevel) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 tonalElevation = 3.dp
@@ -603,7 +628,7 @@ fun PdaApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        if (useNavRail) {
+                        if (useNavRail && !isProjectWorkspace) {
                             NavigationRail(
                                 modifier = Modifier.fillMaxHeight(),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -638,7 +663,7 @@ fun PdaApp(
                                 startDestination = PdaRoute.Assistant,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .widthIn(max = PdaSpacing.maxContentWidth)
+                                    .then(if (isProjectWorkspace) Modifier else Modifier.widthIn(max = PdaSpacing.maxContentWidth))
                             ) {
                                 composable<PdaRoute.Home> {
                                     HomeScreen(
@@ -750,7 +775,17 @@ fun PdaApp(
                                 composable<PdaRoute.Projects> {
                                     ProjectsScreen(
                                         viewModel = lifeModulesViewModel,
-                                        deviceManager = container.deviceManager
+                                        deviceManager = container.deviceManager,
+                                        onOpenProject = { projectId ->
+                                            navController.navigate(PdaRoute.ProjectWorkspace(projectId))
+                                        }
+                                    )
+                                }
+                                composable<PdaRoute.ProjectWorkspace> { entry ->
+                                    val route = entry.toRoute<PdaRoute.ProjectWorkspace>()
+                                    ProjectWorkspaceScreen(
+                                        projectId = route.projectId,
+                                        viewModel = lifeModulesViewModel
                                     )
                                 }
                                 composable<PdaRoute.Memory> {
