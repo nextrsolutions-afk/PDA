@@ -586,4 +586,15 @@ class LocalLlmAndGeminiRepairTest {
             server.stop(0)
         }
     }
+    @Test
+    fun freshInstallSeedsDisabledGeminiRestProviderWithoutFirebase() = runTest {
+        val providers = aiRepo.getAiProvidersSync()
+
+        assertEquals(1, providers.size)
+        val seeded = providers.single()
+        assertEquals(AiProviderKind.GEMINI_REST.name, seeded.providerType)
+        assertEquals("gemini-3.8-flash", seeded.modelName)
+        assertFalse(seeded.enabled)
+        assertTrue(seeded.isDefault)
+    }
 }
