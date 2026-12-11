@@ -104,15 +104,31 @@ class LocalLlmAndGeminiRepairTest {
             .joinToString("") { "%02x".format(it) }
 
     @Test
-    fun curatedModelCatalog_usesVerifiedPublicApache2Qwen25LitertLm() {
+    fun curatedModelCatalog_usesVerifiedQwenModelsAndKeepsGemma3nAdvanced() {
         val models = LocalLlmManager.DEFAULT_CURATED_MODELS
         assertTrue(models.isNotEmpty())
-        val qwen = models.first { it.id == "qwen2_5_1_5b_litertlm" }
-        assertEquals("Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm", qwen.fileName)
-        assertTrue(qwen.downloadUrl.startsWith("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/"))
-        assertEquals(1598603264L, qwen.exactSizeBytes)
-        assertEquals("2ac49902133f729199bbd23ad6714df32b20585c786f2546d2293cc371f35278", qwen.expectedSha256)
-        assertFalse(qwen.requiresAuth)
+
+        val smallDefault = models.first()
+        assertEquals("qwen2_0_5b_instruct_litertlm", smallDefault.id)
+        assertTrue(smallDefault.minAvailableRamMb < 5000)
+
+        val qwen25 = models.first { it.id == "qwen2_5_1_5b_litertlm" }
+        assertEquals("Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm", qwen25.fileName)
+        assertTrue(qwen25.downloadUrl.startsWith("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/"))
+        assertEquals(1598603264L, qwen25.exactSizeBytes)
+        assertEquals("2ac49902133f729199bbd23ad6714df32b20585c786f2546d2293cc371f35278", qwen25.expectedSha256)
+        assertFalse(qwen25.requiresAuth)
+
+        val qwen3 = models.first { it.id == "qwen3_0_6b_litertlm" }
+        assertEquals(613722264L, qwen3.exactSizeBytes)
+        assertEquals("c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108", qwen3.expectedSha256)
+        assertFalse(qwen3.requiresAuth)
+        assertTrue(qwen3.minAvailableRamMb < 5000)
+
+        val gemma3n = models.first { it.id == "gemma3n_e2b_litertlm" }
+        assertTrue(gemma3n.requiresAuth)
+        assertTrue(gemma3n.minAvailableRamMb > 5000)
+        assertTrue(gemma3n.downloadUrl.contains("google/gemma-3n-E2B-it-litert-lm"))
     }
 
     @Test
