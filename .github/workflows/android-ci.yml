@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Avoid overlapping PR builds repeatedly downloading the same dependency graph.
+concurrency:
+  group: android-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Unit, Robolectric Tests & Lint
