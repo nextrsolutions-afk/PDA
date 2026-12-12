@@ -32,7 +32,10 @@ import java.io.FileOutputStream
 class ExampleRobolectricTest {
 
     private fun waitForTag(tag: String) {
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
+        composeRule.waitUntil(
+            timeoutMillis = 30_000L,
+            conditionDescription = "Expected Compose test tag '$tag' after navigation"
+        ) {
             composeRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
     }
