@@ -101,6 +101,7 @@ import com.example.ui.modules.LibraryScreen
 import com.example.ui.modules.LifeModulesViewModel
 import com.example.ui.modules.MoreHubScreen
 import com.example.ui.modules.ProjectsScreen
+import com.example.ui.modules.ProjectWorkspaceScreen
 import com.example.ui.navigation.PdaDrawerContent
 import com.example.ui.navigation.PdaEmblem
 import com.example.ui.navigation.PdaRoute
@@ -144,11 +145,7 @@ private data class TopLevelNavItem(
 )
 
 private val topLevelDestinations = listOf(
-    TopLevelNavItem(PdaRoute.Home, "Home", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_home"),
-    TopLevelNavItem(PdaRoute.Assistant, "Chat", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_assistant"),
-    TopLevelNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, Icons.Outlined.Bolt, "nav_automations"),
-    TopLevelNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Rounded.MenuBook, "nav_library"),
-    TopLevelNavItem(PdaRoute.More, "More", Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_more")
+    TopLevelNavItem(PdaRoute.Assistant, "Chat", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_assistant")
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -255,6 +252,7 @@ fun PdaApp(
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentDestination = backStackEntry?.destination
+        val isProjectWorkspace = currentDestination?.hasRoute<PdaRoute.ProjectWorkspace>() == true
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val coroutineScope = rememberCoroutineScope()
 
@@ -263,7 +261,7 @@ fun PdaApp(
         } || currentDestination == null
 
         val screenTitle = when {
-            currentDestination == null || currentDestination.hasRoute<PdaRoute.Assistant>() -> "Assistant"
+            currentDestination == null || currentDestination.hasRoute<PdaRoute.Assistant>() -> "PDA"
             currentDestination.hasRoute<PdaRoute.Home>() -> "PDA"
             currentDestination.hasRoute<PdaRoute.Automations>() -> "Automations"
             currentDestination.hasRoute<PdaRoute.Library>() -> "Library"
@@ -277,6 +275,7 @@ fun PdaApp(
             currentDestination.hasRoute<PdaRoute.Finance>() -> "Finance"
             currentDestination.hasRoute<PdaRoute.Learning>() -> "Learning"
             currentDestination.hasRoute<PdaRoute.Projects>() -> "Projects"
+            currentDestination.hasRoute<PdaRoute.ProjectWorkspace>() -> "Project Workspace"
             currentDestination.hasRoute<PdaRoute.Memory>() -> "Personal Memory"
             currentDestination.hasRoute<PdaRoute.Research>() -> "Knowledge & Research"
             currentDestination.hasRoute<PdaRoute.AuditLog>() -> "Agent Audit Log"
@@ -353,11 +352,18 @@ fun PdaApp(
         Box(modifier = Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
+                gesturesEnabled = !isProjectWorkspace,
             drawerContent = {
                 PdaDrawerContent(
                     currentDestination = currentDestination,
                     preferences = prefs,
                     activeProviderLabel = assistantUiState.activeProviderLabel,
+                    recentConversations = assistantUiState.conversations,
+                    activeConversationId = assistantUiState.activeConversationId,
+                    onSelectConversation = { conversationId ->
+                        assistantViewModel.selectConversation(conversationId)
+                        navigateTopLevel(PdaRoute.Assistant)
+                    },
                     onNavigate = navigateAny,
                     onNewChat = startNewChatAndOpen,
                     onCloseDrawer = { coroutineScope.launch { drawerState.close() } }
@@ -372,6 +378,26 @@ fun PdaApp(
                     containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
                         Column {
+                            if (isProjectWorkspace) {
+                                TopAppBar(
+                                    title = { Text("Project Workspace", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    navigationIcon = {
+                                        IconButton(
+                                            onClick = { navController.popBackStack() },
+                                            modifier = Modifier.testTag("project_workspace_back")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = "Back to projects"
+                                            )
+                                        }
+                                    },
+                                    colors = TopAppBarDefaults.topAppBarColors(
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        titleContentColor = MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            } else {
                             TopAppBar(
                                 colors = TopAppBarDefaults.topAppBarColors(
                                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -421,15 +447,6 @@ fun PdaApp(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (isTopLevel) {
-                                                Text(
-                                                    text = if (prefs.masterExternalLockdown) "Lockdown Active" else assistantUiState.activeProviderLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
                                         }
                                     }
                                 },
@@ -445,110 +462,17 @@ fun PdaApp(
                                             contentDescription = "New Chat"
                                         )
                                     }
-                                    if (currentDestination?.hasRoute<PdaRoute.GlobalSearch>() != true) {
-                                        IconButton(
-                                            onClick = { navigateAny(PdaRoute.GlobalSearch) },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("topbar_search_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Search,
-                                                contentDescription = "Global Search"
-                                            )
-                                        }
-                                    }
-                                    Box {
-                                        IconButton(
-                                            onClick = { showProfileMenu = true },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("topbar_profile_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AccountCircle,
-                                                contentDescription = "Account and settings"
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = showProfileMenu,
-                                            onDismissRequest = { showProfileMenu = false }
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(
-                                                    horizontal = PdaSpacing.md,
-                                                    vertical = PdaSpacing.xs
-                                                )
-                                            ) {
-                                                Text(
-                                                    text = prefs.userName,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = if (prefs.masterExternalLockdown) {
-                                                        "External Lockdown Active"
-                                                    } else {
-                                                        prefs.privacyMode.label
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            HorizontalDivider()
-                                            DropdownMenuItem(
-                                                text = { Text("Edit Home Dashboard") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.EditDashboard)
-                                                },
-                                                modifier = Modifier.testTag("profile_menu_edit_dashboard")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Owner Security Center") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.SecurityCenter)
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Settings") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.Settings)
-                                                },
-                                                modifier = Modifier.testTag("profile_menu_settings")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Help & About") },
-                                                leadingIcon = {
-                                                    Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.HelpAbout)
-                                                }
-                                            )
-                                        }
-                                    }
+
                                 }
                             )
+                            }
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                             )
                         }
                     },
                     bottomBar = {
-                        if (!useNavRail && isTopLevel) {
+                        if (!isProjectWorkspace && !useNavRail && isTopLevel && topLevelDestinations.size > 1) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 tonalElevation = 3.dp
@@ -603,7 +527,7 @@ fun PdaApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        if (useNavRail) {
+                        if (useNavRail && !isProjectWorkspace && topLevelDestinations.size > 1) {
                             NavigationRail(
                                 modifier = Modifier.fillMaxHeight(),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -638,7 +562,7 @@ fun PdaApp(
                                 startDestination = PdaRoute.Assistant,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .widthIn(max = PdaSpacing.maxContentWidth)
+                                    .then(if (isProjectWorkspace) Modifier else Modifier.widthIn(max = PdaSpacing.maxContentWidth))
                             ) {
                                 composable<PdaRoute.Home> {
                                     HomeScreen(
@@ -750,7 +674,17 @@ fun PdaApp(
                                 composable<PdaRoute.Projects> {
                                     ProjectsScreen(
                                         viewModel = lifeModulesViewModel,
-                                        deviceManager = container.deviceManager
+                                        deviceManager = container.deviceManager,
+                                        onOpenProject = { projectId ->
+                                            navController.navigate(PdaRoute.ProjectWorkspace(projectId))
+                                        }
+                                    )
+                                }
+                                composable<PdaRoute.ProjectWorkspace> { entry ->
+                                    val route = entry.toRoute<PdaRoute.ProjectWorkspace>()
+                                    ProjectWorkspaceScreen(
+                                        projectId = route.projectId,
+                                        viewModel = lifeModulesViewModel
                                     )
                                 }
                                 composable<PdaRoute.Memory> {

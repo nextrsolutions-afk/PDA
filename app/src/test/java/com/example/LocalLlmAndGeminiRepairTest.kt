@@ -10,7 +10,6 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
-import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.GeminiRestAdapter
 import com.example.core.ai.LocalGatewayStatus
 import com.example.core.ai.LocalInferenceGateway
@@ -19,6 +18,7 @@ import com.example.core.offline.LocalLlmAvailabilityReason
 import com.example.core.offline.LocalLlmManager
 import com.example.core.offline.LocalLlmRuntimeState
 import com.example.core.offline.WifiRequiredDownloadException
+import com.example.core.voice.HelloPdaWakeService
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AiAuthMethod
@@ -104,15 +104,31 @@ class LocalLlmAndGeminiRepairTest {
             .joinToString("") { "%02x".format(it) }
 
     @Test
-    fun curatedModelCatalog_usesVerifiedPublicApache2Qwen25LitertLm() {
+    fun curatedModelCatalog_usesVerifiedQwenModelsAndKeepsGemma3nAdvanced() {
         val models = LocalLlmManager.DEFAULT_CURATED_MODELS
         assertTrue(models.isNotEmpty())
-        val qwen = models.first { it.id == "qwen2_5_1_5b_litertlm" }
-        assertEquals("Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm", qwen.fileName)
-        assertTrue(qwen.downloadUrl.startsWith("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/"))
-        assertEquals(1598603264L, qwen.exactSizeBytes)
-        assertEquals("2ac49902133f729199bbd23ad6714df32b20585c786f2546d2293cc371f35278", qwen.expectedSha256)
-        assertFalse(qwen.requiresAuth)
+
+        val smallDefault = models.first()
+        assertEquals("qwen2_0_5b_instruct_litertlm", smallDefault.id)
+        assertTrue(smallDefault.minAvailableRamMb < 5000)
+
+        val qwen25 = models.first { it.id == "qwen2_5_1_5b_litertlm" }
+        assertEquals("Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm", qwen25.fileName)
+        assertTrue(qwen25.downloadUrl.startsWith("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/"))
+        assertEquals(1598603264L, qwen25.exactSizeBytes)
+        assertEquals("2ac49902133f729199bbd23ad6714df32b20585c786f2546d2293cc371f35278", qwen25.expectedSha256)
+        assertFalse(qwen25.requiresAuth)
+
+        val qwen3 = models.first { it.id == "qwen3_0_6b_litertlm" }
+        assertEquals(613722264L, qwen3.exactSizeBytes)
+        assertEquals("c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108", qwen3.expectedSha256)
+        assertFalse(qwen3.requiresAuth)
+        assertTrue(qwen3.minAvailableRamMb < 5000)
+
+        val gemma3n = models.first { it.id == "gemma3n_e2b_litertlm" }
+        assertTrue(gemma3n.requiresAuth)
+        assertTrue(gemma3n.minAvailableRamMb > 5000)
+        assertTrue(gemma3n.downloadUrl.contains("google/gemma-3n-E2B-it-litert-lm"))
     }
 
     @Test
@@ -297,7 +313,7 @@ class LocalLlmAndGeminiRepairTest {
         org.robolectric.Shadows.shadowOf(am).setMemoryInfo(
             ActivityManager.MemoryInfo().apply {
                 totalMem = 6L * 1024L * 1024L * 1024L
-                availMem = 3L * 1024L * 1024L * 1024L
+                availMem = 5L * 1024L * 1024L * 1024L
             }
         )
         val llm = LocalLlmManager(context, aiRepo, prefsRepo, keystoreCrypto = keystore)
@@ -509,15 +525,15 @@ class LocalLlmAndGeminiRepairTest {
     }
 
     @Test
-    fun geminiRestAndFirebase_enforceDefaultsDynamicEndpointRewriteSafeErrorsAndMigrationRepair() = runTest {
-        assertEquals("gemini-4-hydrogen", GeminiRestAdapter.DEFAULT_GEMINI_MODEL)
+    fun geminiRestAndLegacyDefaults_enforceDefaultsDynamicEndpointRewriteSafeErrorsAndMigrationRepair() = runTest {
+        assertEquals("gemini-3.8-flash", GeminiRestAdapter.DEFAULT_GEMINI_MODEL)
         assertEquals("gemini-3.5-flash-lite", GeminiRestAdapter.FAST_LITE_GEMINI_MODEL)
 
         assertEquals(
-            "/models/gemini-4-hydrogen:streamGenerateContent?alt=sse",
+            "/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
             GeminiRestAdapter.resolveGeminiEndpointPath(
                 "/models/gemini-2.5-flash:streamGenerateContent",
-                "gemini-4-hydrogen"
+                "gemini-3.8-flash"
             )
         )
         assertEquals(
@@ -527,18 +543,6 @@ class LocalLlmAndGeminiRepairTest {
                 "gemini-3.5-flash-lite"
             )
         )
-
-        val firebaseModels = FirebaseGeminiAiProvider().fetchAvailableModelDetails(
-            config = AiProviderConfigEntity(
-                name = "Firebase",
-                providerType = AiProviderKind.FIREBASE_GEMINI.name,
-                modelName = "gemini-4-hydrogen"
-            ),
-            apiKey = null
-        )
-        assertTrue(firebaseModels.any { it.id == "gemini-4-hydrogen" })
-        assertTrue(firebaseModels.any { it.id == "gemini-3.5-flash-lite" })
-        assertFalse(firebaseModels.any { it.id.startsWith("gemini-2.5") })
 
         // Verify repairUntouchedLegacyDefaults updates untouched defaults while preserving custom user model
         aiRepo.saveAiProvider(
@@ -561,7 +565,7 @@ class LocalLlmAndGeminiRepairTest {
         )
         aiRepo.repairUntouchedLegacyDefaults()
         val allProviders = aiRepo.getAiProvidersSync()
-        assertEquals("gemini-4-hydrogen", allProviders.first { it.name == "Built-in Firebase" }.modelName)
+        assertEquals("gemini-3.8-flash", allProviders.first { it.name == "Built-in Firebase" }.modelName)
         assertEquals("gemini-custom-tuned", allProviders.first { it.name == "User Custom Gemini" }.modelName)
 
         // Verify GeminiRestAdapter testConnection surfaces HTTP status without leaking secret API key
@@ -599,4 +603,64 @@ class LocalLlmAndGeminiRepairTest {
             server.stop(0)
         }
     }
+    @Test
+    fun freshInstallSeedsDisabledGeminiRestProviderWithoutFirebase() = runTest {
+        val providers = aiRepo.getAiProvidersSync()
+
+        assertEquals(1, providers.size)
+        val seeded = providers.single()
+        assertEquals(AiProviderKind.GEMINI_REST.name, seeded.providerType)
+        assertEquals("gemini-3.8-flash", seeded.modelName)
+        assertFalse(seeded.enabled)
+        assertTrue(seeded.isDefault)
+    }
+    @Test
+    fun existingFirebaseDefaultMigratesToDisabledGeminiRestPreset() = runTest {
+        aiRepo.saveAiProvider(
+            AiProviderConfigEntity(
+                name = "Legacy Firebase",
+                providerType = AiProviderKind.FIREBASE_GEMINI.name,
+                modelName = "gemini-2.5-flash",
+                enabled = true,
+                isDefault = true
+            )
+        )
+
+        val providers = aiRepo.getAiProvidersSync()
+        val legacy = providers.first { it.providerType == AiProviderKind.FIREBASE_GEMINI.name }
+        val gemini = providers.first { it.providerType == AiProviderKind.GEMINI_REST.name }
+
+        assertFalse(legacy.enabled)
+        assertFalse(legacy.isDefault)
+        assertFalse(gemini.enabled)
+        assertTrue(gemini.isDefault)
+        assertEquals("gemini-3.8-flash", gemini.modelName)
+    }
+    @Test
+    fun wakeWordMatcherAcceptsPdaPdAndPronunciationVariantsWithoutMatchingPdf() {
+        assertEquals("open ChatGPT", HelloPdaWakeService.extractWakeCommand("Hey PDA, open ChatGPT"))
+        assertEquals("open settings", HelloPdaWakeService.extractWakeCommand("Hello PD open settings"))
+        assertEquals("open settings", HelloPdaWakeService.extractWakeCommand("Hey P.D. open settings"))
+        assertEquals("open ChatGPT", HelloPdaWakeService.extractWakeCommand("Hey pee dee open ChatGPT"))
+        assertEquals("open ChatGPT", HelloPdaWakeService.extractWakeCommand("Hello pee dee ay, open ChatGPT"))
+        assertEquals("Hello PDA", HelloPdaWakeService.extractWakeCommand("PD"))
+        assertEquals("Hello PDA", HelloPdaWakeService.extractWakeCommand("PDA"))
+        assertNull(HelloPdaWakeService.extractWakeCommand("Open PDF reader"))
+    }
+
+    @Test
+    fun curatedModelCatalogIncludesSmallerVerifiedQwenModel() {
+        val model = LocalLlmManager.DEFAULT_CURATED_MODELS.first {
+            it.id == "qwen2_0_5b_instruct_litertlm"
+        }
+        assertEquals("Qwen2_0.5B_Instruct.litertlm", model.fileName)
+        assertEquals(647L, model.approximateSizeMb)
+        assertEquals(2048, model.minRamMb)
+        assertEquals(
+            "0f01cc004b8eb62b92ba6be85ed05a248ba0d2f78af94c4949b313eccfb4c157",
+            model.expectedSha256
+        )
+        assertTrue(model.downloadUrl.endsWith("/Qwen2_0.5B_Instruct.litertlm"))
+    }
+
 }

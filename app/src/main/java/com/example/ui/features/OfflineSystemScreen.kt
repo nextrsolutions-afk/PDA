@@ -376,7 +376,7 @@ fun OfflineSystemScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Supported format: .litertlm only (.gguf is NOT supported by LiteRT-LM). When Local AI is ON and a verified model is active, ordinary chat runs locally first and falls back to Gemini only when permitted.",
+                    text = "Supported format: .litertlm only (.gguf is NOT supported by LiteRT-LM). Download multiple models on demand; they stay on the phone and use available internal storage (up to 20 GB if the device has that much free). When Local AI is ON, ordinary chat runs locally first and uses Gemini only when permitted.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -401,7 +401,7 @@ fun OfflineSystemScreen(
                 )
                 PdaSwitchRow(
                     title = "Download on Wi-Fi Only",
-                    subtitle = "Protects mobile data when downloading 1.5 GB+ .litertlm bundles; metered downloads prompt before continuing",
+                    subtitle = "Protects mobile data during large .litertlm model downloads; metered downloads prompt before continuing",
                     checked = prefs.localAiWifiOnlyDownload,
                     onCheckedChange = { wifiOnly ->
                         scope.launch {
@@ -426,6 +426,38 @@ fun OfflineSystemScreen(
                     },
                     switchTestTag = "local_ai_allow_unverified_switch"
                 )
+
+                Text("Available Local Models", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "PDA checks live available RAM before loading. It uses a small model for normal chat and can automatically select a stronger installed model for complex or long requests. Only one chat model stays loaded at a time; the previous model is released before switching.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                container.localLlmManager.curatedModels.forEach { spec ->
+                    val installedModel = installedModels.firstOrNull { it.id == spec.id }
+                    PdaCard(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        Text(spec.displayName, style = MaterialTheme.typography.titleSmall)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Download: about ${spec.approximateSizeMb} MB • Estimated peak RAM: about ${spec.estimatedPeakRamMb} MB • Free RAM gate: ${maxOf(spec.minAvailableRamMb, spec.estimatedPeakRamMb + 512)} MB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(spec.description, style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        PdaPrimaryButton(
+                            label = if (installedModel != null) "Download Again" else "Download Model",
+                            icon = Icons.Rounded.CloudDownload,
+                            onClick = { launchCuratedDownload(spec) }
+                        )
+                    }
+                }
 
                 val recommendedSpec = container.localLlmManager.curatedModels.firstOrNull()
                 if (llmSnapshot.needsFirstUseSetup &&

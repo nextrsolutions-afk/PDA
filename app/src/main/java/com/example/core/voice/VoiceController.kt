@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
@@ -156,7 +157,16 @@ class VoiceController(context: Context) {
             runCatching {
                 runCatching { speechRecognizer?.cancel() }
                 runCatching { speechRecognizer?.destroy() }
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+                val recognizer = if (
+                    preferOffline &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+                ) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(appContext)
+                }
+                speechRecognizer = recognizer.apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             _voiceState.value = if (wakePhraseMode) {
@@ -212,7 +222,8 @@ class VoiceController(context: Context) {
 
                         override fun onResults(results: Bundle?) {
                             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            val text = matches?.firstOrNull().orEmpty().trim()
+                            // Prefer the first non-empty candidate when a service returns alternatives.
+                            val text = matches?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                             _rmsLevel.value = 0f
                             _voiceState.value = VoiceState.IDLE
                             _partialTranscript.value = ""
@@ -230,15 +241,12 @@ class VoiceController(context: Context) {
                             if (text.isNotEmpty()) {
                                 _lastFinalTranscript.value = text
                                 if (wakePhraseMode) {
-                                    val normalized = text.lowercase()
-                                    if (normalized.contains("hello pda") || normalized.contains("hey pda") || normalized.contains("hi pda")) {
-                                        val stripped = text
-                                            .replace(Regex("(?i)(hello|hey|hi)\\s+pda[,:\\s]*"), "")
-                                            .trim()
-                                        if (stripped.isNotEmpty()) {
+                                    val wakeCommand = HelloPdaWakeService.extractWakeCommand(text)
+                                    if (wakeCommand != null) {
+                                        if (!wakeCommand.equals("Hello PDA", ignoreCase = true)) {
                                             activeCallback = null
                                             activeErrorCallback = null
-                                            cb?.invoke(stripped)
+                                            cb?.invoke(wakeCommand)
                                         } else {
                                             mainHandler.post {
                                                 startListening(
@@ -253,7 +261,7 @@ class VoiceController(context: Context) {
                                     } else {
                                         activeCallback = null
                                         activeErrorCallback = null
-                                        val msg = "Say \"Hey PDA\" or \"Hello PDA\" followed by your request."
+                                        val msg = "Say “Hey PDA”, “Hey PD”, “PDA” or “PD”, followed by your request."
                                         _voiceError.value = msg
                                         errCb?.invoke(msg)
                                     }
@@ -275,7 +283,7 @@ class VoiceController(context: Context) {
 
                         override fun onPartialResults(partialResults: Bundle?) {
                             val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            val partial = matches?.firstOrNull().orEmpty()
+                            val partial = matches?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                             if (partial.isNotBlank()) {
                                 _partialTranscript.value = partial
                             }
@@ -290,7 +298,19 @@ class VoiceController(context: Context) {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.localeTag)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.localeTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                    // Bias supported Android recognition services toward common assistant
+                    // and device-control phrases without forcing a particular transcript.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        putStringArrayListExtra(
+                            RecognizerIntent.EXTRA_BIASING_STRINGS,
+                            arrayListOf(
+                                "Hey PDA", "Hello PDA", "open ChatGPT", "open settings",
+                                "call", "send a message", "battery settings",
+                                "Wi-Fi", "Bluetooth", "Google Assistant"
+                            )
+                        )
+                    }
                     if (preferOffline) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     }

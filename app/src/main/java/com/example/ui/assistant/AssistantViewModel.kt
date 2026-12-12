@@ -13,11 +13,11 @@ import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiProvider
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
+import com.example.core.ai.PdaAssistantInstructions
 import com.example.core.ai.AssistantReplyParser
 import com.example.core.ai.ChatAttachment
 import com.example.core.ai.ChatAttachmentCodec
 import com.example.core.ai.DiscoveredModelInfo
-import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
 import com.example.core.device.DeviceIntegrationManager
@@ -670,6 +670,11 @@ class AssistantViewModel(
         baseUrl: String,
         apiKey: String
     ) {
+        if (kind == AiProviderKind.FIREBASE_GEMINI) {
+            _providerKeyPrompt.value = null
+            _statusBanner.value = "Firebase AI has been removed. Add Google Gemini REST with an AI Studio API key instead."
+            return
+        }
         val crypto = keystoreCrypto ?: return
         if (name.isBlank() || modelName.isBlank()) return
         val scm = securityCenterManager
@@ -702,7 +707,6 @@ class AssistantViewModel(
                     },
                     authMethod = when (kind) {
                         AiProviderKind.GEMINI_REST, AiProviderKind.ANTHROPIC_CLAUDE -> AiAuthMethod.API_KEY_HEADER.name
-                        AiProviderKind.FIREBASE_GEMINI -> AiAuthMethod.FIREBASE_APP_CHECK.name
                         AiProviderKind.LOCAL_LLM -> AiAuthMethod.NONE.name
                         else -> AiAuthMethod.BEARER_TOKEN.name
                     },
@@ -715,7 +719,6 @@ class AssistantViewModel(
                     requestFormat = when (kind) {
                         AiProviderKind.GEMINI_REST -> AiRequestFormat.GEMINI_GENERATE_CONTENT.name
                         AiProviderKind.ANTHROPIC_CLAUDE -> AiRequestFormat.ANTHROPIC_MESSAGES.name
-                        AiProviderKind.FIREBASE_GEMINI -> AiRequestFormat.FIREBASE_AI_LOGIC.name
                         AiProviderKind.LOCAL_LLM -> AiRequestFormat.LOCAL_LITERT_LM.name
                         else -> AiRequestFormat.OPENAI_CHAT.name
                     },
@@ -1699,7 +1702,7 @@ class AssistantViewModel(
             kind = kind,
             modelName = params["modelName"].orEmpty().ifBlank {
                 when (kind) {
-                    AiProviderKind.GEMINI_REST -> "gemini-4-hydrogen"
+                    AiProviderKind.GEMINI_REST -> "gemini-3.8-flash"
                     AiProviderKind.ANTHROPIC_CLAUDE -> "claude-sonnet-4-20250514"
                     AiProviderKind.DEEPSEEK -> "deepseek-chat"
                     else -> "gpt-4o-mini"
@@ -2229,7 +2232,7 @@ class AssistantViewModel(
             }
         }.trim()
 
-        return FirebaseGeminiAiProvider.buildSystemInstruction(
+        return PdaAssistantInstructions.buildSystemInstruction(
             userName = prefs.userName,
             language = prefs.language,
             memoriesSummary = memoriesText,

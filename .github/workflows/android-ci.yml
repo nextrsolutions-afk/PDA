@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Avoid overlapping PR builds repeatedly downloading the same dependency graph.
+concurrency:
+  group: android-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Unit, Robolectric Tests & Lint
@@ -26,14 +31,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Ensure debug.keystore exists for CI
+      - name: Restore stable CI debug signing key
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          test -s ci/debug.keystore.base64
+          base64 --decode ci/debug.keystore.base64 > debug.keystore
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
 
       - name: Cache Robolectric Android SDK 36 Runtime
         uses: actions/cache@v5
@@ -88,6 +90,7 @@ jobs:
 
   build-apk:
     name: Build Debug APK
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -101,14 +104,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Ensure debug.keystore exists for CI
+      - name: Restore stable CI debug signing key
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          test -s ci/debug.keystore.base64
+          base64 --decode ci/debug.keystore.base64 > debug.keystore
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
 
       - name: Build Debug APK
         run: |

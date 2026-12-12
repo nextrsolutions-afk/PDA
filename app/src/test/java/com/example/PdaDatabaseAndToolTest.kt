@@ -12,13 +12,11 @@ import androidx.work.WorkManager
 import com.example.core.ai.AgentToolRegistry
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
-import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.PrivacyBlockedException
 import com.example.core.ai.SearchOutcome
 import com.example.core.ai.SearchProvider
 import com.example.core.ai.ToolProposal
 import com.example.core.ai.ToolRiskLevel
-import com.example.core.ai.configureAppCheck
 import com.example.core.device.DeviceIntegrationManager
 import com.example.core.notifications.ReminderScheduler
 import com.example.core.security.KeystoreCryptoManager
@@ -34,6 +32,8 @@ import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.QueuedMessageChannel
 import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.QueuedMessageStatus
+import com.example.data.local.entity.ProjectEntity
+import com.example.data.local.entity.ProjectMilestoneEntity
 import com.example.data.local.entity.RecurrenceType
 import com.example.data.local.entity.TaskEntity
 import com.example.data.preferences.ModelRoutingConfig
@@ -161,6 +161,48 @@ class PdaDatabaseAndToolTest {
         val convId = aiRepo.createConversation("Test Thread", "ENGLISH")
         assertTrue(convId > 0)
         assertTrue(aiRepo.getApprovedMemories().isEmpty())
+    }
+
+    @Test
+    fun projectLinkedTaskCompletion_preservesProjectAndUpdatesCompletion() = runTest {
+        val projectId = lifeRepo.saveProject(
+            ProjectEntity(title = "PDA UI", description = "Project workspace test")
+        )
+        val taskId = prodRepo.saveTask(
+            TaskEntity(title = "Wire project task action", projectId = projectId)
+        )
+        val task = prodRepo.tasks.first().first { it.id == taskId }
+
+        prodRepo.toggleTaskComplete(task)
+
+        val completed = prodRepo.tasks.first().first { it.id == taskId }
+        assertTrue(completed.isCompleted)
+        assertEquals(projectId, completed.projectId)
+
+        prodRepo.toggleTaskComplete(completed)
+
+        val reopened = prodRepo.tasks.first().first { it.id == taskId }
+        assertFalse(reopened.isCompleted)
+        assertEquals(projectId, reopened.projectId)
+    }
+
+    @Test
+    fun projectMilestoneCompletion_canBeCompletedAndReopened() = runTest {
+        val projectId = lifeRepo.saveProject(
+            ProjectEntity(title = "PDA project milestone test")
+        )
+        lifeRepo.addProjectMilestone(projectId, "Review project workspace")
+        val milestone = lifeRepo.projectMilestones.first().single { it.projectId == projectId }
+
+        lifeRepo.toggleProjectMilestone(milestone)
+        val completed = lifeRepo.projectMilestones.first().single { it.id == milestone.id }
+        assertTrue(completed.isCompleted)
+        assertEquals(projectId, completed.projectId)
+
+        lifeRepo.toggleProjectMilestone(completed)
+        val reopened = lifeRepo.projectMilestones.first().single { it.id == milestone.id }
+        assertFalse(reopened.isCompleted)
+        assertEquals(projectId, reopened.projectId)
     }
 
     @Test
@@ -938,22 +980,4 @@ class PdaDatabaseAndToolTest {
         assertFalse(safeRecall.reply.contains("Unapproved morning preference"))
     }
 
-    @Test
-    fun appCheckAndFirebaseProvider_handleMissingGoogleServicesGracefully() = runTest {
-        configureAppCheck(context, null)
-        val result = FirebaseGeminiAiProvider().testConnection(
-            config = AiProviderConfigEntity(
-                name = "Firebase Gemini",
-                providerType = AiProviderKind.FIREBASE_GEMINI.name,
-                modelName = "gemini-4-hydrogen"
-            ),
-            apiKey = null
-        )
-        assertFalse(result.success)
-        assertTrue(
-            "Expected Firebase error context, got: ${result.message}",
-            result.message.contains("google-services.json", ignoreCase = true) ||
-                result.message.contains("Firebase", ignoreCase = true)
-        )
-    }
 }

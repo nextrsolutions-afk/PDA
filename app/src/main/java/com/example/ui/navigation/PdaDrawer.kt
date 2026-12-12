@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import com.example.R
+import com.example.data.local.entity.ConversationEntity
 import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.UserPreferences
 import com.example.ui.components.PdaStatusChip
@@ -82,32 +83,24 @@ private data class DrawerNavSection(
 
 private val drawerSections = listOf(
     DrawerNavSection(
-        title = "CORE",
+        title = "YOUR SPACE",
         items = listOf(
-            DrawerNavItem(PdaRoute.Home, "Home Dashboard", Icons.Rounded.Dashboard, "drawer_home"),
-            DrawerNavItem(PdaRoute.Assistant, "Assistant Chat", Icons.Rounded.AutoAwesome, "drawer_chat"),
-            DrawerNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, "drawer_automations"),
-            DrawerNavItem(PdaRoute.Library, "Library & Research", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
-            DrawerNavItem(PdaRoute.More, "All Modules Hub", Icons.Rounded.GridView, "drawer_more")
-        )
-    ),
-    DrawerNavSection(
-        title = "WORKSPACES",
-        items = listOf(
-            DrawerNavItem(PdaRoute.GoogleAccountsHub, "Google Workspace", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
+            DrawerNavItem(PdaRoute.Assistant, "Chat", Icons.Rounded.AutoAwesome, "drawer_chat"),
             DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
-            DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
-            DrawerNavItem(PdaRoute.OfflineSystem, "Offline & Local AI", Icons.Rounded.CloudOff, "drawer_offline_system")
+            DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
+            DrawerNavItem(PdaRoute.GlobalSearch, "Search", Icons.Rounded.GridView, "drawer_search")
         )
     ),
     DrawerNavSection(
-        title = "CONTROL & PREFERENCES",
+        title = "SETTINGS",
         items = listOf(
-            DrawerNavItem(PdaRoute.ApiManagement, "AI & API Management", Icons.Rounded.Key, "drawer_api"),
-            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Lockdown", Icons.Rounded.Security, "drawer_privacy"),
-            DrawerNavItem(PdaRoute.SecurityCenter, "Owner Security Center", Icons.Rounded.VerifiedUser, "drawer_security_center"),
-            DrawerNavItem(PdaRoute.Settings, "Settings & Backup", Icons.Rounded.Settings, "drawer_settings"),
-            DrawerNavItem(PdaRoute.HelpAbout, "Help & About", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
+            DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings"),
+            DrawerNavItem(PdaRoute.Automations, "Automation", Icons.Rounded.Bolt, "drawer_automations"),
+            DrawerNavItem(PdaRoute.OfflineSystem, "Local AI", Icons.Rounded.CloudOff, "drawer_offline_system"),
+            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Security", Icons.Rounded.Security, "drawer_privacy"),
+            DrawerNavItem(PdaRoute.ApiManagement, "AI Providers", Icons.Rounded.Key, "drawer_api"),
+            DrawerNavItem(PdaRoute.GoogleAccountsHub, "Connected Accounts", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
+            DrawerNavItem(PdaRoute.HelpAbout, "Help", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
         )
     )
 )
@@ -117,6 +110,9 @@ fun PdaDrawerContent(
     currentDestination: NavDestination?,
     preferences: UserPreferences,
     activeProviderLabel: String,
+    recentConversations: List<ConversationEntity>,
+    activeConversationId: Long?,
+    onSelectConversation: (Long) -> Unit,
     onNavigate: (PdaRoute) -> Unit,
     onNewChat: () -> Unit,
     onCloseDrawer: () -> Unit
@@ -208,8 +204,8 @@ fun PdaDrawerContent(
                                 }
                                 IconButton(
                                     onClick = {
-                                        onCloseDrawer()
                                         onNavigate(PdaRoute.Settings)
+                                        onCloseDrawer()
                                     },
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
@@ -256,8 +252,8 @@ fun PdaDrawerContent(
 
                 Surface(
                     onClick = {
-                        onCloseDrawer()
                         onNewChat()
+                        onCloseDrawer()
                     },
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primary,
@@ -319,8 +315,8 @@ fun PdaDrawerContent(
                         },
                         selected = selected,
                         onClick = {
-                            onCloseDrawer()
                             onNavigate(item.route)
+                            onCloseDrawer()
                         },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
@@ -337,6 +333,43 @@ fun PdaDrawerContent(
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.xs),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                }
+            }
+
+            if (recentConversations.isNotEmpty()) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.xs),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+                Text(
+                    text = "RECENT CHATS",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                )
+                recentConversations.take(15).forEach { conversation ->
+                    NavigationDrawerItem(
+                        label = {
+                            Text(
+                                text = conversation.title.ifBlank { "New chat" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        selected = conversation.id == activeConversationId,
+                        onClick = {
+                            onSelectConversation(conversation.id)
+                            onCloseDrawer()
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 1.dp)
+                            .testTag("drawer_conversation_${conversation.id}")
                     )
                 }
             }

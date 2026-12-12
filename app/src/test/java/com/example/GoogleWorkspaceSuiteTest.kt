@@ -688,8 +688,8 @@ class GoogleWorkspaceSuiteTest {
             aiRepo.saveAiProvider(
                 AiProviderConfigEntity(
                     name = "Cloud Gemini",
-                    providerType = AiProviderKind.FIREBASE_GEMINI.name,
-                    modelName = "gemini-2.5-flash",
+                    providerType = AiProviderKind.GEMINI_REST.name,
+                    modelName = "gemini-3.8-flash",
                     enabled = true,
                     isDefault = true
                 )
