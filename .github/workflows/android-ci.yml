@@ -90,10 +90,8 @@ jobs:
 
   build-apk:
     name: Build Debug APK
-    needs: test
-    # Produce an installable test APK even when UI/Robolectric tests fail.
-    # The test job remains visibly failed; this does not turn CI green.
-    if: ${{ always() && needs.test.result != 'cancelled' }}
+    # Build the installable test APK in parallel with tests and lint.
+    # A passing APK build does not hide failures in the separate test job.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
