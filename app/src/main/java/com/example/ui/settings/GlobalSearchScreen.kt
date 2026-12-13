@@ -1,6 +1,7 @@
 package com.example.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -278,10 +279,13 @@ fun GlobalSearchScreen(
         }
     }
 
-    LazyColumn(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .testTag("global_search_screen"),
+            .testTag("global_search_screen")
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(PdaSpacing.md),
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
@@ -426,6 +430,7 @@ fun GlobalSearchScreen(
                     }
                 }
             }
+        }
         }
     }
 }
