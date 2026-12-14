@@ -86,7 +86,6 @@ private val drawerSections = listOf(
 fun PdaDrawerContent(
     currentDestination: NavDestination?,
     preferences: UserPreferences,
-    activeProviderLabel: String,
     recentConversations: List<ConversationEntity>,
     activeConversationId: Long?,
     onSelectConversation: (Long) -> Unit,
@@ -350,7 +349,7 @@ fun PdaDrawerContent(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = activeProviderLabel,
+                            text = "Local profile • on this device",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
