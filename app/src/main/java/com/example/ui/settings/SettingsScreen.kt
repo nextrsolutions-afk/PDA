@@ -428,6 +428,11 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(PdaSpacing.sm))
                     Text("Web Search Provider", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "Tavily and Google Custom Search are external API services and may incur provider charges after any free quota. PDA does not process payments. Open Knowledge (Wikipedia) is the no-API-key option.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SearchProviderType.entries.forEach { p ->
                             FilterChip(
