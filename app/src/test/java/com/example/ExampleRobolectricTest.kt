@@ -44,6 +44,22 @@ class ExampleRobolectricTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
+    fun expandedComposerShowsLargeEditorAndKeepsDraftWhenClosed() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_expand_composer").performClick()
+        composeRule.onNodeWithTag("assistant_expanded_composer").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_expanded_message_input")
+            .performTextInput("This is a longer draft message for PDA.")
+        composeRule.onNodeWithText("Done").performClick()
+        composeRule.onNodeWithTag("assistant_message_input")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "This is a longer draft message for PDA.",
+            substring = true
+        ).assertIsDisplayed()
+    }
+
+    @Test
     fun readStringFromContext_returnsPda() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
