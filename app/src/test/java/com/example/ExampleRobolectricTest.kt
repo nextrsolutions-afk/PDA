@@ -87,7 +87,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
-        waitForTag("global_search_screen")
+        waitForTag("global_search_destination")
         composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
 
         composeRule.onNodeWithTag("top_back_button").performClick()
@@ -113,7 +113,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
-        waitForTag("global_search_screen")
+        waitForTag("global_search_destination")
         composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("global_search_input").performTextInput("pda")
 
@@ -206,7 +206,7 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_search").performClick()
         composeRule.waitForIdle()
-        waitForTag("global_search_screen")
+        waitForTag("global_search_destination")
         composeRule.onNodeWithTag("global_search_screen").assertIsDisplayed()
         composeRule.onNodeWithText("memories locked (Code A)", substring = true).assertIsDisplayed()
 
