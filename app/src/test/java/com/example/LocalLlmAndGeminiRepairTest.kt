@@ -386,7 +386,7 @@ class LocalLlmAndGeminiRepairTest {
     }
 
     @Test
-    fun aiRouter_usesLocalPrimaryForChatRoutesResearchToGeminiAndNeverSilentlyHopsToUnrelatedProviders() = runTest {
+    fun aiRouter_honorsGeminiDefaultAndUsesLocalOnlyWhenExplicitlySelectedBeforeGeminiFallback() = runTest {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port
         val geminiHitCount = AtomicInteger(0)
@@ -445,6 +445,19 @@ class LocalLlmAndGeminiRepairTest {
                     priorityOrder = 20
                 )
             )
+            val localId = aiRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = "Local On-Device LLM",
+                    providerType = AiProviderKind.LOCAL_LLM.name,
+                    baseUrl = "local://litert-lm",
+                    authMethod = AiAuthMethod.NONE.name,
+                    modelName = "Qwen2.5-1.5B",
+                    requestFormat = AiRequestFormat.LOCAL_LITERT_LM.name,
+                    enabled = true,
+                    isDefault = false,
+                    priorityOrder = 30
+                )
+            )
             prefsRepo.updateModelRouting(ModelRoutingConfig())
 
             val shouldFailLocal = AtomicBoolean(false)
@@ -477,7 +490,8 @@ class LocalLlmAndGeminiRepairTest {
 
             val router = AiRouter(aiRepo, prefsRepo, keystore, localInferenceGateway = gateway)
 
-            // 1. Ordinary CHAT goes to Local On-Device LLM first
+            // 1. Gemini remains primary when it is the configured default,
+            // even when a local model is installed and ready.
             val (chatReply, chatMeta) = router.streamForTask(
                 taskKind = AiTaskKind.CHAT,
                 history = emptyList(),
@@ -485,13 +499,13 @@ class LocalLlmAndGeminiRepairTest {
                 systemInstructionText = "System",
                 onPartialText = {}
             )
-            assertEquals("Local Qwen answer", chatReply)
-            assertTrue(chatMeta.contains("Local On-Device LLM"))
-            assertEquals(1, localCalls.get())
-            assertEquals(0, geminiHitCount.get())
+            assertEquals("Gemini response", chatReply)
+            assertTrue(chatMeta.contains("Gemini"))
+            assertEquals(0, localCalls.get())
+            assertEquals(1, geminiHitCount.get())
             assertEquals(0, openAiHitCount.get())
 
-            // 2. RESEARCH goes to Gemini (even while Local LLM is ready)
+            // 2. RESEARCH also stays on the configured Gemini research route.
             val (researchReply, researchMeta) = router.streamForTask(
                 taskKind = AiTaskKind.RESEARCH,
                 history = emptyList(),
@@ -501,10 +515,12 @@ class LocalLlmAndGeminiRepairTest {
             )
             assertEquals("Gemini response", researchReply)
             assertTrue(researchMeta.contains("Gemini"))
-            assertEquals(1, geminiHitCount.get())
+            assertEquals(2, geminiHitCount.get())
             assertEquals(0, openAiHitCount.get())
 
-            // 3. When Local LLM fails during CHAT while online, falls back explicitly to Gemini, NEVER OpenAI
+            // 3. If the user explicitly selects Local for CHAT, it runs first and
+            // falls back to Gemini on local runtime failure, never to unrelated OpenAI.
+            prefsRepo.updateModelRouting(ModelRoutingConfig(chatProviderId = localId))
             shouldFailLocal.set(true)
             val (fallbackReply, fallbackMeta) = router.streamForTask(
                 taskKind = AiTaskKind.CHAT,
@@ -516,8 +532,9 @@ class LocalLlmAndGeminiRepairTest {
             assertEquals("Gemini response", fallbackReply)
             assertTrue(fallbackMeta.contains("[Fallback]"))
             assertTrue(fallbackMeta.contains("Gemini"))
-            assertEquals(2, geminiHitCount.get())
+            assertEquals(3, geminiHitCount.get())
             assertEquals(0, openAiHitCount.get())
+            assertEquals(1, localCalls.get())
             assertTrue(geminiId > 0L)
         } finally {
             server.stop(0)
