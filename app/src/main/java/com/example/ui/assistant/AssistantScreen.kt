@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
@@ -48,6 +49,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -125,6 +128,7 @@ fun AssistantScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var inputText by remember { mutableStateOf("") }
+    var showExpandedComposer by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
     var showVoiceSheet by remember { mutableStateOf(false) }
@@ -782,6 +786,18 @@ fun AssistantScreen(
                         shape = RoundedCornerShape(20.dp)
                     )
 
+                    IconButton(
+                        onClick = { showExpandedComposer = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("assistant_expand_composer")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = "Expand message editor"
+                        )
+                    }
+
                     val isVoiceActive = isMicListening || state.voiceState == VoiceState.SPEAKING || state.voiceConversationActive
                     FilledTonalIconButton(
                         onClick = {
@@ -1142,6 +1158,67 @@ fun AssistantScreen(
                 TextButton(onClick = { editMessageTarget = null }) { Text("Cancel") }
             }
         )
+    }
+
+    if (showExpandedComposer) {
+        Dialog(
+            onDismissRequest = { showExpandedComposer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp)
+                    .testTag("assistant_expanded_composer"),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding()
+                        .padding(PdaSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Write your message",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        TextButton(onClick = { showExpandedComposer = false }) {
+                            Text("Done")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { next ->
+                            if (isMicListening && next != inputText) {
+                                viewModel.stopLiveDictation(next)
+                            }
+                            inputText = next
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("assistant_expanded_message_input"),
+                        placeholder = { Text("Write your full message here...") },
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        minLines = 8,
+                        maxLines = Int.MAX_VALUE,
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    Text(
+                        text = "Your text stays in the message box. Select Done, then Send.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 
     if (showClearConfirm) {
