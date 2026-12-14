@@ -99,11 +99,7 @@ class ExampleRobolectricTest {
         waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("top_back_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("drawer_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("drawer_automations").performClick()
+        composeRule.onNodeWithTag("settings_open_automation").performClick()
         composeRule.waitForIdle()
         waitForTag("automation_screen")
         composeRule.onNodeWithTag("automation_screen").assertIsDisplayed()
