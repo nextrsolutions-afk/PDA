@@ -357,7 +357,6 @@ fun PdaApp(
                 PdaDrawerContent(
                     currentDestination = currentDestination,
                     preferences = prefs,
-                    activeProviderLabel = assistantUiState.activeProviderLabel,
                     recentConversations = assistantUiState.conversations,
                     activeConversationId = assistantUiState.activeConversationId,
                     onSelectConversation = { conversationId ->
