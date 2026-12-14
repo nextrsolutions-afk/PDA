@@ -79,12 +79,6 @@ private val drawerSections = listOf(
             DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
             DrawerNavItem(PdaRoute.GlobalSearch, "Search", Icons.Rounded.GridView, "drawer_search")
         )
-    ),
-    DrawerNavSection(
-        title = "PREFERENCES",
-        items = listOf(
-            DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings")
-        )
     )
 )
 
@@ -187,33 +181,6 @@ fun PdaDrawerContent(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        text = preferences.userName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = activeProviderLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF9BE7F0),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                PdaStatusChip(
-                                    label = if (preferences.masterExternalLockdown) "Lockdown" else preferences.privacyMode.label.removeSuffix(" Mode"),
-                                    containerColor = privacyChipColor.first,
-                                    contentColor = privacyChipColor.second
-                                )
-                            }
                         }
                     }
                 }
@@ -341,6 +308,68 @@ fun PdaDrawerContent(
                     )
                 }
             }
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+            Surface(
+                onClick = {
+                    onNavigate(PdaRoute.Settings)
+                    onCloseDrawer()
+                },
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PdaSpacing.md)
+                    .testTag("drawer_profile_settings")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = PdaSpacing.sm, vertical = PdaSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = preferences.userName.firstOrNull()?.uppercase() ?: "P",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = preferences.userName,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = activeProviderLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    PdaStatusChip(
+                        label = if (preferences.masterExternalLockdown) "Lockdown" else preferences.privacyMode.label.removeSuffix(" Mode"),
+                        containerColor = privacyChipColor.first,
+                        contentColor = privacyChipColor.second
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Open Settings",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
         }
     }
 }
