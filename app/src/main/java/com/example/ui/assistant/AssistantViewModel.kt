@@ -401,7 +401,15 @@ class AssistantViewModel(
         val localReady = base.prefs.localAiEnabled && localTrusted
         val explicitConvCloud = convPreferred != null && convPreferred.providerType != AiProviderKind.LOCAL_LLM.name
         val explicitChatCloud = chatRoutedProvider != null && chatRoutedProvider.providerType != AiProviderKind.LOCAL_LLM.name
-        val localAiPrimaryActive = localReady && !explicitConvCloud && !explicitChatCloud
+        val defaultCloudProvider = enabledProviders.firstOrNull {
+            it.isDefault && it.providerType != AiProviderKind.LOCAL_LLM.name
+        }
+        val localExplicitlySelected = convPreferred?.providerType == AiProviderKind.LOCAL_LLM.name ||
+            chatRoutedProvider?.providerType == AiProviderKind.LOCAL_LLM.name
+        val localAiPrimaryActive = localReady &&
+            !explicitConvCloud &&
+            !explicitChatCloud &&
+            (localExplicitlySelected || (convPreferred == null && chatRoutedProvider == null && defaultCloudProvider == null))
         val hasAnyInstalledLitertModel = discovery.localModels.any { model ->
             val path = model.localFilePath.trim()
             path.isNotBlank() &&
