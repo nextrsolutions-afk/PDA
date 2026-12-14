@@ -25,6 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -178,6 +181,7 @@ fun SettingsScreen(
     }
 
     val sectionVisibility = mapOf(
+        "services" to matches("services", "automation", "local ai", "offline system", "connected accounts", "google workspace", "providers", "privacy", "help"),
         "general" to matches("general", "profile", "name", "language", "urdu", "english"),
         "appearance" to matches("appearance", "theme", "dark", "light", "accent", "color", "material you", "dashboard"),
         "ai_api" to matches("ai", "providers", "models", "gemini", "openai", "routing", "api", "management", "keys", "search", "tavily", "google cse", "keystore"),
@@ -240,6 +244,56 @@ fun SettingsScreen(
                     actionLabel = "Clear Search",
                     onAction = { searchQuery = "" }
                 )
+            }
+        }
+
+        // Workspace services and advanced configuration are grouped here,
+        // rather than spreading separate settings destinations through the drawer.
+        if (sectionVisibility["services"] == true) {
+            item(key = "settings_services") {
+                SettingsSectionCard(
+                    title = "PDA Services & Connections",
+                    subtitle = "Manage automation, local AI, accounts, privacy and providers",
+                    icon = Icons.Rounded.Tune,
+                    testTag = "settings_section_services"
+                ) {
+                    PdaSecondaryButton(
+                        label = "Automation",
+                        icon = Icons.Rounded.Bolt,
+                        onClick = { onNavigate(PdaRoute.Automations) },
+                        modifier = Modifier.testTag("settings_open_automation")
+                    )
+                    PdaSecondaryButton(
+                        label = "Local AI & Models",
+                        icon = Icons.Rounded.CloudOff,
+                        onClick = { onNavigate(PdaRoute.OfflineSystem) },
+                        modifier = Modifier.testTag("settings_open_local_ai")
+                    )
+                    PdaSecondaryButton(
+                        label = "Connected Accounts",
+                        icon = Icons.Rounded.CloudQueue,
+                        onClick = { onNavigate(PdaRoute.GoogleAccountsHub) },
+                        modifier = Modifier.testTag("settings_open_connected_accounts")
+                    )
+                    PdaSecondaryButton(
+                        label = "Privacy & Security",
+                        icon = Icons.Rounded.Security,
+                        onClick = { onNavigate(PdaRoute.PrivacyCenter) },
+                        modifier = Modifier.testTag("settings_open_privacy")
+                    )
+                    PdaSecondaryButton(
+                        label = "AI Providers & Models",
+                        icon = Icons.Rounded.Key,
+                        onClick = { onNavigate(PdaRoute.ApiManagement) },
+                        modifier = Modifier.testTag("settings_open_providers")
+                    )
+                    PdaSecondaryButton(
+                        label = "Help & Support",
+                        icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                        onClick = { onNavigate(PdaRoute.HelpAbout) },
+                        modifier = Modifier.testTag("settings_open_help")
+                    )
+                }
             }
         }
 
@@ -354,7 +408,7 @@ fun SettingsScreen(
             item(key = "sec_api") {
                 val activeCount = apiState?.providers?.count { it.enabled } ?: 1
                 val defaultName = apiState?.providers?.firstOrNull { it.isDefault }?.let { "${it.name} (${it.modelName})" }
-                    ?: "Firebase Gemini (Built-in)"
+                    ?: "Gemini REST (not configured)"
                 SettingsSectionCard(
                     title = "AI Models, Search & Keys",
                     subtitle = "$activeCount enabled • Default: $defaultName",
@@ -362,7 +416,7 @@ fun SettingsScreen(
                     testTag = "settings_section_api"
                 ) {
                     Text(
-                        text = "Built-in Gemini uses Firebase AI Logic with App Check. All API credentials are encrypted with Android Keystore AES-256-GCM.",
+                        text = "Gemini REST uses the API key you configure. Provider credentials are encrypted with Android Keystore AES-256-GCM.",
                         style = MaterialTheme.typography.bodySmall,
                         color = LocalPdaColors.current.success
                     )
