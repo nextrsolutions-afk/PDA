@@ -368,10 +368,15 @@ class AiRouter(
         val defaultProvider = allProviders.firstOrNull { it.isDefault && it.providerType != AiProviderKind.LOCAL_LLM.name }
         val configuredGeminiFallback = allProviders.filter { isGeminiKind(it.providerType) }
 
+        // Respect the user's configured cloud default. Local AI becomes primary only
+        // when explicitly selected for this task, or when no cloud default exists.
         val localIsPrimaryForChat = localNode != null &&
             taskKind == AiTaskKind.CHAT &&
             (explicitPreferred == null || explicitPreferred.providerType == AiProviderKind.LOCAL_LLM.name) &&
-            (taskSpecific == null || taskSpecific.providerType == AiProviderKind.LOCAL_LLM.name)
+            (
+                taskSpecific?.providerType == AiProviderKind.LOCAL_LLM.name ||
+                    (taskSpecific == null && defaultProvider == null)
+            )
 
         if (taskKind == AiTaskKind.RESEARCH) {
             // Research / Web Search always prefers Gemini (or explicitly configured cloud research provider)
