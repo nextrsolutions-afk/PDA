@@ -92,15 +92,9 @@ private val drawerSections = listOf(
         )
     ),
     DrawerNavSection(
-        title = "SETTINGS",
+        title = "PREFERENCES",
         items = listOf(
-            DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings"),
-            DrawerNavItem(PdaRoute.Automations, "Automation", Icons.Rounded.Bolt, "drawer_automations"),
-            DrawerNavItem(PdaRoute.OfflineSystem, "Local AI", Icons.Rounded.CloudOff, "drawer_offline_system"),
-            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Security", Icons.Rounded.Security, "drawer_privacy"),
-            DrawerNavItem(PdaRoute.ApiManagement, "AI Providers", Icons.Rounded.Key, "drawer_api"),
-            DrawerNavItem(PdaRoute.GoogleAccountsHub, "Connected Accounts", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
-            DrawerNavItem(PdaRoute.HelpAbout, "Help", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
+            DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings")
         )
     )
 )
