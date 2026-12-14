@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
@@ -48,6 +49,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -125,6 +128,7 @@ fun AssistantScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var inputText by remember { mutableStateOf("") }
+    var showExpandedComposer by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
     var showVoiceSheet by remember { mutableStateOf(false) }
@@ -310,80 +314,6 @@ fun AssistantScreen(
                                 .testTag("assistant_model_chip")
                         )
 
-                        FilterChip(
-                            selected = state.preferences.offlineModeEnabled,
-                            onClick = { viewModel.toggleOfflineMode(!state.preferences.offlineModeEnabled) },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = {
-                                Text(
-                                    if (state.preferences.offlineModeEnabled) "Offline ON" else "Offline",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("assistant_offline_chip")
-                        )
-
-                        FilterChip(
-                            selected = state.isTemporaryMode,
-                            onClick = viewModel::toggleTemporaryMode,
-                            leadingIcon = {
-                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = { Text("Incognito", style = MaterialTheme.typography.labelMedium) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("assistant_incognito_chip")
-                        )
-
-                        Box {
-                            FilterChip(
-                                selected = false,
-                                onClick = { showLanguageMenu = true },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(15.dp))
-                                },
-                                label = { Text(state.preferences.language.label, style = MaterialTheme.typography.labelMedium) },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            )
-                            DropdownMenu(
-                                expanded = showLanguageMenu,
-                                onDismissRequest = { showLanguageMenu = false }
-                            ) {
-                                AssistantLanguage.entries.forEach { lang ->
-                                    DropdownMenuItem(
-                                        text = { Text(lang.label) },
-                                        onClick = {
-                                            viewModel.setLanguage(lang)
-                                            showLanguageMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showHistorySheet = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("assistant_history_button")
-                    ) {
-                        Icon(Icons.Rounded.History, contentDescription = "Conversation history")
-                    }
-
-                    if (state.messages.isNotEmpty()) {
-                        IconButton(
-                            onClick = { showExportSheet = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("assistant_share_button")
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = "Share or export conversation")
-                        }
                     }
 
                     Box {
@@ -413,6 +343,30 @@ fun AssistantScreen(
                                 onClick = {
                                     showOverflowMenu = false
                                     showHistorySheet = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (state.preferences.offlineModeEnabled) "Turn Offline Mode Off" else "Turn Offline Mode On") },
+                                leadingIcon = { Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.toggleOfflineMode(!state.preferences.offlineModeEnabled)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (state.isTemporaryMode) "Turn Incognito Off" else "Turn Incognito On") },
+                                leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.toggleTemporaryMode()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Response Language: ${state.preferences.language.label}") },
+                                leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showLanguageMenu = true
                                 }
                             )
                             DropdownMenuItem(
@@ -832,6 +786,18 @@ fun AssistantScreen(
                         shape = RoundedCornerShape(20.dp)
                     )
 
+                    IconButton(
+                        onClick = { showExpandedComposer = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("assistant_expand_composer")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = "Expand message editor"
+                        )
+                    }
+
                     val isVoiceActive = isMicListening || state.voiceState == VoiceState.SPEAKING || state.voiceConversationActive
                     FilledTonalIconButton(
                         onClick = {
@@ -923,6 +889,27 @@ fun AssistantScreen(
                             Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send message")
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showLanguageMenu) {
+        ModalBottomSheet(onDismissRequest = { showLanguageMenu = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm)
+            ) {
+                Text("Response language", style = MaterialTheme.typography.titleMedium)
+                AssistantLanguage.entries.forEach { language ->
+                    DropdownMenuItem(
+                        text = { Text(language.label) },
+                        onClick = {
+                            viewModel.setLanguage(language)
+                            showLanguageMenu = false
+                        }
+                    )
                 }
             }
         }
@@ -1171,6 +1158,67 @@ fun AssistantScreen(
                 TextButton(onClick = { editMessageTarget = null }) { Text("Cancel") }
             }
         )
+    }
+
+    if (showExpandedComposer) {
+        Dialog(
+            onDismissRequest = { showExpandedComposer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp)
+                    .testTag("assistant_expanded_composer"),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding()
+                        .padding(PdaSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Write your message",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        TextButton(onClick = { showExpandedComposer = false }) {
+                            Text("Done")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { next ->
+                            if (isMicListening && next != inputText) {
+                                viewModel.stopLiveDictation(next)
+                            }
+                            inputText = next
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("assistant_expanded_message_input"),
+                        placeholder = { Text("Write your full message here...") },
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        minLines = 8,
+                        maxLines = Int.MAX_VALUE,
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    Text(
+                        text = "Your text stays in the message box. Select Done, then Send.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 
     if (showClearConfirm) {

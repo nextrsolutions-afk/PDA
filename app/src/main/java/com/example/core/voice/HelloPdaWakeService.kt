@@ -84,8 +84,6 @@ class HelloPdaWakeService : Service() {
     private var shouldKeepListening = false
     @Volatile
     private var preferredLocaleTag: String = "en-US"
-    @Volatile
-    private var preferOfflineSpeech: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -110,7 +108,8 @@ class HelloPdaWakeService : Service() {
             return START_NOT_STICKY
         }
 
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this) &&
+            !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(this))) {
             HelloPdaBus.updateRunning(false, "SpeechRecognizer unavailable on this device")
             stopSelf()
             return START_NOT_STICKY
@@ -128,10 +127,9 @@ class HelloPdaWakeService : Service() {
                 UserPreferencesRepository(applicationContext).preferencesFlow.first()
             }.getOrNull()
             preferredLocaleTag = prefs?.language?.localeTag ?: "en-US"
-            preferOfflineSpeech = prefs?.offlineModeEnabled == true
             mainHandler.post {
                 if (!shouldKeepListening) return@post
-                HelloPdaBus.updateRunning(true, "Listening for \"Hey PDA\" / \"Hello PDA\" ($preferredLocaleTag)")
+                HelloPdaBus.updateRunning(true, "Listening for Hey PDA / Hey PD / PDA / PD ($preferredLocaleTag; on-device preferred)")
                 startRecognitionCycle()
             }
         }
@@ -150,7 +148,14 @@ class HelloPdaWakeService : Service() {
         }
         runCatching {
             speechRecognizer?.destroy()
-            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            val recognizer = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+            ) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
             speechRecognizer = recognizer
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
@@ -161,13 +166,13 @@ class HelloPdaWakeService : Service() {
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                     if (partial.isNotBlank()) HelloPdaBus.updateHeard(partial)
                 }
 
                 override fun onResults(results: Bundle?) {
                     consecutiveErrors = 0
-                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                     handleSpokenPhrase(spoken)
                     scheduleNextCycle(350L)
                 }
@@ -205,10 +210,19 @@ class HelloPdaWakeService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, preferredLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                if (preferOfflineSpeech) {
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_BIASING_STRINGS,
+                        arrayListOf(
+                            "Hey PDA", "Hello PDA", "Hey PD", "Hello PD",
+                            "PDA", "PD", "pee dee", "pee dee ay",
+                            "open ChatGPT", "open settings", "battery settings"
+                        )
+                    )
                 }
+                // Wake detection should prefer the Android on-device speech provider.
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             recognizer.startListening(recIntent)
         }.onFailure {
@@ -290,7 +304,7 @@ class HelloPdaWakeService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("PDA Opt-In Voice Listener Active")
-            .setContentText("Microphone listening for \"Hey PDA\" or \"Hello PDA\". Tap Stop to disable.")
+            .setContentText("Listening for Hey PDA / Hey PD / PDA / PD. Tap Stop to disable.")
             .setContentIntent(openIntent)
             .addAction(0, "Stop", stopIntent)
             .setOngoing(true)
@@ -303,14 +317,20 @@ class HelloPdaWakeService : Service() {
         const val ACTION_STOP = "com.example.action.STOP_HELLO_PDA"
         const val EXTRA_WAKE_COMMAND = "extra_wake_command"
 
+        /**
+         * Accepts common spoken forms without matching unrelated words such as "PDF".
+         * A bare "PD" or "PDA" wakes the assistant and lets it listen for the command next.
+         */
         fun extractWakeCommand(spoken: String): String? {
             val trimmed = spoken.trim()
             if (trimmed.isEmpty()) return null
-            val lower = trimmed.lowercase()
-            val triggers = listOf("hello pda", "hey pda", "hi pda")
-            val matched = triggers.firstOrNull { it in lower } ?: return null
-            val idx = lower.indexOf(matched) + matched.length
-            val remainder = trimmed.substring(idx).trim().trimStart(',', ':', ';', '-', '.', '!')
+            val pattern = Regex(
+                """(?i)(?<![a-z0-9])(?:(?:hey|hello|hi)\s+)?(?:p\s*\.?\s*d\s*\.?\s*a|pda|pee\s+dee(?:\s+ay)?|p\s*\.?\s*d|pd)(?![a-z0-9])"""
+            )
+            val match = pattern.find(trimmed) ?: return null
+            val remainder = trimmed.substring(match.range.last + 1)
+                .trim()
+                .trimStart(',', ':', ';', '-', '.', '!')
                 .trim()
             return remainder.ifBlank { "Hello PDA" }
         }

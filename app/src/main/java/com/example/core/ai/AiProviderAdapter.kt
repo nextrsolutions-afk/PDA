@@ -683,7 +683,7 @@ class GeminiRestAdapter(
     }
 
     companion object {
-        const val DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+        const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
         const val FAST_LITE_GEMINI_MODEL = "gemini-3.5-flash-lite"
         private val STALE_MODEL_PATH_REGEX = Regex("(?i)(/?models/)([^/:?]+)((?::[^/?]+)?(?:\\?.*)?)")
         private val BLOCKED_FINISH_REASONS = setOf(

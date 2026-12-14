@@ -1,6 +1,7 @@
 package com.example.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -278,151 +279,155 @@ fun GlobalSearchScreen(
         }
     }
 
-    LazyColumn(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .testTag("global_search_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+            .testTag("global_search_screen")
     ) {
-        item(key = "search_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
-                Text(
-                    text = "Search across your PDA workspace",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                PdaSearchField(
-                    query = query,
-                    onQueryChange = { query = it },
-                    placeholder = "Search tasks, notes, events, memories, chats, docs...",
-                    testTag = "global_search_input"
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlobalSearchCategory.entries.forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat.label) }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (query.isBlank()) {
-            item(key = "search_overview") {
-                PdaCard {
-                    PdaSectionHeader(title = "Workspace Index")
-                    Spacer(modifier = Modifier.height(PdaSpacing.xs))
-                    val memorySummary = if (settingsState.isCodeAUnlocked) {
-                        "${settingsState.memories.size} memories"
-                    } else {
-                        "memories locked (Code A)"
-                    }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(PdaSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+        ) {
+            item(key = "search_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
                     Text(
-                        text = "${prodState.tasks.size} tasks • ${prodState.notes.size} notes • ${prodState.plannerEvents.size} events • $memorySummary • ${assistantState.conversations.size} conversations • ${settingsState.knowledgeDocs.size} documents • ${lifeState.projects.size} projects",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Search across your PDA workspace",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    PdaSearchField(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = "Search tasks, notes, events, memories, chats, docs...",
+                        testTag = "global_search_input"
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GlobalSearchCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = cat },
+                                label = { Text(cat.label) }
+                            )
+                        }
+                    }
                 }
             }
-
-            if (homeState.todayTasks.isNotEmpty()) {
-                item(key = "quick_tasks_hdr") {
-                    PdaSectionHeader(
-                        title = "Today's Focus Tasks",
-                        actionLabel = "View All",
-                        onActionClick = { onNavigate(PdaRoute.Tasks) }
+    
+            if (query.isBlank()) {
+                item(key = "search_overview") {
+                    PdaCard {
+                        PdaSectionHeader(title = "Workspace Index")
+                        Spacer(modifier = Modifier.height(PdaSpacing.xs))
+                        val memorySummary = if (settingsState.isCodeAUnlocked) {
+                            "${settingsState.memories.size} memories"
+                        } else {
+                            "memories locked (Code A)"
+                        }
+                        Text(
+                            text = "${prodState.tasks.size} tasks • ${prodState.notes.size} notes • ${prodState.plannerEvents.size} events • $memorySummary • ${assistantState.conversations.size} conversations • ${settingsState.knowledgeDocs.size} documents • ${lifeState.projects.size} projects",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+    
+                if (homeState.todayTasks.isNotEmpty()) {
+                    item(key = "quick_tasks_hdr") {
+                        PdaSectionHeader(
+                            title = "Today's Focus Tasks",
+                            actionLabel = "View All",
+                            onActionClick = { onNavigate(PdaRoute.Tasks) }
+                        )
+                    }
+                    items(items = homeState.todayTasks.take(3), key = { "qt_${it.id}" }) { task ->
+                        PdaCard(onClick = { onNavigate(PdaRoute.Tasks) }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.CheckCircleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(PdaSpacing.sm))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(task.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${task.priority} • ${task.category}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Open Tasks", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+    
+                if (assistantState.conversations.isNotEmpty()) {
+                    item(key = "quick_chats_hdr") {
+                        PdaSectionHeader(
+                            title = "Recent Conversations",
+                            actionLabel = "Open Chat",
+                            onActionClick = { onNavigate(PdaRoute.Assistant) }
+                        )
+                    }
+                    items(items = assistantState.conversations.take(3), key = { "qc_${it.id}" }) { conv ->
+                        PdaCard(
+                            onClick = {
+                                assistantViewModel.selectConversation(conv.id)
+                                onNavigate(PdaRoute.Assistant)
+                            }
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(PdaSpacing.sm))
+                                Text(conv.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Open conversation", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            } else if (allResults.isEmpty()) {
+                item(key = "search_empty") {
+                    PdaEmptyState(
+                        icon = Icons.Rounded.Search,
+                        title = "No matching items",
+                        description = "Nothing matched \"$query\". Try another keyword or ask PDA Assistant.",
+                        actionLabel = "Ask PDA Assistant",
+                        onAction = { onNavigate(PdaRoute.Assistant) }
                     )
                 }
-                items(items = homeState.todayTasks.take(3), key = { "qt_${it.id}" }) { task ->
-                    PdaCard(onClick = { onNavigate(PdaRoute.Tasks) }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.CheckCircleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            } else {
+                item(key = "results_header") {
+                    PdaSectionHeader(title = "Matches (${allResults.size})")
+                }
+                items(items = allResults, key = { it.id }) { res ->
+                    PdaCard(onClick = res.onOpen) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = res.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
                             Spacer(modifier = Modifier.width(PdaSpacing.sm))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(task.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${task.priority} • ${task.category}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = res.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = res.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Open Tasks", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-
-            if (assistantState.conversations.isNotEmpty()) {
-                item(key = "quick_chats_hdr") {
-                    PdaSectionHeader(
-                        title = "Recent Conversations",
-                        actionLabel = "Open Chat",
-                        onActionClick = { onNavigate(PdaRoute.Assistant) }
-                    )
-                }
-                items(items = assistantState.conversations.take(3), key = { "qc_${it.id}" }) { conv ->
-                    PdaCard(
-                        onClick = {
-                            assistantViewModel.selectConversation(conv.id)
-                            onNavigate(PdaRoute.Assistant)
-                        }
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(PdaSpacing.sm))
-                            Text(conv.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Open conversation", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        } else if (allResults.isEmpty()) {
-            item(key = "search_empty") {
-                PdaEmptyState(
-                    icon = Icons.Rounded.Search,
-                    title = "No matching items",
-                    description = "Nothing matched \"$query\". Try another keyword or ask PDA Assistant.",
-                    actionLabel = "Ask PDA Assistant",
-                    onAction = { onNavigate(PdaRoute.Assistant) }
-                )
-            }
-        } else {
-            item(key = "results_header") {
-                PdaSectionHeader(title = "Matches (${allResults.size})")
-            }
-            items(items = allResults, key = { it.id }) { res ->
-                PdaCard(onClick = res.onOpen) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = res.icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(PdaSpacing.sm))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = res.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = res.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            Spacer(modifier = Modifier.width(PdaSpacing.xs))
+                            PdaStatusChip(
+                                label = res.category.label,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Spacer(modifier = Modifier.width(PdaSpacing.xs))
-                        PdaStatusChip(
-                            label = res.category.label,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }

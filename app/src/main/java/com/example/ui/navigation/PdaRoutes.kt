@@ -17,6 +17,7 @@ sealed interface PdaRoute {
     @Serializable data object Finance : PdaRoute
     @Serializable data object Learning : PdaRoute
     @Serializable data object Projects : PdaRoute
+    @Serializable data class ProjectWorkspace(val projectId: Long) : PdaRoute
     @Serializable data object Memory : PdaRoute
     @Serializable data object Research : PdaRoute
     @Serializable data object AuditLog : PdaRoute

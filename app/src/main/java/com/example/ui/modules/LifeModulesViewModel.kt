@@ -383,6 +383,10 @@ class LifeModulesViewModel(
         viewModelScope.launch { lifeRepo.toggleProjectMilestone(milestone) }
     }
 
+    fun toggleProjectTask(task: TaskEntity) {
+        viewModelScope.launch { productivityRepo.toggleTaskComplete(task) }
+    }
+
     fun deleteProjectMilestone(id: Long) {
         viewModelScope.launch { lifeRepo.deleteProjectMilestone(id) }
     }

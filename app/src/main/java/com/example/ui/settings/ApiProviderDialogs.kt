@@ -359,8 +359,8 @@ internal fun ProviderEditorDialog(
     var responseJsonPath by remember(initial) {
         mutableStateOf(
             initial?.responseJsonPath ?: when (kind) {
-                AiProviderKind.GEMINI_REST -> "candidates[0].content.parts[0].text"
                 AiProviderKind.FIREBASE_GEMINI -> ""
+                AiProviderKind.GEMINI_REST -> "candidates[0].content.parts[0].text"
                 else -> "choices[0].message.content"
             }
         )
@@ -373,8 +373,7 @@ internal fun ProviderEditorDialog(
     var enabled by remember(initial) { mutableStateOf(initial?.enabled ?: true) }
     var isDefault by remember(initial) { mutableStateOf(initial?.isDefault ?: false) }
 
-    val urlValid = kind == AiProviderKind.FIREBASE_GEMINI ||
-        kind == AiProviderKind.LOCAL_LLM ||
+    val urlValid = kind == AiProviderKind.LOCAL_LLM ||
         baseUrl.startsWith("https://", ignoreCase = true) ||
         baseUrl.startsWith("http://localhost", ignoreCase = true) ||
         baseUrl.startsWith("http://127.0.0.1", ignoreCase = true)
@@ -394,7 +393,7 @@ internal fun ProviderEditorDialog(
             ) {
                 Text("Provider Type", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AiProviderKind.entries.forEach { k ->
+                    AiProviderKind.entries.filter { it != AiProviderKind.FIREBASE_GEMINI }.forEach { k ->
                         FilterChip(
                             selected = kind == k,
                             onClick = {
@@ -409,10 +408,11 @@ internal fun ProviderEditorDialog(
                                             authHeaderName = "Authorization"
                                             responseJsonPath = "choices[0].message.content"
                                         }
+                                        AiProviderKind.FIREBASE_GEMINI -> Unit
                                         AiProviderKind.GEMINI_REST -> {
                                             baseUrl = "https://generativelanguage.googleapis.com/v1beta"
                                             endpointPath = ""
-                                            modelName = "gemini-4-hydrogen"
+                                            modelName = "gemini-3.8-flash"
                                             authMethod = AiAuthMethod.API_KEY_HEADER
                                             authHeaderName = "x-goog-api-key"
                                             responseJsonPath = "candidates[0].content.parts[0].text"
@@ -447,13 +447,6 @@ internal fun ProviderEditorDialog(
                                             modelName = "custom-model"
                                             responseJsonPath = "choices[0].message.content"
                                         }
-                                        AiProviderKind.FIREBASE_GEMINI -> {
-                                            baseUrl = "https://firebase.google.com"
-                                            endpointPath = ""
-                                            modelName = "gemini-4-hydrogen"
-                                            authMethod = AiAuthMethod.FIREBASE_APP_CHECK
-                                            responseJsonPath = ""
-                                        }
                                     }
                                 }
                             },
@@ -479,18 +472,14 @@ internal fun ProviderEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("provider_model_input")
                 )
-                if (kind == AiProviderKind.GEMINI_REST || kind == AiProviderKind.FIREBASE_GEMINI) {
+                if (kind == AiProviderKind.GEMINI_REST) {
                     Text(
-                        text = if (kind == AiProviderKind.FIREBASE_GEMINI) {
-                            "Firebase AI Logic uses App Check (no REST key)"
-                        } else {
-                            "Gemini REST uses your Google AI Studio API key"
-                        },
+                        text = "Gemini REST uses your Google AI Studio API key",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite").forEach { suggested ->
+                        listOf("gemini-3.8-flash", "gemini-3.5-flash-lite").forEach { suggested ->
                             FilterChip(
                                 selected = modelName.trim() == suggested,
                                 onClick = { modelName = suggested },
@@ -501,7 +490,7 @@ internal fun ProviderEditorDialog(
                     }
                 }
 
-                if (kind != AiProviderKind.FIREBASE_GEMINI && kind != AiProviderKind.LOCAL_LLM) {
+                if (kind != AiProviderKind.LOCAL_LLM) {
                     OutlinedTextField(
                         value = baseUrl,
                         onValueChange = { baseUrl = it },
@@ -522,7 +511,7 @@ internal fun ProviderEditorDialog(
                     )
                     Text("Authentication", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AiAuthMethod.entries.forEach { m ->
+                        AiAuthMethod.entries.filter { it != AiAuthMethod.FIREBASE_APP_CHECK }.forEach { m ->
                             FilterChip(
                                 selected = authMethod == m,
                                 onClick = { authMethod = m },

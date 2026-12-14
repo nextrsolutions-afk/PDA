@@ -498,6 +498,13 @@ class PdaUpgradeV2Test {
 
     @Test
     fun localLlmManager_enforcesLiteRtFormatChecksumSelectionAndDisableReset() = runTest {
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        org.robolectric.Shadows.shadowOf(activityManager).setMemoryInfo(
+            android.app.ActivityManager.MemoryInfo().apply {
+                totalMem = 6L * 1024L * 1024L * 1024L
+                availMem = 5L * 1024L * 1024L * 1024L
+            }
+        )
         val originalAbis = android.os.Build.SUPPORTED_ABIS
         org.robolectric.util.ReflectionHelpers.setStaticField(
             android.os.Build::class.java,
@@ -542,7 +549,7 @@ class PdaUpgradeV2Test {
                 Uri.fromFile(litertFile),
                 expectedSha256 = expectedSha
             )
-            assertTrue(goodImport.isSuccess)
+            assertTrue("Verified model import failed: ${goodImport.exceptionOrNull()}", goodImport.isSuccess)
             val model = goodImport.getOrThrow()
             assertEquals("VERIFIED", model.status)
             assertEquals(expectedSha, model.sha256Actual)
@@ -742,5 +749,27 @@ class PdaUpgradeV2Test {
         assertNotNull(savedExam)
         assertEquals(8, savedExam!!.totalChapters)
         assertEquals(3, savedExam.preparedChapters)
+    }
+    @Test
+    fun routerDoesNotSilentlyFallbackToUnselectedCloudProviders() = runTest {
+        aiRepo.saveAiProvider(
+            AiProviderConfigEntity(
+                name = "Unselected OpenAI",
+                providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                baseUrl = "https://api.openai.com/v1",
+                endpointPath = "/chat/completions",
+                authMethod = AiAuthMethod.BEARER_TOKEN.name,
+                modelName = "gpt-4o-mini",
+                requestFormat = AiRequestFormat.OPENAI_CHAT.name,
+                enabled = true,
+                isDefault = false
+            )
+        )
+        prefsRepo.updateLocalAiEnabled(false)
+
+        val router = AiRouter(aiRepo, prefsRepo, keystore)
+        val chain = router.resolveProviderChain(AiTaskKind.REASONING)
+
+        assertTrue("An enabled but unselected provider must not be called automatically", chain.isEmpty())
     }
 }

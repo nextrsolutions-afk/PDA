@@ -103,7 +103,7 @@ fun ApiManagementScreen(
                 PdaCard {
                     PdaSectionHeader(
                         title = "AI Providers & API Management",
-                        subtitle = "Configure separate catalogs for Firebase AI Logic, Gemini REST, OpenAI, Claude, DeepSeek, Custom REST & Local LLM. Keys stay in Android Keystore AES-256-GCM."
+                        subtitle = "Configure Gemini REST, OpenAI, Claude, DeepSeek, Custom REST & Local LLM. Keys stay in Android Keystore AES-256-GCM."
                     )
                     Spacer(modifier = Modifier.height(PdaSpacing.xs))
                     Text("Quick Add Provider Preset", style = MaterialTheme.typography.labelLarge)
@@ -139,7 +139,7 @@ fun ApiManagementScreen(
                                     endpointPath = "",
                                     authMethod = AiAuthMethod.API_KEY_HEADER.name,
                                     authHeaderName = "x-goog-api-key",
-                                    modelName = "gemini-4-hydrogen",
+                                    modelName = "gemini-3.8-flash",
                                     responseJsonPath = "candidates[0].content.parts[0].text"
                                 )
                                 showEditor = true
@@ -308,6 +308,7 @@ fun ApiManagementScreen(
             items(items = state.providers, key = { it.id }) { provider ->
                 val kind = runCatching { AiProviderKind.valueOf(provider.providerType) }
                     .getOrDefault(AiProviderKind.CUSTOM_REST)
+                val isLegacyFirebase = kind == AiProviderKind.FIREBASE_GEMINI
                 val isTesting = state.testingProviderId == provider.id
                 val isDiscovering = state.discoveringProviderId == provider.id
                 val maskedKey = state.maskedSecrets[provider.id] ?: "Not set"
@@ -353,8 +354,8 @@ fun ApiManagementScreen(
                                 }
                             }
                             val backendChannel = when (kind) {
-                                AiProviderKind.FIREBASE_GEMINI -> "Firebase AI Logic (App Check)"
                                 AiProviderKind.GEMINI_REST -> "Google Gemini REST API (API Key)"
+                                AiProviderKind.FIREBASE_GEMINI -> "Legacy Firebase provider (inactive)"
                                 AiProviderKind.LOCAL_LLM -> "On-Device LiteRT-LM"
                                 else -> kind.label
                             }
@@ -364,10 +365,18 @@ fun ApiManagementScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
-                            checked = provider.enabled,
-                            onCheckedChange = { viewModel.toggleProviderEnabled(provider, it) }
-                        )
+                        if (isLegacyFirebase) {
+                            PdaStatusChip(
+                                label = "Inactive — delete and add Gemini REST",
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Switch(
+                                checked = provider.enabled,
+                                onCheckedChange = { viewModel.toggleProviderEnabled(provider, it) }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -391,7 +400,7 @@ fun ApiManagementScreen(
                             }
                         )
                         Text(
-                            text = "${if (kind == AiProviderKind.FIREBASE_GEMINI) "Auth: App Check" else "Key: $maskedKey"} • $limitText" +
+                            text = "${if (kind == AiProviderKind.FIREBASE_GEMINI) "Legacy Firebase config; create Gemini REST with your AI Studio key" else "Key: $maskedKey"} • $limitText" +
                                 (if (provider.lastLatencyMs > 0) " • ${provider.lastLatencyMs}ms" else "") +
                                 (if (provider.errorCount > 0) " • ${provider.errorCount} err" else ""),
                             style = MaterialTheme.typography.labelSmall,
@@ -407,14 +416,14 @@ fun ApiManagementScreen(
                         )
                     }
                     if (detailedCatalog.isEmpty() &&
-                        (kind == AiProviderKind.GEMINI_REST || kind == AiProviderKind.FIREBASE_GEMINI)
+                        kind == AiProviderKind.GEMINI_REST
                     ) {
                         Spacer(modifier = Modifier.height(6.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite").forEach { quickModel ->
+                            listOf("gemini-3.8-flash", "gemini-3.5-flash-lite").forEach { quickModel ->
                                 FilterChip(
                                     selected = provider.modelName == quickModel,
                                     onClick = { viewModel.selectProviderModel(provider, quickModel) },
@@ -480,7 +489,7 @@ fun ApiManagementScreen(
                     ) {
                         OutlinedButton(
                             onClick = { viewModel.testProvider(provider) },
-                            enabled = !isTesting && !isDiscovering,
+                            enabled = !isLegacyFirebase && !isTesting && !isDiscovering,
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             if (isTesting) {
@@ -504,7 +513,7 @@ fun ApiManagementScreen(
                                 Text("Discover Models")
                             }
                         }
-                        if (!provider.isDefault && provider.enabled) {
+                        if (!isLegacyFirebase && !provider.isDefault && provider.enabled) {
                             OutlinedButton(
                                 onClick = { viewModel.setDefaultProvider(provider) },
                                 modifier = Modifier.minimumInteractiveComponentSize()
@@ -513,19 +522,19 @@ fun ApiManagementScreen(
                                 Text(" Set Default")
                             }
                         }
-                        IconButton(
+                        if (!isLegacyFirebase) IconButton(
                             onClick = { viewModel.moveProviderPriority(provider.id, -1) },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move ${provider.name} higher priority")
                         }
-                        IconButton(
+                        if (!isLegacyFirebase) IconButton(
                             onClick = { viewModel.moveProviderPriority(provider.id, 1) },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move ${provider.name} lower priority")
                         }
-                        IconButton(
+                        if (!isLegacyFirebase) IconButton(
                             onClick = {
                                 editorSeed = provider
                                 showEditor = true
@@ -534,9 +543,8 @@ fun ApiManagementScreen(
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Edit ${provider.name}")
                         }
-                        if (provider.providerType != AiProviderKind.FIREBASE_GEMINI.name) {
-                            IconButton(
-                                onClick = { deleteTarget = provider },
+                        IconButton(
+                            onClick = { deleteTarget = provider },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
@@ -544,12 +552,12 @@ fun ApiManagementScreen(
                                     contentDescription = "Delete ${provider.name}",
                                     tint = MaterialTheme.colorScheme.error
                                 )
-                            }
-                        }
                     }
                 }
             }
         }
+    }
+
     }
 
     catalogPickerProvider?.let { target ->
@@ -632,3 +640,4 @@ private fun RoutingDropdown(
         onOptionSelected = { onSelect(it.first) }
     )
 }
+

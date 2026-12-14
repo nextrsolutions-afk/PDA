@@ -398,6 +398,13 @@ class PdaAuditRegressionTest {
         )
         prefsRepo.updateLocalAiEnabled(true)
         prefsRepo.updateAllowUnverifiedLocalAi(false)
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        org.robolectric.Shadows.shadowOf(activityManager).setMemoryInfo(
+            android.app.ActivityManager.MemoryInfo().apply {
+                totalMem = 6L * 1024L * 1024L * 1024L
+                availMem = 5L * 1024L * 1024L * 1024L
+            }
+        )
         val llm = LocalLlmManager(context, aiRepo, prefsRepo)
         try {
             assertFalse(llm.isReadyForFallback())
