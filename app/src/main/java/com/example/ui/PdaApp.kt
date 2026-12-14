@@ -622,14 +622,20 @@ fun PdaApp(
                                     )
                                 }
                                 composable<PdaRoute.GlobalSearch> {
-                                    GlobalSearchScreen(
-                                        homeViewModel = homeViewModel,
-                                        productivityViewModel = productivityViewModel,
-                                        lifeModulesViewModel = lifeModulesViewModel,
-                                        settingsViewModel = settingsViewModel,
-                                        assistantViewModel = assistantViewModel,
-                                        onNavigate = navigateAny
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("global_search_destination")
+                                    ) {
+                                        GlobalSearchScreen(
+                                            homeViewModel = homeViewModel,
+                                            productivityViewModel = productivityViewModel,
+                                            lifeModulesViewModel = lifeModulesViewModel,
+                                            settingsViewModel = settingsViewModel,
+                                            assistantViewModel = assistantViewModel,
+                                            onNavigate = navigateAny
+                                        )
+                                    }
                                 }
                                 composable<PdaRoute.HelpAbout> {
                                     HelpAboutScreen(onNavigate = navigateAny)
