@@ -187,21 +187,6 @@ fun PdaDrawerContent(
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = {
-                                        onNavigate(PdaRoute.Settings)
-                                        onCloseDrawer()
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("drawer_header_settings")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Settings,
-                                        contentDescription = "Open Settings",
-                                        tint = Color.White.copy(alpha = 0.88f)
-                                    )
-                                }
                             }
 
                             Row(
