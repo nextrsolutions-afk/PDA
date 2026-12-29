@@ -189,8 +189,9 @@ class DeviceIntegrationManager(private val context: Context) {
     }
 
     fun openDeviceSettings(settingType: String): Result<String> {
+        val normalized = settingType.trim().lowercase()
         val useNotificationSettings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-        val action = when (settingType.lowercase()) {
+        val action = when (normalized) {
             "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "notifications" -> if (useNotificationSettings) {
@@ -200,18 +201,41 @@ class DeviceIntegrationManager(private val context: Context) {
             }
             "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
             "date", "time" -> Settings.ACTION_DATE_SETTINGS
+            // Opens Android's Battery / Battery Saver settings. This does not silently
+            // change battery-optimization policy or grant PDA unrestricted background use.
+            "battery", "power", "battery saver", "battery_saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            // App-specific battery controls are normally exposed on the app-info page.
+            "app battery", "app_battery", "pda battery" -> Settings.ACTION_APPLICATION_DETAILS_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
-        val intent = Intent(action).apply {
-            if (useNotificationSettings && action == Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
+
+        fun buildSettingsIntent(targetAction: String): Intent = Intent(targetAction).apply {
+            if (useNotificationSettings && targetAction == Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            } else if (action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+            }
+            if (targetAction == Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
                 data = Uri.fromParts("package", context.packageName, null)
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
-        return Result.success("Opened device $settingType settings")
+
+        return runCatching {
+            try {
+                context.startActivity(buildSettingsIntent(action))
+                Result.success("Opened device $settingType settings")
+            } catch (firstError: android.content.ActivityNotFoundException) {
+                if (action == Settings.ACTION_SETTINGS) throw firstError
+                context.startActivity(buildSettingsIntent(Settings.ACTION_SETTINGS))
+                Result.success("Specific $settingType settings are unavailable; opened general Android Settings instead.")
+            }
+        }.getOrElse { error ->
+            Result.failure(
+                IllegalStateException(
+                    "Could not open $settingType settings: ${error.message ?: error.javaClass.simpleName}",
+                    error
+                )
+            )
+        }
     }
 
     fun openAppPermissionsSettings() {

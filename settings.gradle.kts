@@ -7,6 +7,8 @@ pluginManagement {
         includeGroupByRegex("androidx.*")
       }
     }
+    // Google-hosted Maven Central mirror reduces transient central rate-limit failures.
+    maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
     mavenCentral()
     gradlePluginPortal()
   }
@@ -18,6 +20,8 @@ dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
   repositories {
     google()
+    // Keep a fallback mirror ahead of Maven Central for CI reliability.
+    maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
     mavenCentral()
   }
 }

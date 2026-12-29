@@ -119,6 +119,12 @@ class AgentToolRegistry(
     }
 
     suspend fun canAutoApprove(proposal: ToolProposal): Boolean {
+        // Opening an app or a read-only Android settings page is a simple navigation
+        // action. It must not inherit the high-risk approval gate used for changing
+        // settings, sending messages, or other consequential operations.
+        if (proposal.tool == "launch_app" || proposal.tool == "open_device_settings") {
+            return true
+        }
         val prefs = preferencesRepo?.preferencesFlow?.first() ?: return false
         val scopeKey = permissionScopeFor(proposal.tool)
         val policy = aiMemoryRepo.getPermissionPolicy(scopeKey)
@@ -1313,9 +1319,9 @@ class AgentToolRegistry(
             ToolDescriptor("log_income_pkr", "Log Income (PKR)", "Record an income transaction in PKR.", ToolCategory.FINANCE, ToolRiskLevel.MEDIUM, "local_routine_ops"),
             ToolDescriptor("save_memory", "Save Memory Fact", "Save a user-approved preference or personal fact.", ToolCategory.KNOWLEDGE, ToolRiskLevel.HIGH, "high_impact_irreversible"),
             ToolDescriptor("web_search", "Web Search", "Search Wikipedia, Tavily, or Google CSE (respects Privacy Mode).", ToolCategory.KNOWLEDGE, ToolRiskLevel.LOW, "integration_read_sync"),
-            ToolDescriptor("launch_app", "Launch Installed App", "Open an installed Android app via package/label match.", ToolCategory.DEVICE, ToolRiskLevel.HIGH, "device_accessibility_control"),
+            ToolDescriptor("launch_app", "Launch Installed App", "Open an installed Android app via package/label match; navigation only, no in-app changes.", ToolCategory.DEVICE, ToolRiskLevel.LOW, "local_routine_ops"),
             ToolDescriptor("lookup_contact", "Lookup Contact", "Search Android Contacts when READ_CONTACTS permission is granted.", ToolCategory.COMMUNICATION, ToolRiskLevel.HIGH, "device_accessibility_control", isReadOnly = true),
-            ToolDescriptor("open_device_settings", "Open Android Settings", "Launch Wi-Fi, Bluetooth, Notification, Location, or Date settings.", ToolCategory.DEVICE, ToolRiskLevel.HIGH, "device_accessibility_control"),
+            ToolDescriptor("open_device_settings", "Open Android Settings", "Open a read-only Android settings screen; does not change system settings.", ToolCategory.DEVICE, ToolRiskLevel.LOW, "local_routine_ops"),
             ToolDescriptor("prepare_message", "Prepare SMS/Email Draft", "Open native SMS or Email composer pre-filled with draft.", ToolCategory.COMMUNICATION, ToolRiskLevel.HIGH, "external_messaging_send"),
             ToolDescriptor("queue_message", "Queue Offline/Live Message", "Queue SMS, Telegram, Email, WhatsApp, or Webhook message for delivery.", ToolCategory.COMMUNICATION, ToolRiskLevel.HIGH, "external_messaging_send"),
             ToolDescriptor("create_dynamic_page", "Create Dynamic Page", "Build a custom structured data tracker table.", ToolCategory.WORKSPACE, ToolRiskLevel.MEDIUM, "local_dynamic_pages"),

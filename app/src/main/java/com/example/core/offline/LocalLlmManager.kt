@@ -1,5 +1,6 @@
 package com.example.core.offline
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -139,7 +140,10 @@ data class CuratedLiteRtModelSpec(
     val downloadUrl: String,
     val expectedSha256: String,
     val requiresAuth: Boolean = false,
-    val description: String
+    val description: String,
+    val estimatedPeakRamMb: Int = 0,
+    val minAvailableRamMb: Int = 0,
+    val complexityRank: Int = 0
 )
 
 /**
@@ -260,8 +264,13 @@ class LocalLlmManager(
             preferencesRepo.updatePendingLocalDownloadJson("")
         }
 
-        val minRamRequired = selected?.minRamGb?.times(1024L) ?: (DEFAULT_CURATED_MODELS.firstOrNull()?.minRamMb?.toLong() ?: 4096L)
-        val insufficientRam = deviceReport.isArm64 && deviceReport.totalRamMb < minRamRequired
+        val selectedProfile = selected?.let { model -> DEFAULT_CURATED_MODELS.firstOrNull { it.id == model.id } }
+        val minRamRequired = maxOf(selected?.minRamGb?.times(1024L) ?: 4096L, selectedProfile?.minRamMb?.toLong() ?: 0L)
+        val minAvailableRequired = selectedProfile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512).toLong() } ?: 3500L
+        val alreadyLoaded = selected != null && activeEngine != null && loadedModelPath == selected.localFilePath
+        val insufficientRam = deviceReport.isArm64 && (
+            deviceReport.totalRamMb < minRamRequired || (!alreadyLoaded && currentAvailableRamMb() < minAvailableRequired)
+        )
 
         val (availabilityReason, availabilityDetail) = computeAvailabilityLocked(
             localAiEnabled = prefs.localAiEnabled,
@@ -413,8 +422,11 @@ class LocalLlmManager(
         val fileValid = selected != null && selected.localFilePath.isNotBlank() &&
             File(selected.localFilePath).let { it.exists() && it.length() > 0L && it.name.lowercase().endsWith(".litertlm") }
         val trusted = selected != null && fileValid && isModelTrusted(selected, prefs.allowUnverifiedLocalAi)
-        val minRam = (selected?.minRamGb ?: 4) * 1024L
-        val lowRam = device.isArm64 && device.totalRamMb < minRam
+        val profile = selected?.let { model -> curatedModels.firstOrNull { it.id == model.id } }
+        val minRam = maxOf((selected?.minRamGb ?: 4) * 1024L, profile?.minRamMb?.toLong() ?: 0L)
+        val minAvailable = profile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512) } ?: 3500
+        val alreadyLoaded = selected != null && activeEngine != null && loadedModelPath == selected.localFilePath
+        val lowRam = device.isArm64 && (device.totalRamMb < minRam || (!alreadyLoaded && currentAvailableRamMb() < minAvailable))
         val (reason, detail) = computeAvailabilityLocked(
             localAiEnabled = prefs.localAiEnabled,
             isArm64 = device.isArm64,
@@ -480,10 +492,15 @@ class LocalLlmManager(
         if (!device.isArm64) return false
         val selected = aiMemoryRepo.getLocalModelsSync().firstOrNull { it.isSelected } ?: return false
         val f = File(selected.localFilePath)
+        val profile = curatedModels.firstOrNull { it.id == selected.id }
+        val minTotalRam = maxOf(selected.minRamGb.coerceAtLeast(1) * 1024, profile?.minRamMb ?: 0)
+        val minAvailableRam = profile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512) } ?: 3500
+        val alreadyLoaded = activeEngine != null && loadedModelPath == selected.localFilePath
         return f.exists() && f.length() > 0L &&
             selected.format.equals("LITERTLM", ignoreCase = true) &&
             f.name.lowercase().endsWith(".litertlm") &&
-            isModelTrusted(selected, prefs.allowUnverifiedLocalAi)
+            isModelTrusted(selected, prefs.allowUnverifiedLocalAi) &&
+            device.totalRamMb >= minTotalRam && (alreadyLoaded || currentAvailableRamMb() >= minAvailableRam)
     }
 
     override suspend fun selectedModelLabel(): String {
@@ -588,7 +605,7 @@ class LocalLlmManager(
         }
         val installed = aiMemoryRepo.getLocalModelsSync()
         val cleanOverride = modelOverride?.trim().orEmpty()
-        val selected = if (cleanOverride.isNotEmpty()) {
+        val selectedInitial = if (cleanOverride.isNotEmpty()) {
             installed.firstOrNull {
                 it.id.equals(cleanOverride, ignoreCase = true) ||
                     it.displayName.equals(cleanOverride, ignoreCase = true) ||
@@ -606,6 +623,37 @@ class LocalLlmManager(
             throw IllegalStateException("${LocalLlmAvailabilityReason.MODEL_NOT_DOWNLOADED.label}: No local .litertlm model selected or installed.")
         }
 
+        val promptText = buildConversationPrompt(history, userMessage)
+        val availableRamMb = currentAvailableRamMb()
+        val complexRequest = isComplexLocalTask(userMessage, history.size)
+        val viableModels = installed.filter { candidate ->
+            val candidateFile = File(candidate.localFilePath)
+            val profile = curatedModels.firstOrNull { it.id == candidate.id }
+            val requiredTotalRam = maxOf(candidate.minRamGb.coerceAtLeast(1) * 1024, profile?.minRamMb ?: 0)
+            val requiredAvailableRam = profile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512) } ?: 3500
+            val loadedAlready = activeEngine != null && loadedModelPath == candidate.localFilePath
+            val reclaimableRam = if (activeEngine != null && !loadedAlready) {
+                installed.firstOrNull { it.localFilePath == loadedModelPath }?.let { loaded ->
+                    curatedModels.firstOrNull { it.id == loaded.id }?.estimatedPeakRamMb ?: 0
+                } ?: 0
+            } else 0
+            candidateFile.exists() && candidateFile.length() > 0L &&
+                candidateFile.name.lowercase().endsWith(".litertlm") &&
+                isModelTrusted(candidate, prefs.allowUnverifiedLocalAi) &&
+                device.totalRamMb >= requiredTotalRam &&
+                (loadedAlready || availableRamMb + reclaimableRam >= requiredAvailableRam)
+        }
+        val selected = when {
+            cleanOverride.isNotEmpty() -> selectedInitial
+            complexRequest -> viableModels.maxByOrNull { model ->
+                curatedModels.firstOrNull { it.id == model.id }?.complexityRank ?: 0
+            } ?: selectedInitial
+            viableModels.any { it.id == selectedInitial.id } -> selectedInitial
+            else -> viableModels.minByOrNull { model ->
+                curatedModels.firstOrNull { it.id == model.id }?.complexityRank ?: Int.MAX_VALUE
+            } ?: selectedInitial
+        }
+
         val modelFile = File(selected.localFilePath)
         if (!modelFile.exists() || modelFile.length() <= 0L || !modelFile.name.lowercase().endsWith(".litertlm")) {
             throw IllegalStateException("${LocalLlmAvailabilityReason.MODEL_NOT_DOWNLOADED.label}: Missing or non-.litertlm file (${selected.localFilePath}).")
@@ -619,12 +667,17 @@ class LocalLlmManager(
                 }
             )
         }
-        val requiredRamMb = (selected.minRamGb.coerceAtLeast(1)) * 1024L
+        val selectedProfile = curatedModels.firstOrNull { it.id == selected.id }
+        val requiredRamMb = maxOf((selected.minRamGb.coerceAtLeast(1)) * 1024L, selectedProfile?.minRamMb?.toLong() ?: 0L)
         if (device.totalRamMb < requiredRamMb) {
-            throw IllegalStateException("${LocalLlmAvailabilityReason.INSUFFICIENT_DEVICE_RESOURCES.label}: Requires ${requiredRamMb} MB RAM (detected ${device.totalRamMb} MB).")
+            throw IllegalStateException("${LocalLlmAvailabilityReason.INSUFFICIENT_DEVICE_RESOURCES.label}: Requires ${requiredRamMb} MB total RAM (detected ${device.totalRamMb} MB).")
         }
-
-        val promptText = buildConversationPrompt(history, userMessage)
+        val requiredAvailableRamMb = selectedProfile?.let { maxOf(it.minAvailableRamMb, it.estimatedPeakRamMb + 512).toLong() } ?: 3500L
+        val selectedAlreadyLoaded = activeEngine != null && loadedModelPath == modelFile.absolutePath
+        if (!selectedAlreadyLoaded && availableRamMb < requiredAvailableRamMb) {
+            throw IllegalStateException("${LocalLlmAvailabilityReason.INSUFFICIENT_DEVICE_RESOURCES.label}: ${selected.displayName} needs about ${requiredAvailableRamMb} MB currently available RAM; only ${availableRamMb} MB is free. Close other apps or choose a smaller model.")
+        }
+        val safeMaxTokens = adaptiveMaxTokens(maxTokens, availableRamMb)
         val totalReply = StringBuilder()
         var phaseLoadFailed = true
         try {
@@ -634,7 +687,7 @@ class LocalLlmManager(
                     if (!preferencesRepo.preferencesFlow.first().localAiEnabled) {
                         throw CancellationException("Local AI was disabled before inference started.")
                     }
-                    val engine = ensureEngineLoadedLocked(modelFile, selected.displayName, maxTokens)
+                    val engine = ensureEngineLoadedLocked(modelFile, selected.displayName, safeMaxTokens, requiredAvailableRamMb.toInt())
                     phaseLoadFailed = false
                     lastRuntimeFailureReason = null
                     lastRuntimeFailureDetail = ""
@@ -644,7 +697,7 @@ class LocalLlmManager(
                             availabilityReason = LocalLlmAvailabilityReason.READY,
                             activeModelName = selected.displayName,
                             activeModelPath = modelFile.absolutePath,
-                            statusDetail = "Generating locally with ${selected.displayName}...",
+                            statusDetail = if (complexRequest) "Complex request: selected ${selected.displayName} automatically using available RAM. Only this model is loaded." else "Generating locally with ${selected.displayName}...",
                             lastError = null
                         )
                     }
@@ -744,7 +797,8 @@ class LocalLlmManager(
     private suspend fun ensureEngineLoadedLocked(
         modelFile: File,
         displayName: String,
-        maxTokens: Int
+        maxTokens: Int,
+        requiredAvailableRamMb: Int
     ): Engine {
         val requestedMaxTokens = maxTokens.coerceIn(256, 2048)
         val current = activeEngine
@@ -762,6 +816,11 @@ class LocalLlmManager(
             activeEngine = null
             loadedModelPath = null
             loadedMaxTokens = 0
+        }
+
+        val availableAfterPreviousEngineRelease = currentAvailableRamMb()
+        if (availableAfterPreviousEngineRelease < requiredAvailableRamMb) {
+            throw IllegalStateException("Insufficient free RAM to load $displayName: needs about ${requiredAvailableRamMb} MB available after releasing the previous model; ${availableAfterPreviousEngineRelease} MB is currently available.")
         }
 
         _snapshot.update {
@@ -1554,6 +1613,36 @@ class LocalLlmManager(
         return if (usable > 0L) usable else statBytes
     }
 
+    private fun currentAvailableRamMb(): Long {
+        val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return 0L
+        val memoryInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memoryInfo)
+        if (memoryInfo.lowMemory) return 0L
+        return (memoryInfo.availMem / (1024L * 1024L)).coerceAtLeast(0L)
+    }
+
+    private fun adaptiveMaxTokens(requested: Int, availableRamMb: Long): Int {
+        val budget = when {
+            availableRamMb >= 6144L -> 2048
+            availableRamMb >= 4300L -> 1024
+            else -> 512
+        }
+        return requested.coerceAtMost(budget).coerceIn(256, 2048)
+    }
+
+    private fun isComplexLocalTask(userMessage: String, historyCount: Int): Boolean {
+        val normalized = userMessage.lowercase()
+        val complexityCues = listOf(
+            "analyze", "analysis", "step by step", "compare", "debug", "refactor", "architecture",
+            "implement", "complete project", "long task", "detailed", "multi-step", "multiple steps",
+            "research", "summarize this document", "review this code", "build an app", "create a plan",
+            "tafseel", "mukammal", "poora project", "tashreeh", "muqabla", "lamba kaam", "code likho",
+            "تفصیل", "مکمل", "موازنہ", "تجزیہ", "طویل", "منصوبہ", "کوڈ", "پروجیکٹ", "درست کرنا", "سمجھاؤ"
+        )
+        return userMessage.length >= 1800 || historyCount >= 10 || complexityCues.any { it in normalized }
+    }
+
     private fun buildConversationPrompt(history: List<ChatMessageEntity>, latestUserMessage: String): String {
         val recent = history.takeLast(6)
         if (recent.isEmpty()) return latestUserMessage
@@ -1579,6 +1668,22 @@ class LocalLlmManager(
          */
         val DEFAULT_CURATED_MODELS: List<CuratedLiteRtModelSpec> = listOf(
             CuratedLiteRtModelSpec(
+                id = "qwen2_0_5b_instruct_litertlm",
+                displayName = "Qwen 2 0.5B Instruct (int8 .litertlm)",
+                fileName = "Qwen2_0.5B_Instruct.litertlm",
+                approximateSizeMb = 647L,
+                exactSizeBytes = 0L,
+                minRamMb = 2048,
+                minStorageMb = 750,
+                downloadUrl = "https://huggingface.co/litert-community/Qwen2-0.5B-Instruct/resolve/main/Qwen2_0.5B_Instruct.litertlm",
+                expectedSha256 = "0f01cc004b8eb62b92ba6be85ed05a248ba0d2f78af94c4949b313eccfb4c157",
+                requiresAuth = false,
+                description = "Official LiteRT Community Qwen 2 0.5B Instruct, dynamic int8, Apache 2.0. Approx. 647 MB; lower-memory option with publisher SHA-256 verification.",
+                estimatedPeakRamMb = 1900,
+                minAvailableRamMb = 2400,
+                complexityRank = 1
+            ),
+            CuratedLiteRtModelSpec(
                 id = "qwen2_5_1_5b_litertlm",
                 displayName = "Qwen 2.5 1.5B Instruct (q8 .litertlm)",
                 fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
@@ -1589,7 +1694,42 @@ class LocalLlmManager(
                 downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
                 expectedSha256 = "2ac49902133f729199bbd23ad6714df32b20585c786f2546d2293cc371f35278",
                 requiresAuth = false,
-                description = "Official LiteRT Community Qwen 2.5 1.5B Instruct (q8, 4096 context, Apache 2.0). Size: 1.52 GB • Auto SHA-256 verified."
+                description = "Official LiteRT Community Qwen 2.5 1.5B Instruct (q8, 4096 context, Apache 2.0). Size: 1.52 GB • Auto SHA-256 verified.",
+                estimatedPeakRamMb = 3400,
+                minAvailableRamMb = 3900,
+                complexityRank = 3
+            ),
+            CuratedLiteRtModelSpec(
+                id = "qwen3_0_6b_litertlm",
+                displayName = "Qwen3 0.6B Instruct (int8 .litertlm)",
+                fileName = "Qwen3-0.6B.litertlm",
+                approximateSizeMb = 586L,
+                exactSizeBytes = 613722264L,
+                minRamMb = 4096,
+                minStorageMb = 700,
+                downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B.litertlm",
+                expectedSha256 = "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108",
+                requiresAuth = false,
+                description = "Qwen3 0.6B LiteRT-LM (dynamic int8, 4096 context, Apache 2.0). Approx. 614 MB. Requires LiteRT-LM 0.18+; conservative RAM gate enabled.",
+                estimatedPeakRamMb = 3000,
+                minAvailableRamMb = 3400,
+                complexityRank = 2
+            ),
+            CuratedLiteRtModelSpec(
+                id = "gemma3n_e2b_litertlm",
+                displayName = "Gemma 3n E2B (int4 .litertlm — Advanced)",
+                fileName = "gemma-3n-E2B-it-int4.litertlm",
+                approximateSizeMb = 3660L,
+                exactSizeBytes = 0L,
+                minRamMb = 7168,
+                minStorageMb = 4000,
+                downloadUrl = "https://huggingface.co/google/gemma-3n-E2B-it-litert-lm/resolve/main/gemma-3n-E2B-it-int4.litertlm",
+                expectedSha256 = "2ed7bc3a0026c93d5b8a4544b352d9d00cd66ff0bac3ef6a20ac3d2cba4010d6",
+                requiresAuth = true,
+                description = "Advanced multimodal model, approx. 3.66 GB. Requires Hugging Face login, acceptance of Google's Gemma terms, and a token. Not a default model; conservative 6.2 GB available-RAM gate; A25 compatibility is unverified.",
+                estimatedPeakRamMb = 5900,
+                minAvailableRamMb = 6400,
+                complexityRank = 4
             )
         )
 

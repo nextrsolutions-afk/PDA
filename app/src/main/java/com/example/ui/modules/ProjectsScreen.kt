@@ -62,6 +62,7 @@ import java.time.format.DateTimeFormatter
 fun ProjectsScreen(
     viewModel: LifeModulesViewModel,
     deviceManager: DeviceIntegrationManager? = null,
+    onOpenProject: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -176,6 +177,9 @@ fun ProjectsScreen(
                             )
                         }
 
+                        TextButton(onClick = { onOpenProject(project.id) }, modifier = Modifier.testTag("open_project_${project.id}")) {
+                            Text("Open full-screen workspace")
+                        }
                         Spacer(modifier = Modifier.height(PdaSpacing.xs))
                         milestones.forEach { m ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
