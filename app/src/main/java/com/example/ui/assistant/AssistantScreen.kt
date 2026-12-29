@@ -756,7 +756,7 @@ fun AssistantScreen(
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { next ->
-                            if (isMicListening && next != inputText) {
+                            if (state.isLiveDictating && next != inputText) {
                                 viewModel.stopLiveDictation(next)
                             }
                             inputText = next
