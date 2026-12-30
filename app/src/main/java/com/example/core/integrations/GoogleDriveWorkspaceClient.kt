@@ -143,7 +143,17 @@ class GoogleDriveWorkspaceClient(
      */
     private fun isManagedCacheFile(file: File): Boolean {
         val candidatePath = file.canonicalPath
-        return listOf(context.filesDir, context.cacheDir).any { root ->
+        val filesRoot = context.filesDir.canonicalFile
+        val driveCacheRoot = File(filesRoot, "pda_drive_cache")
+        // Do not accept an arbitrary descendant of filesDir: metadata corruption must
+        // never turn cache cleanup into deletion of databases or unrelated app files.
+        val driveCacheRootPath = driveCacheRoot.path.trimEnd(File.separatorChar)
+        val driveCacheRootIsNotRedirected = driveCacheRoot.canonicalPath == driveCacheRootPath
+        val managedRoots = buildList {
+            if (driveCacheRootIsNotRedirected) add(driveCacheRoot)
+            add(context.cacheDir)
+        }
+        return managedRoots.any { root ->
             val rootPath = root.canonicalPath.trimEnd(File.separatorChar)
             candidatePath.startsWith(rootPath + File.separator)
         }
