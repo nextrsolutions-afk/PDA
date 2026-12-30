@@ -30,9 +30,12 @@ import com.example.data.local.entity.QueuedMessageEntity
 import com.example.data.local.entity.ResearchItemEntity
 import com.example.data.local.entity.ToolConfigEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 
 class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
+    private val defaultProviderMutex = Mutex()
     val memories: Flow<List<MemoryEntity>> = dao.observeMemories()
     val conversations: Flow<List<ConversationEntity>> = dao.observeConversations()
     val archivedConversations: Flow<List<ConversationEntity>> = dao.observeArchivedConversations()
@@ -240,9 +243,9 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     suspend fun clearAuditLogs() = dao.clearAuditLogs()
 
     // AI Providers
-    suspend fun ensureDefaultAiProvider(): List<AiProviderConfigEntity> {
+    suspend fun ensureDefaultAiProvider(): List<AiProviderConfigEntity> = defaultProviderMutex.withLock {
         val existing = dao.getAiProvidersSync()
-        if (existing.isNotEmpty()) return existing
+        if (existing.isNotEmpty()) return@withLock existing
         dao.insertAiProvider(
             AiProviderConfigEntity(
                 name = "Firebase Gemini (Built-in)",
@@ -262,7 +265,7 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
                 apiKeySlot = ""
             )
         )
-        return dao.getAiProvidersSync()
+        dao.getAiProvidersSync()
     }
 
     suspend fun getAiProvidersSync(): List<AiProviderConfigEntity> = ensureDefaultAiProvider()
