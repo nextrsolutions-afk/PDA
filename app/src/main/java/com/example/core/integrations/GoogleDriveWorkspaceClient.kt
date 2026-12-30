@@ -365,7 +365,7 @@ class GoogleDriveWorkspaceClient(
             } else ""
             val safeFileId = safeCacheFileId(file.id)
             val destFile = File(targetDir, "${safeAcct}_${safeFileId}_${safeName}${extSuffix}")
-            val lockKey = "${targetDir.canonicalPath}/$safeAcct/${file.id}"
+            val lockKey = "$safeAcct/${safeCacheFileId(file.id)}"
 
             withCachePromotionLock(lockKey) {
                 // Unique staging files prevent simultaneous downloads from sharing partial data.
@@ -700,73 +700,76 @@ class GoogleDriveWorkspaceClient(
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatchingCancellable {
-            val meta = aiMemoryRepo.getCloudFileByDriveId(accountKey, driveFileId)
-                ?: error("No tracked cloud record for Drive file $driveFileId.")
-            val remote = getFileMetadata(accountKey, driveFileId, driveBaseUrl).getOrThrow()
-            val remoteSizeVerified = remote.isGoogleDocFamily || remote.sizeBytes == meta.sizeBytes
-            require(remote.id == driveFileId && remoteSizeVerified) {
-                "Remote Drive verification failed; local file was preserved."
-            }
-
-            val cachedFile = meta.localCachePath.takeIf { it.isNotBlank() }?.let(::File)
-            var tombstoneFile: File? = null
-            var cacheFileMoved = false
-            var metadataUpdated = false
-            try {
-                if (cachedFile?.exists() == true) {
-                    require(isManagedCacheFile(cachedFile)) {
-                        "Local cache path is outside PDA's private cache directories; the file was preserved."
-                    }
-                    require(cachedFile.isFile && cachedFile.length() == meta.sizeBytes) {
-                        "Local cache verification failed; the file was preserved."
-                    }
-                    val parent = cachedFile.parentFile
-                        ?: error("Local cache file has no parent directory; it was preserved.")
-                    val stagedFile = File.createTempFile("${cachedFile.name}.release.", ".tmp", parent)
-                    tombstoneFile = stagedFile
-                    check(stagedFile.delete()) { "Unable to prepare a local-cache release path." }
-                    check(cachedFile.renameTo(stagedFile)) {
-                        "Unable to stage the verified local cache file for release."
-                    }
-                    cacheFileMoved = true
+            val lockKey = "${safeCacheAccountKey(accountKey)}/${safeCacheFileId(driveFileId)}"
+            withCachePromotionLock(lockKey) {
+                val meta = aiMemoryRepo.getCloudFileByDriveId(accountKey, driveFileId)
+                    ?: error("No tracked cloud record for Drive file $driveFileId.")
+                val remote = getFileMetadata(accountKey, driveFileId, driveBaseUrl).getOrThrow()
+                val remoteSizeVerified = remote.isGoogleDocFamily || remote.sizeBytes == meta.sizeBytes
+                require(remote.id == driveFileId && remoteSizeVerified) {
+                    "Remote Drive verification failed; local file was preserved."
                 }
 
-                aiMemoryRepo.upsertCloudFile(
-                    meta.copy(
-                        localCachePath = "",
-                        syncStatus = "LOCAL_REMOVED",
-                        localOriginalDeleted = true
+                val cachedFile = meta.localCachePath.takeIf { it.isNotBlank() }?.let(::File)
+                var tombstoneFile: File? = null
+                var cacheFileMoved = false
+                var metadataUpdated = false
+                try {
+                    if (cachedFile?.exists() == true) {
+                        require(isManagedCacheFile(cachedFile)) {
+                            "Local cache path is outside PDA's private cache directories; the file was preserved."
+                        }
+                        require(cachedFile.isFile && cachedFile.length() == meta.sizeBytes) {
+                            "Local cache verification failed; the file was preserved."
+                        }
+                        val parent = cachedFile.parentFile
+                            ?: error("Local cache file has no parent directory; it was preserved.")
+                        val stagedFile = File.createTempFile("${cachedFile.name}.release.", ".tmp", parent)
+                        tombstoneFile = stagedFile
+                        check(stagedFile.delete()) { "Unable to prepare a local-cache release path." }
+                        check(cachedFile.renameTo(stagedFile)) {
+                            "Unable to stage the verified local cache file for release."
+                        }
+                        cacheFileMoved = true
+                    }
+
+                    aiMemoryRepo.upsertCloudFile(
+                        meta.copy(
+                            localCachePath = "",
+                            syncStatus = "LOCAL_REMOVED",
+                            localOriginalDeleted = true
+                        )
                     )
-                )
-                metadataUpdated = true
+                    metadataUpdated = true
 
-                // Delete the staged file only after the metadata update succeeds.
-                val stagedCacheFile = tombstoneFile
-                if (cacheFileMoved && stagedCacheFile != null && stagedCacheFile.exists()) {
-                    check(stagedCacheFile.delete() || !stagedCacheFile.exists()) {
-                        "Unable to delete the staged local cache file."
-                    }
-                }
-                true
-            } catch (failure: Exception) {
-                val tombstone = tombstoneFile
-                if (cacheFileMoved && tombstone?.exists() == true && cachedFile != null) {
-                    if (metadataUpdated) {
-                        try {
-                            aiMemoryRepo.upsertCloudFile(meta)
-                        } catch (rollbackFailure: Exception) {
-                            failure.addSuppressed(rollbackFailure)
+                    // Delete the staged file only after the metadata update succeeds.
+                    val stagedCacheFile = tombstoneFile
+                    if (cacheFileMoved && stagedCacheFile != null && stagedCacheFile.exists()) {
+                        check(stagedCacheFile.delete() || !stagedCacheFile.exists()) {
+                            "Unable to delete the staged local cache file."
                         }
                     }
-                    if (!tombstone.renameTo(cachedFile)) {
-                        failure.addSuppressed(
-                            IOException("Unable to restore the local cache file; staged copy retained at ${tombstone.absolutePath}.")
-                        )
+                    true
+                } catch (failure: Exception) {
+                    val tombstone = tombstoneFile
+                    if (cacheFileMoved && tombstone?.exists() == true && cachedFile != null) {
+                        if (metadataUpdated) {
+                            try {
+                                aiMemoryRepo.upsertCloudFile(meta)
+                            } catch (rollbackFailure: Exception) {
+                                failure.addSuppressed(rollbackFailure)
+                            }
+                        }
+                        if (!tombstone.renameTo(cachedFile)) {
+                            failure.addSuppressed(
+                                IOException("Unable to restore the local cache file; staged copy retained at ${tombstone.absolutePath}.")
+                            )
+                        }
+                    } else {
+                        tombstone?.takeIf { it.exists() }?.delete()
                     }
-                } else {
-                    tombstone?.takeIf { it.exists() }?.delete()
+                    throw failure
                 }
-                throw failure
             }
         }
     }
