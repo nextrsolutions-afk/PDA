@@ -968,13 +968,6 @@ class GoogleDriveWorkspaceClient(
             }
         }
         return lastCode to lastBody
-                } else if (lastCode != 308) {
-                    return lastCode to lastBody
-                }
-                if (filled == 0) break
-            }
-        }
-        return lastCode to lastBody
     }
 
     private fun resolveUploadEndpoint(base: String): String =
