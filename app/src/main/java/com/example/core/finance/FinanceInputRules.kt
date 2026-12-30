@@ -14,6 +14,9 @@ object FinanceInputRules {
     fun isValidMonthlyBudget(limitPkr: Double): Boolean =
         limitPkr.isFinite() && limitPkr > 0.0 && limitPkr <= Float.MAX_VALUE.toDouble()
 
+    fun isValidCategoryBudget(category: String, limitPkr: Double): Boolean =
+        category.isNotBlank() && limitPkr.isFinite() && limitPkr > 0.0
+
     fun isValidSavingsGoal(
         title: String,
         targetAmountPkr: Double,
