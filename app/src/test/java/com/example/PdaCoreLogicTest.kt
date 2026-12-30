@@ -29,6 +29,8 @@ class PdaCoreLogicTest {
         assertEquals(8.0, OfflineCommandProcessor.safeEvaluateMath("2 ^ 3") ?: 0.0, 0.001)
         assertEquals(-5.5, OfflineCommandProcessor.safeEvaluateMath("-11 / 2") ?: 0.0, 0.001)
         assertNull(OfflineCommandProcessor.safeEvaluateMath("10 / 0"))
+        assertNull(OfflineCommandProcessor.safeEvaluateMath("9 ^ 999"))
+        assertNull(OfflineCommandProcessor.safeEvaluateMath("(-1) ^ 0.5"))
         assertNull(OfflineCommandProcessor.safeEvaluateMath("Runtime.exec()"))
         assertNull(OfflineCommandProcessor.safeEvaluateMath(""))
     }
