@@ -123,6 +123,10 @@ fun AssistantScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val isMicListening = state.voiceState == VoiceState.LISTENING_COMMAND ||
+        state.voiceState == VoiceState.LISTENING_WAKE_PHRASE ||
+        state.voiceState == VoiceState.PROCESSING ||
+        state.isLiveDictating
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -688,10 +692,6 @@ fun AssistantScreen(
             }
         }
 
-        val isMicListening = state.voiceState == VoiceState.LISTENING_COMMAND ||
-            state.voiceState == VoiceState.LISTENING_WAKE_PHRASE ||
-            state.voiceState == VoiceState.PROCESSING ||
-            state.isLiveDictating
         val showVoiceBar = isMicListening || state.voiceState == VoiceState.SPEAKING || state.voiceError != null
         AnimatedVisibility(visible = showVoiceBar) {
             VoiceStatusBar(
