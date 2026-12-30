@@ -259,7 +259,12 @@ class GoogleDriveWorkspaceClient(
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatchingCancellable {
-            targetDir.mkdirs()
+            if (!targetDir.exists() && !targetDir.mkdirs()) {
+                error("Unable to create the Drive cache directory.")
+            }
+            if (!targetDir.isDirectory) {
+                error("Drive cache path is not a directory.")
+            }
             val safeAcct = accountKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(24)
             val safeName = file.name.ifBlank { file.id }.replace(Regex("[^a-zA-Z0-9._ -]"), "_")
             val extSuffix = if (file.isGoogleDocFamily && !safeName.contains('.')) {
@@ -270,7 +275,9 @@ class GoogleDriveWorkspaceClient(
                 }
             } else ""
             val destFile = File(targetDir, "${safeAcct}_${file.id}_$safeName$extSuffix")
-            val tempFile = File(targetDir, "${destFile.name}.tmp")
+            // Unique staging files prevent simultaneous downloads of the same Drive item
+            // from writing into or deleting each other's partial data.
+            val tempFile = File.createTempFile("${destFile.name}.", ".tmp", targetDir)
             try {
                 FileOutputStream(tempFile).use { fos ->
                     streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
