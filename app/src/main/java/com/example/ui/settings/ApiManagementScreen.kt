@@ -96,18 +96,21 @@ fun ApiManagementScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+            contentPadding = PaddingValues(PdaSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
         ) {
             item(key = "api_header") {
-                PdaCard {
-                    PdaSectionHeader(
-                        title = "AI Providers & API Management",
-                        subtitle = "Configure separate catalogs for Firebase AI Logic, Gemini REST, OpenAI, Claude, DeepSeek, Custom REST & Local LLM. Keys stay in Android Keystore AES-256-GCM."
+                com.example.ui.components.PdaHeaderSummaryCard(
+                    title = "AI Providers",
+                    subtitle = "Keys are encrypted locally in Android Keystore (AES-256-GCM).",
+                    icon = Icons.Rounded.Key,
+                    badgeLabel = "${state.providers.size} configured"
+                ) {
+                    Text(
+                        text = "Quick add preset",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(PdaSpacing.xs))
-                    Text("Quick Add Provider Preset", style = MaterialTheme.typography.labelLarge)
-                    Spacer(modifier = Modifier.height(4.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
