@@ -88,3 +88,10 @@ Droy's current build guide uses a newer toolchain and SDK 37. Do not blindly cop
 - This matters for user-cancelled uploads/downloads and lifecycle cancellation: cancellation now propagates to the caller and prevents subsequent success-path work from running.
 - The change is isolated to the ChatGPT branch and does not alter OAuth scopes, Drive API endpoints, database schema, or UI files.
 - Validation limitation: source change committed; Android compilation, unit tests, and live Drive transfer tests have not yet been run in this environment.
+
+
+### Follow-up Drive upload correction — 2026-12-30
+
+- Fixed resumable uploads for streams whose size is unknown and whose byte length is an exact multiple of the 512 KiB chunk size. The previous loop could send the final full chunk with an unknown total, then stop at EOF without sending a request that marks the final chunk; the method could return HTTP 308 as though the upload had not completed.
+- Added a one-byte lookahead for unknown-length streams so the final chunk can carry the known total length. The lookahead byte is retained for the next chunk when more data exists.
+- CI for the preceding commit was still running when this correction was pushed. The new commit requires its own CI result; no successful build or test claim is made yet.
