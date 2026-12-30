@@ -1074,6 +1074,79 @@ class GoogleWorkspaceSuiteTest {
     }
 
     @Test
+    fun driveCacheNamespaces_doNotCollideForAccountsWithSameTruncatedPrefix() = runTest {
+        val payloadA = "account-a-cache-data".toByteArray()
+        val payloadB = "account-b-cache-data-is-different".toByteArray()
+        val accountA = "123456789012345678901234-A"
+        val accountB = "123456789012345678901234-B"
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/shared-cache-id") { exchange ->
+                try {
+                    val authorization = exchange.requestHeaders.getFirst("Authorization").orEmpty()
+                    val payload = when {
+                        authorization.contains("account-a-token") -> payloadA
+                        authorization.contains("account-b-token") -> payloadB
+                        else -> error("Unexpected test authorization header.")
+                    }
+                    exchange.sendResponseHeaders(200, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slotA = KeystoreCryptoManager.googleAccountSlot(accountA)
+            val slotB = KeystoreCryptoManager.googleAccountSlot(accountB)
+            connectorService.saveCredentialBundle(slotA, OAuthCredentialBundle(accessToken = "account-a-token"))
+            connectorService.saveCredentialBundle(slotB, OAuthCredentialBundle(accessToken = "account-b-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(
+                    accountKey = accountA,
+                    email = "account-a@work.com",
+                    secretSlot = slotA,
+                    isDefault = true
+                )
+            )
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(
+                    accountKey = accountB,
+                    email = "account-b@work.com",
+                    secretSlot = slotB,
+                    isDefault = false
+                )
+            )
+
+            val fileA = com.example.core.integrations.DriveWorkspaceFile(
+                id = "shared-cache-id",
+                name = "shared.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payloadA.size.toLong()
+            )
+            val fileB = fileA.copy(sizeBytes = payloadB.size.toLong())
+            val cacheDir = File(context.cacheDir, "drive_account_isolation").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val cachedA = driveClient.downloadFileToLocalCache(accountA, fileA, cacheDir, base).getOrThrow()
+            val cachedB = driveClient.downloadFileToLocalCache(accountB, fileB, cacheDir, base).getOrThrow()
+
+            assertNotEquals(cachedA.absolutePath, cachedB.absolutePath)
+            assertArrayEquals(payloadA, cachedA.readBytes())
+            assertArrayEquals(payloadB, cachedB.readBytes())
+            assertEquals(cachedA.absolutePath, aiRepo.getCloudFileByDriveId(accountA, fileA.id)?.localCachePath)
+            assertEquals(cachedB.absolutePath, aiRepo.getCloudFileByDriveId(accountB, fileB.id)?.localCachePath)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun encryptedBackup_roundTripSelectiveRestoreRejectsWrongPassphraseAndTamper() = runTest {
         prodRepo.saveTask(TaskEntity(title = "Encrypted Task", priority = "HIGH"))
         prodRepo.saveNote(NoteEntity(title = "Encrypted Note", content = "Secret note content"))
