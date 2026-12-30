@@ -26,6 +26,9 @@
 | **Focus Mode** | Implemented | Configurable focus sessions with WorkManager auto-stop, startup expiry recovery, optional Android Priority DND integration, and automatic restoration of the prior interruption filter. DND/usage-access behavior depends on user-granted OS access. |
 | **Automation Engine** | Preserved | Existing WorkManager + AlarmManager scheduled/manual rules, rule condition checks, execution logs, and Emergency Automation Shutdown. Exact alarms and background execution remain subject to Android permissions and OS policy. |
 
+
+> Feature-status labels above mean implementation is present in the repository source. They are not a blanket certification of every permission-gated, provider-backed, scheduled, or device-dependent path on physical hardware.
+
 ---
 
 ## AI, Privacy & Security Architecture
