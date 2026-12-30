@@ -362,3 +362,13 @@ Append a new entry using this structure:
 - **PR #31 reconciliation finding:** current main is `d71df996a00082bd5bf36da414cc12a61921c999`; PR #31 head is `59b005ee4c03130a3dcdc4c05581061e78dc5049`; GitHub compare reports 30 commits ahead / 1 behind and only five effective QA paths relative to current main. Its historical 18-file PR view is against stale base SHA `2bae49f83b3e81c3c6a4f38234c7b0e98862c630`. Earlier claim that voice source remains in its current-main diff was corrected in PR #31 comment 8225827547. PR #31 still reports mergeable=false; exact conflicting path(s) have not been established. PR #31 remains open and untouched; no force-push or merge.
 - **Other PR coordination:** PR #41 is the clean review candidate. PR #31 is retained for coordinator disposition. No changes were made to ChatGPT 1's Drive files or Gemini's voice source.
 - **Next action:** let active runs finish; inspect exact-head run #376 (and the latest head run if a newer commit appears), verify TCG preflight, actual AVD boot, Gradle connected-test execution, test result and diagnostics/report artifact. Fix only evidence-backed failures; keep QA-002 in REVIEW until ChatGPT 1 reviews it. No merge or DONE transition.
+
+## 2026-12-30 — ChatGPT 1 — DRIVE-001 — cache namespace hardening
+
+- Rechecked PR #38 after the latest source review. PR remains open and mergeable; no merge or DONE transition.
+- Extended `safeCacheFileId()` from a 64-bit to a 128-bit SHA-256 suffix to further reduce local cache filename collision risk.
+- Extended `driveCacheNamespaces_doNotCollideForAccountsWithSameTruncatedPrefix` to assert the 32-character hexadecimal file-ID suffix for both account cache files.
+- Commits: `13768404ae9e5ee4a8a1c3ec961ab92ea507a6af` and `4e62a64684f87521af003259c50a548d1bde5193`.
+- Latest PR #38 head: `4e62a64684f87521af003259c50a548d1bde5193`.
+- GitHub workflow lookup returned no `pull_request` or `push` run for this exact head; this follow-up is not CI-verified yet. Earlier successful run #52778416006 was for older head `54ee281845218ee1de9f79ec5504289cbe3c6005`, before later cancellation and namespace changes.
+- No physical Android device validation or live Google OAuth validation is claimed.
