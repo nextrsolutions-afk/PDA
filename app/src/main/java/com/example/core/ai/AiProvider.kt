@@ -962,7 +962,7 @@ class AiRouter(
                         allowed = true
                     )
                     if (!emittedAnyToken && attempt < maxAttempts && isRetryableTransportError(e)) {
-                        delay(RETRY_BACKOFF_MS)
+                        delay(retryDelayMs(e))
                         continue
                     }
                     break
@@ -1051,13 +1051,14 @@ class AiRouter(
                 throw e
             } catch (e: Exception) {
                 val latency = System.currentTimeMillis() - startMs
-                lastError = e
-                aiMemoryRepo.recordProviderFailure(provider.id, latency, e.message ?: "failed")
-                Log.w(TAG, "Weekly plan provider '${provider.name}' failed (attempt $index)", e)
+                val safeErr = sanitizeDiagnosticMessage(e.message ?: "failed", apiKey)
+                lastError = if (safeErr != e.message) IllegalStateException(safeErr, e) else e
+                aiMemoryRepo.recordProviderFailure(provider.id, latency, safeErr)
+                Log.w(TAG, "Weekly plan provider '${provider.name}' failed (attempt $index): $safeErr")
                 aiMemoryRepo.logPrivacyAccess(
                     category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
                     actor = provider.name,
-                    detail = "Weekly Plan error: ${e.message?.take(100) ?: "failed"}",
+                    detail = "Weekly Plan error: ${safeErr.take(100)}",
                     allowed = true
                 )
             }
@@ -1075,6 +1076,15 @@ class AiRouter(
             "timeout" in msg
     }
 
+    private fun retryDelayMs(error: Exception): Long {
+        val match = RETRY_AFTER_REGEX.find(error.message.orEmpty())
+        val seconds = match?.groupValues?.getOrNull(1)?.toLongOrNull()
+        return if (seconds != null && seconds > 0L) {
+            (seconds * 1000L).coerceIn(RETRY_BACKOFF_MS, MAX_RETRY_BACKOFF_MS)
+        } else {
+            RETRY_BACKOFF_MS
+        }
+    }
     private suspend fun enforcePrivacyGate(
         prefs: UserPreferences,
         taskKind: AiTaskKind,
@@ -1101,6 +1111,8 @@ class AiRouter(
         private const val TAG = "AiRouter"
         private const val MAX_BOUNDED_ATTEMPTS = 2
         private const val RETRY_BACKOFF_MS = 400L
+        private const val MAX_RETRY_BACKOFF_MS = 2_500L
+        private val RETRY_AFTER_REGEX = Regex("retry after\\s+(\\d+)s", RegexOption.IGNORE_CASE)
         const val LOCAL_FALLBACK_SYNTHETIC_ID = -9999L
     }
 }
