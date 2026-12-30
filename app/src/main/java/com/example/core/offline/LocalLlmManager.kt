@@ -816,8 +816,10 @@ class LocalLlmManager(
     }
 
     private suspend fun unloadModelInternal(reason: String) {
+        if (shutdownRequested.get()) return
         runCatching { activeConversation?.cancelProcess() }
         runtimeMutex.withLock {
+            if (shutdownRequested.get()) return@withLock
             withContext(inferenceDispatcher) {
                 runCatching { activeConversation?.close() }
                 activeConversation = null
@@ -1666,6 +1668,7 @@ class LocalLlmManager(
             unloadModelInternal("Switched model selection — unloaded previous model from RAM.")
         }
         stateMutex.withLock {
+            if (shutdownRequested.get()) return@withLock
             lastRuntimeFailureReason = null
             lastRuntimeFailureDetail = ""
             aiMemoryRepo.selectLocalModelExclusive(model.id)
@@ -1680,6 +1683,7 @@ class LocalLlmManager(
             unloadModelInternal("Deleted active model and released RAM.")
         }
         stateMutex.withLock {
+            if (shutdownRequested.get()) return@withLock
             lastRuntimeFailureReason = null
             lastRuntimeFailureDetail = ""
             runCatching { File(model.localFilePath).delete() }
