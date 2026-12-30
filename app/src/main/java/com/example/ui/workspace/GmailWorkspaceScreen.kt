@@ -242,7 +242,7 @@ fun GmailWorkspaceScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(PdaSpacing.md),
+                contentPadding = PaddingValues(PdaSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
             ) {
                 if (state.accounts.isNotEmpty() && state.gmailMessages.isEmpty() && !state.gmailLoading) {
