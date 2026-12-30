@@ -239,14 +239,14 @@ private fun ModuleBentoTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(PdaSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             com.example.ui.components.PdaIconBadge(
                 icon = item.icon,
                 containerColor = accentTint.copy(alpha = 0.13f),
                 contentColor = accentTint,
-                size = 38.dp,
-                iconSize = 19.dp
+                size = 34.dp,
+                iconSize = 18.dp
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(

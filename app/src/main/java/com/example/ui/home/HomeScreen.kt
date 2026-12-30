@@ -120,10 +120,10 @@ fun HomeScreen(
             .fillMaxSize()
             .testTag("home_screen_list"),
         contentPadding = PaddingValues(
-            horizontal = PdaSpacing.md,
-            vertical = PdaSpacing.md
+            horizontal = PdaSpacing.sm,
+            vertical = PdaSpacing.sm
         ),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "header") {
             HomeGreetingHeader(
