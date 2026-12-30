@@ -135,7 +135,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | DOC-002 — README feature verification | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | README corrections and evidence report integrated; exact-head CI passed; merge `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff` |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
 | QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and evaluates the smallest reliable emulator job |
-| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | PR #30 closed as superseded; PR #33 integration review | PR #33 consolidates cache integrity and upload safeguards. Re-review of latest head `73be47f2862e5d66701fa49f734f6bdcccf3ac56` confirms both earlier findings are addressed: digest-based account namespace with collision regression coverage, and shared per-file locking for cache release/download with deterministic in-flight refresh/release regression coverage. Exact-head CI run `52774555672` is in progress; no live OAuth/device validation claimed |
+| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | PR #33 `fix/drive-cache-suspend-lock` | Latest branch head `20f92e57c639dc6832bf304c94452c3b30ae1cdc` contains both fixes and regression tests. Exact-head CI run `52774878444` passed: Debug APK build/verification, Unit + Robolectric tests, Android Lint, and report uploads. Source review found no further confirmed blocker. Branch is 28 commits ahead and 2 behind current main; safely reconcile divergence, rerun exact-head CI, then request owner decision on merge. Live OAuth/physical-device validation remains unverified |
 
 ## 6. Required progress updates
 
@@ -186,7 +186,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [x] ChatGPT 2: QA-001 evidence audit reviewed and integrated in PR #28; no source/config change made because the emulator job needs separate runtime/cost validation.
 - [ ] Gemini: VOICE-001.
 - [ ] ChatGPT 2: QA-002 emulator-backed instrumentation CI.
-- [ ] ChatGPT 1: DRIVE-001 — PR #30 closed as superseded by PR #33. Re-reviewed latest PR #33 head `73be47f2862e5d66701fa49f734f6bdcccf3ac56`; release/download serialization and account namespace isolation are implemented with regression tests. Exact-head CI run `52774555672` in progress.
+- [ ] ChatGPT 1: DRIVE-001 — latest PR #33 head `20f92e57c639dc6832bf304c94452c3b30ae1cdc`; exact-head CI run `52774878444` passed all jobs. Source/test review complete with no further confirmed blocker. Remaining: reconcile branch's 2-commit divergence from current main on a safe follow-up branch and rerun exact-head CI; keep REVIEW until then.
 
 ### Remaining / queued
 - [x] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Audit-only redaction preserves original parameters for tool execution. Merge commit `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
@@ -194,7 +194,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [ ] Review and integrate agent PRs only after owner authorization.
 - [ ] ChatGPT 2: QA-002 — evaluate and, if reliable, implement a separate emulator-backed instrumentation CI job.
 - [ ] Run final regression checks on the integrated default branch.
-- [ ] Review PR #33 exact-head CI and resolve any failing tests before merge.
+- [ ] Reconcile PR #33's 2-commit divergence from current main on a safe follow-up branch, then rerun exact-head CI before requesting owner merge authorization.
 - [ ] Keep feature-status claims aligned with source and CI evidence.
 
 ### Blocked / unverified
