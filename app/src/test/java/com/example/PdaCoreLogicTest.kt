@@ -74,6 +74,35 @@ class PdaCoreLogicTest {
             ).isFailure
         )
 
+        val dateSchema = DynamicPageSchemaDefinition(
+            fields = listOf(
+                DynamicFieldSchema(
+                    key = "due_date",
+                    label = "Due Date",
+                    type = DynamicFieldType.DATE,
+                    required = true
+                )
+            )
+        )
+        assertTrue(
+            DynamicPageSchemaEngine.validateAndEncodeRecord(
+                dateSchema,
+                mapOf("due_date" to "2026-12-30")
+            ).isSuccess
+        )
+        assertTrue(
+            DynamicPageSchemaEngine.validateAndEncodeRecord(
+                dateSchema,
+                mapOf("due_date" to "2026-02-30")
+            ).isFailure
+        )
+        assertTrue(
+            DynamicPageSchemaEngine.validateAndEncodeRecord(
+                dateSchema,
+                mapOf("due_date" to "30/12/2026")
+            ).isFailure
+        )
+
         // Duplicate key fails schema validation
         val badSchema = DynamicPageSchemaDefinition(
             fields = listOf(
