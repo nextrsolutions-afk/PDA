@@ -751,8 +751,10 @@ class LocalLlmManager(
             }
         }
         stateMutex.withLock {
+            lastRuntimeFailureReason = null
+            lastRuntimeFailureDetail = ""
             refreshStateFromDiskLocked()
-            _snapshot.update { it.copy(statusDetail = reason) }
+            _snapshot.update { it.copy(statusDetail = reason, lastError = null) }
         }
     }
 
