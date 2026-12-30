@@ -217,11 +217,15 @@ fun FinanceScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            val remaining = (goal.targetAmountPkr - goal.savedAmountPkr).coerceAtLeast(0.0)
                             TextButton(
-                                onClick = { viewModel.contributeToSavingsGoal(goal, 1000.0) },
+                                onClick = {
+                                    viewModel.contributeToSavingsGoal(goal, minOf(1000.0, remaining))
+                                },
+                                enabled = remaining > 0.0,
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
-                                Text("+1,000")
+                                Text(if (remaining > 0.0) "+1,000" else "Complete")
                             }
                             IconButton(
                                 onClick = {
