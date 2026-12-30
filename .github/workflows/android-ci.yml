@@ -134,7 +134,7 @@ jobs:
   instrumentation:
     name: Emulator Instrumentation Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       # The emulator runner launches the emulator with -accel off on Linux hosted runners.
       # This must be job-level so the action process and its child emulator inherit the TCG opt-in.
@@ -172,6 +172,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 1200
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
