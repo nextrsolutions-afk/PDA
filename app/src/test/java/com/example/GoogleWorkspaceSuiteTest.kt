@@ -579,6 +579,50 @@ class GoogleWorkspaceSuiteTest {
 
 
     @Test
+    fun driveCacheDownload_untrustedFileIdCannotEscapeTargetDirectory() = runTest {
+        val payload = "safe-cache-payload".toByteArray()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files") { exchange ->
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-path-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "../../outside/../../escape",
+                name = "untrusted.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_path_safety").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+
+            val cached = driveClient.downloadFileToLocalCache(
+                accountKey = "sub_alice",
+                file = file,
+                targetDir = cacheDir,
+                driveBaseUrl = "http://127.0.0.1:$port/drive/v3"
+            ).getOrThrow()
+
+            assertTrue(cached.isFile)
+            assertEquals(cacheDir.canonicalFile, cached.canonicalFile.parentFile)
+            assertArrayEquals(payload, cached.readBytes())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun concurrentDriveCacheDownloadsForSameFile_areSerializedAndRemainValid() = runTest {
         val payload = ByteArray(128 * 1024) { index -> (index % 251).toByte() }
         val activeDownloads = AtomicInteger(0)
