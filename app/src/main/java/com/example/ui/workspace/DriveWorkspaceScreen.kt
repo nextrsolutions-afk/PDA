@@ -241,7 +241,7 @@ fun DriveWorkspaceScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(PdaSpacing.md),
+            contentPadding = PaddingValues(PdaSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             if (state.accounts.isNotEmpty() && state.driveFiles.isEmpty() && !state.driveLoading) {
