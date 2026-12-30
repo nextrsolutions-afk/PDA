@@ -2,13 +2,13 @@
 
 The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three agents are permitted: ChatGPT 1, ChatGPT 2, and Gemini.
 
-**Status meanings:** `OPEN` = available; `IN_PROGRESS` = actively owned; `REVIEW` = PR opened; `BLOCKED` = waiting on documented dependency; `DONE` = reviewed and accepted by ChatGPT 1.
+**Status meanings:** `OPEN` = available; `IN_PROGRESS` = actively owned; `REVIEW` = PR opened; `BLOCKED` = waiting on documented dependency; `DONE` = reviewed, accepted, and integrated by ChatGPT 1.
 
 | Task ID | Task | Owner | Status | Branch / PR | Scope |
 |---|---|---|---|---|---|
-| DOC-001 | Master blueprint and three-agent workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | `BLUEPRINT.md`, `AGENTS.md`, workflow, task board, prompts |
-| LLM-LOCAL-001 | Local LLM cancellation and shutdown hardening | ChatGPT 1 | REVIEW | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Local LLM manager and regression tests; current-head Unit/Robolectric, Lint, and APK checks passed |
-| SEC-001 | Privacy/permission enforcement audit | ChatGPT 1 | REVIEW | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 | Redact sensitive values and free-text payloads from durable tool audit records; CI/review pending |
+| DOC-001 | Master blueprint and three-agent workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | `BLUEPRINT.md`, `AGENTS.md`, workflow, task board, prompts; current-head CI running |
+| LLM-LOCAL-001 | Local LLM cancellation and shutdown hardening | ChatGPT 1 | DONE | `chatgpt/local-llm-cancellation-hardening` / PR #22 (merged) | Local LLM manager and regression tests; current-head Unit/Robolectric, Lint, Debug APK, and APK verification passed |
+| SEC-001 | Privacy/permission enforcement audit | ChatGPT 1 | REVIEW | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 | Redacts sensitive values and free-text payloads from durable tool audit records; tests passed, Android Lint still running at last check |
 | QA-001 | Android test and lint coverage audit | ChatGPT 2 | OPEN | Not yet claimed | Test/lint audit and one isolated high-value fix |
 | DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | OPEN (queued) | Not started | Evidence-based documentation corrections |
 | VOICE-001 | Voice wake/device lifecycle hardening | Gemini | OPEN | Not yet claimed | Voice service, wake detection, audio focus, lifecycle, tests |
@@ -27,6 +27,7 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 
 | Date | Task ID | Result | Evidence |
 |---|---|---|---|
-| 2026-12-30 | DOC-001 | Initial three-agent coordination docs drafted; PR #23 open for review. | `BLUEPRINT.md` and PR #23 |
+| 2026-12-30 | DOC-001 | Initial three-agent coordination docs drafted; PR #23 is open for review. | `BLUEPRINT.md` and PR #23 |
+| 2026-12-30 | LLM-LOCAL-001 | Reviewed and merged after all required current-head CI checks passed. | PR #22; head `a2020d3f614aae555c25f00c6d29d8e2121390c7`; merge `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`; CI run 52767442604 |
 
 Do not claim tests passed unless their actual run completed successfully on the exact commit.
