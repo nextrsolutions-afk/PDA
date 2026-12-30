@@ -87,8 +87,8 @@ fun SecurityCenterScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("security_center_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "sec_center_overview") {
             PdaCard {
