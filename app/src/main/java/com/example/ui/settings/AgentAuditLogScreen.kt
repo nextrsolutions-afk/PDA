@@ -16,10 +16,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.PdaCard
+import com.example.ui.components.PdaConfirmDialog
 import com.example.ui.components.PdaEmptyState
 import com.example.ui.components.PdaStatusChip
 import com.example.ui.theme.LocalPdaColors
@@ -34,6 +38,7 @@ fun AgentAuditLogScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showClearConfirmation by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -56,7 +61,7 @@ fun AgentAuditLogScreen(
                 }
                 if (state.auditLogs.isNotEmpty()) {
                     OutlinedButton(
-                        onClick = viewModel::clearAuditLogs,
+                        onClick = { showClearConfirmation = true },
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text("Clear")
@@ -116,4 +121,18 @@ fun AgentAuditLogScreen(
             }
         }
     }
+    if (showClearConfirmation) {
+        PdaConfirmDialog(
+            title = "Clear agent audit history?",
+            message = "This permanently removes the locally stored agent action history. This cannot be undone.",
+            confirmLabel = "Clear History",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.clearAuditLogs()
+                showClearConfirmation = false
+            },
+            onDismiss = { showClearConfirmation = false }
+        )
+    }
+
 }
