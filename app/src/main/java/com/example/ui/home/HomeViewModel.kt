@@ -50,7 +50,7 @@ data class HomeDashboardUiState(
     val recentConversation: ConversationEntity? = null,
     val automationRules: List<AutomationRuleEntity> = emptyList(),
     val recentAutomationLogs: List<AutomationRunLogEntity> = emptyList(),
-    val activeProviderLabel: String = "Gemini (Firebase AI Logic)"
+    val activeProviderLabel: String = "Gemini (AI Studio REST)"
 )
 
 class HomeViewModel(
@@ -121,7 +121,7 @@ class HomeViewModel(
             val chosen = enabled.firstOrNull { it.id == prefs.modelRouting.chatProviderId }
                 ?: enabled.firstOrNull { it.isDefault }
                 ?: enabled.firstOrNull()
-            chosen?.let { "${it.name} (${it.modelName})" } ?: "Gemini (Firebase AI Logic)"
+            chosen?.let { "${it.name} (${it.modelName})" } ?: "Gemini (AI Studio REST)"
         }
 
         HomeDashboardUiState(
