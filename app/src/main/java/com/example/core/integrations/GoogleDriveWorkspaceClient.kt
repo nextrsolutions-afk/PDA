@@ -132,7 +132,7 @@ class GoogleDriveWorkspaceClient(
             .ifBlank { "drive" }
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(fileId.toByteArray(Charsets.UTF_8))
-            .take(8)
+            .take(16)
             .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
         return "${readable}_${digest}"
     }
