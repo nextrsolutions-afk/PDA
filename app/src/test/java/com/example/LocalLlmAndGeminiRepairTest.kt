@@ -1006,6 +1006,19 @@ class LocalLlmAndGeminiRepairTest {
             "A shut down manager must reject inference before touching model/runtime state.",
             failure is CancellationException
         )
+
+        val download = manager.downloadModelManually(
+            modelId = "shutdown-test",
+            displayName = "Shutdown test",
+            url = "https://example.com/model.litertlm",
+            expectedSha256 = "",
+            expectedSizeBytes = 1L
+        )
+        assertTrue(
+            "A shut down manager must reject new model downloads.",
+            download.isFailure
+        )
+        assertTrue(download.exceptionOrNull()?.message.orEmpty().contains("shut down", ignoreCase = true))
     }
 
     @Test
