@@ -10,7 +10,7 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 | LLM-LOCAL-001 | Local LLM cancellation and shutdown hardening | ChatGPT 1 | IN_PROGRESS | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Local LLM manager and regression tests |
 | SEC-001 | Privacy/permission enforcement audit | ChatGPT 1 | OPEN (queued) | Not started | Permission tiers, external lockdown, provider routing, sensitive-action approvals |
 | QA-001 | Android test and lint coverage audit | ChatGPT 2 | REVIEW | `agent/chatgpt-2/qa-001-test-lint-audit` / PR #24 | Audit report submitted; no safe implementation change selected |
-| DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | OPEN (queued) | Not started | Evidence-based documentation corrections |
+| DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | REVIEW | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 | README corrections and evidence audit submitted; exact-head CI pending |
 | VOICE-001 | Voice wake/device lifecycle hardening | Gemini | OPEN | Not yet claimed | Voice service, wake detection, audio focus, lifecycle, tests |
 
 ## Claiming and completion
@@ -25,10 +25,10 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 
 ## Completion log
 
-| 2026-12-30 | QA-001 | Audit report submitted for review; instrumentation test execution is absent from current CI workflow. | `docs/QA-001-android-test-lint-audit.md`; main CI run #228 succeeded on base SHA |
-
 | Date | Task ID | Result | Evidence |
 |---|---|---|---|
 | 2026-12-30 | DOC-001 | Initial three-agent coordination docs drafted; PR #23 open for review. | `BLUEPRINT.md` and PR #23 |
+| 2026-12-30 | QA-001 | Test/lint audit submitted for review; instrumentation test execution is absent from CI. | `docs/QA-001-android-test-lint-audit.md`; PR #24 |
+| 2026-12-30 | DOC-002 | README model format, Room schema, build command, and verification claims corrected; evidence report submitted. | `docs/DOC-002-readme-feature-claim-audit.md`; PR #26 |
 
 Do not claim tests passed unless their actual run completed successfully on the exact commit.
