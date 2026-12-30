@@ -761,7 +761,7 @@ class GoogleDriveWorkspaceClient(
                             meta.copy(
                                 localCachePath = "",
                                 syncStatus = "LOCAL_REMOVED",
-                                localOriginalDeleted = true
+                                localOriginalDeleted = meta.localOriginalDeleted
                             )
                         )
                         metadataUpdated = true
