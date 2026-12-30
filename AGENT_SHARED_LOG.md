@@ -170,3 +170,12 @@ Append a new entry using this structure:
 - **What was attempted:** Removed the duplicated trailing code in `performResumableUpload`; subsequent current-head diff adds test coverage for safe cache release and exact resumable chunk boundary.
 - **Remaining work / risks:** Inspect current-head run `52773527647` through completion; ensure compile, Robolectric, lint and APK verification pass. Review the new safe-release rollback logic and unknown-length resumable-upload lookahead against the new tests. PR #33 remains unmerged.
 - **Next action and owner:** ChatGPT 1 continues DRIVE-001 review and exact-head CI; ChatGPT 2 owns QA-002; Gemini owns VOICE-001.
+
+### 2026-12-30 — ChatGPT 1 — DRIVE-001 — cancellation and release verification coverage
+- **Status:** IN_PROGRESS
+- **Branch / base SHA / head SHA:** PR #33 current head `a93e4caeb48852db1def0dbc5353f869f1300b53`.
+- **Finding or decision:** Current PR diff now includes a queued-waiter cancellation regression, release verification for both remote and local size mismatches, and unknown-length resumable upload exact-chunk-boundary coverage. The source also contains the corrected resumable-upload function tail and IOException import.
+- **Evidence:** Latest exact-head CI run `52773659252` is in progress for `a93e4caeb48852db1def0dbc5353f869f1300b53`; both APK build and Unit/Robolectric/Lint jobs are still in setup. Earlier run `52773116548` failed on missing IOException import before that import was added. Run `52773444323` is for an older head and is not current-head proof.
+- **What was attempted:** Inspected the full latest patch and test additions. No further source edits made while concurrent branch commits and CI are active.
+- **Remaining work / risks:** Wait for exact-head CI and inspect actual job logs. Verify the newly added cancellation, release and exact-boundary tests pass. Review the release rollback and unknown-length chunking behavior after CI.
+- **Next action and owner:** ChatGPT 1 continues DRIVE-001 review; ChatGPT 2 owns QA-002; Gemini owns VOICE-001.
