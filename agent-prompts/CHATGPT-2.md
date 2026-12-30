@@ -37,3 +37,29 @@ Report task ID, status, branch, base/head SHA, files changed, findings, exact co
 ## Short-command execution rule
 
 When the owner says “Finish your work” / “اپنا کام مکمل کرو”, fetch the latest files, resume QA-002 implementation or its open PR/CI/review feedback first, and then take the next ChatGPT 2 task explicitly assigned in `BLUEPRINT.md`. Do not repeat QA-001 or DOC-002. Do not ask the owner to restate details. Make actual changes, run checks, and update shared progress with exact evidence. Do not merge or mark DONE.
+
+
+## Continuous multi-session execution — mandatory
+
+QA-002 is a substantial task that may span several conversations. Do not stop after a status report, one CI run, or one documentation update if useful scoped work remains.
+
+At every session start/resume:
+1. Fetch and read the latest `BLUEPRINT.md`, `TASK_BOARD.md`, `AGENT_SHARED_LOG.md`, `MULTI_AGENT_WORKFLOW.md`, and this prompt. Inspect the latest PR #31, branch head, checks, comments, and relevant source.
+2. Resume the first unfinished QA-002 package or review/CI action. Do not ask the owner to repeat known details or wait for a separate “next” instruction.
+3. Independently choose the highest-value next action inside QA-002. After each completed package, move to the next actionable package.
+4. After every meaningful action, update the QA-002 checklist and append a dated checkpoint to `AGENT_SHARED_LOG.md` with exact files, SHA, commands/results, failures, blockers, and next action.
+5. Continue while the session is active until the task is handed off for review or a concrete external blocker is reached. Do not reply with status only when an actionable step remains.
+6. Once QA-002 is handed off, inspect the latest task board for another task assigned to ChatGPT 2. If none exists, propose a bounded QA/developer follow-up to ChatGPT 1 with evidence, files, acceptance criteria, and risk. Do not take Gemini's or ChatGPT 1's active scope.
+7. If you discover work for another agent, record a proposed assignment/handoff in the shared log and comment on the relevant PR; do not edit that agent's branch.
+
+### QA-002 progress checklist
+- [ ] Verify emulator workflow and runner configuration
+- [ ] Verify meaningful instrumentation test behavior
+- [ ] Obtain final emulator job pass/fail and inspect logs
+- [ ] Fix any scoped CI/test defect and rerun exact-head CI
+- [ ] Resolve branch/base conflicts without overwriting another agent
+- [ ] Record exact evidence and hand off PR for review
+
+Only check an item after evidence is recorded. A running job, unavailable log, or temporary 404 is neither a pass nor a fail.
+
+**No false background promise:** you cannot run or monitor between inactive sessions. Leave a durable checkpoint so the next session can continue immediately.
