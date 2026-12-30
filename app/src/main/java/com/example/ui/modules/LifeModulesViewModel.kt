@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiProvider
 import com.example.core.ai.AiTaskKind
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.finance.FinanceInputRules
 import com.example.data.local.entity.FinanceBudgetEntity
 import com.example.data.local.entity.FinanceTransactionEntity
 import com.example.data.local.entity.LearningChapterEntity
@@ -137,7 +138,7 @@ class LifeModulesViewModel(
         note: String,
         epochDay: Long = LocalDate.now().toEpochDay()
     ) {
-        if (title.isBlank() || amountPkr <= 0.0) return
+        if (!FinanceInputRules.isValidTransaction(title, amountPkr)) return
         viewModelScope.launch {
             lifeRepo.addTransaction(
                 FinanceTransactionEntity(
@@ -157,6 +158,7 @@ class LifeModulesViewModel(
     }
 
     fun setOverallMonthlyBudget(limitPkr: Double) {
+        if (!FinanceInputRules.isValidMonthlyBudget(limitPkr)) return
         viewModelScope.launch { preferencesRepo.updateMonthlyBudget(limitPkr.toFloat()) }
     }
 
@@ -166,7 +168,7 @@ class LifeModulesViewModel(
     }
 
     fun createSavingsGoal(title: String, targetAmountPkr: Double, initialSavedPkr: Double) {
-        if (title.isBlank() || targetAmountPkr <= 0.0) return
+        if (!FinanceInputRules.isValidSavingsGoal(title, targetAmountPkr, initialSavedPkr)) return
         viewModelScope.launch {
             lifeRepo.saveSavingsGoal(
                 SavingsGoalEntity(
@@ -179,6 +181,7 @@ class LifeModulesViewModel(
     }
 
     fun contributeToSavingsGoal(goal: SavingsGoalEntity, amountPkr: Double) {
+        if (!FinanceInputRules.isValidContribution(amountPkr)) return
         viewModelScope.launch { lifeRepo.addToSavingsGoal(goal, amountPkr) }
     }
 
