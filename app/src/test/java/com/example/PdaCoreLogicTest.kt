@@ -353,6 +353,8 @@ class PdaCoreLogicTest {
         assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 5_000.0))
         assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 0.0))
         assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, -1.0))
+        assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 100_000.01))
+        assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 100_000.0))
         assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", Double.NaN, 0.0))
         assertFalse(FinanceInputRules.isValidSavingsGoal("", 100_000.0, 0.0))
 
