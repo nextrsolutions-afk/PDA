@@ -52,7 +52,7 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
 
 /**
  * Resolves the generated Google OAuth web client ID without hardcoding credentials
- * and without failing compilation when google-services.json is unavailable.
+ * and without failing compilation if `google-services.json` is absent.
  */
 internal fun resolveWebClientId(context: Context): String? {
     val resId = context.resources.getIdentifier(
