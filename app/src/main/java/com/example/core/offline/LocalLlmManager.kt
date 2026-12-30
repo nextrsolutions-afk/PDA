@@ -100,6 +100,18 @@ enum class LocalLlmAvailabilityReason(
 
 class WifiRequiredDownloadException(message: String) : IllegalStateException(message)
 
+/**
+ * Convert ordinary failures to Result without swallowing coroutine cancellation.
+ * Cancellation must propagate so callers and structured concurrency can stop local inference.
+ */
+internal suspend inline fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    Result.failure(failure)
+}
+
 data class LocalModelDownloadState(
     val activeModelId: String? = null,
     val displayName: String = "",
@@ -547,7 +559,7 @@ class LocalLlmManager(
     suspend fun generateText(
         systemPrompt: String,
         userPrompt: String
-    ): Result<String> = runCatching {
+    ): Result<String> = runCatchingCancellable {
         val sb = StringBuilder()
         streamGenerate(
             history = emptyList(),
