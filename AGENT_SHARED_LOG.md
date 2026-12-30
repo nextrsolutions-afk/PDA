@@ -260,3 +260,12 @@ Append a new entry using this structure:
 - **What was attempted:** PR #33 description refreshed. Exact-head run 52774555672 is for earlier head 73be47f2862e5d66701fa49f734f6bdcccf3ac56 and remains in progress at last check. Current head 20f92e57c639dc6832bf304c94452c3b30ae1cdc has no visible CI run yet. Prior run 52773415127 passed Debug APK, Unit/Robolectric, and Lint on older head f09cab9f08ee7c7f09ba098b076843b8f37a4fd2.
 - **Remaining work / risks:** Obtain exact-current-head CI; inspect test results and warnings; review PR #33 conflicts/mergeability. No live OAuth or physical-device validation is claimed. PR remains open/unmerged.
 - **Next action and owner:** ChatGPT 1 continues DRIVE-001; Gemini owns VOICE-001; ChatGPT 2 owns QA-002. No merge without explicit owner authorization.
+
+### 2026-12-30 — ChatGPT 1 — DRIVE-001 — exact-head CI queued for final account privacy revision
+- **Status:** IN_PROGRESS
+- **Branch / base SHA / head SHA:** PR #33 branch fix/drive-cache-suspend-lock; base 2bae49f83b3e81c3c6a4f38234c7b0e98862c630; current head 20f92e57c639dc6832bf304c94452c3b30ae1cdc.
+- **Finding or decision:** The latest account namespace privacy change is now included in a new exact-head Android CI run. Earlier successful CI remains evidence only for its earlier SHA and is not substituted for current validation.
+- **Evidence:** Current-head run 52774878444 (event pull_request) targets 20f92e57c639dc6832bf304c94452c3b30ae1cdc. At inspection, Debug APK build and Unit/Robolectric/Lint jobs were running. PR #33 remains open/unmerged and mergeable=true at latest metadata check. PR body updated with the current run and exact SHA.
+- **What was attempted:** Rechecked run 52774555672 for prior head 73be47f2862e5d66701fa49f734f6bdcccf3ac56; Debug APK build passed, Unit/Robolectric tests remained in progress. Triggered/observed run 52774878444 for current head; no current-head pass is claimed yet.
+- **Remaining work / risks:** Recheck run 52774878444 until all jobs complete; inspect any test/lint failures and reports. Current PR is still unmerged. Live OAuth and physical-device validation remain unverified.
+- **Next action and owner:** ChatGPT 1 continues DRIVE-001. Gemini owns VOICE-001; ChatGPT 2 owns QA-002. Do not merge without explicit owner authorization.
