@@ -13,6 +13,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -33,6 +35,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 data class DriveWorkspaceFile(
@@ -73,6 +76,8 @@ class GoogleDriveWorkspaceClient(
     private val preferencesRepo: UserPreferencesRepository
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    // Serialize promotion and metadata updates per Drive file; unrelated files remain concurrent.
+    private val cachePromotionLocks = ConcurrentHashMap<String, Mutex>()
 
     suspend fun listFiles(
         accountKey: String,
@@ -258,8 +263,13 @@ class GoogleDriveWorkspaceClient(
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL,
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            targetDir.mkdirs()
+        runCatchingCancellable {
+            if (!targetDir.exists() && !targetDir.mkdirs()) {
+                error("Unable to create the Drive cache directory.")
+            }
+            if (!targetDir.isDirectory) {
+                error("Drive cache path is not a directory.")
+            }
             val safeAcct = accountKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(24)
             val safeName = file.name.ifBlank { file.id }.replace(Regex("[^a-zA-Z0-9._ -]"), "_")
             val extSuffix = if (file.isGoogleDocFamily && !safeName.contains('.')) {
@@ -270,16 +280,46 @@ class GoogleDriveWorkspaceClient(
                 }
             } else ""
             val destFile = File(targetDir, "${safeAcct}_${file.id}_$safeName$extSuffix")
-            val tempFile = File(targetDir, "${destFile.name}.tmp")
+            val lockKey = "${targetDir.canonicalPath}/$safeAcct/${file.id}"
+            val cacheLock = cachePromotionLocks.computeIfAbsent(lockKey) { Mutex() }
+            cacheLock.withLock {
+            // Unique staging files prevent simultaneous downloads of the same Drive item
+            // from writing into or deleting each other's partial data.
+            val tempFile = File.createTempFile("${destFile.name}.", ".tmp", targetDir)
             try {
-                FileOutputStream(tempFile).use { fos ->
-                    streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
+                val downloadedBytes = FileOutputStream(tempFile).use { fos ->
+                    val bytes = streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
+                    check(file.sizeBytes <= 0L || bytes == file.sizeBytes) {
+                        "Downloaded Drive file size does not match remote metadata."
+                    }
                     fos.flush()
+                    fos.fd.sync()
+                    bytes
                 }
-                if (destFile.exists()) destFile.delete()
-                if (!tempFile.renameTo(destFile)) {
-                    tempFile.copyTo(destFile, overwrite = true)
-                    tempFile.delete()
+                // Move an existing cache entry aside first. Some Android test/runtime
+                // implementations do not replace an existing destination on rename.
+                // This keeps the previous verified copy recoverable until the new file
+                // has been promoted and its length checked.
+                val backupFile = if (destFile.exists()) {
+                    File.createTempFile("${destFile.name}.backup.", ".tmp", targetDir).apply { delete() }
+                } else null
+                var previousFileMoved = false
+                try {
+                    if (backupFile != null) {
+                        check(destFile.renameTo(backupFile)) { "Unable to preserve the previous Drive cache file." }
+                        previousFileMoved = true
+                    }
+                    check(tempFile.renameTo(destFile)) { "Unable to promote the downloaded Drive cache file." }
+                    check(destFile.isFile && destFile.length() == downloadedBytes) {
+                        "Downloaded Drive cache file failed post-write verification."
+                    }
+                    backupFile?.delete()
+                } catch (e: Exception) {
+                    if (destFile.exists()) destFile.delete()
+                    if (previousFileMoved && backupFile?.exists() == true) {
+                        runCatching { check(backupFile.renameTo(destFile)) { "Unable to restore the previous Drive cache file." } }
+                    }
+                    throw e
                 }
                 val policy = preferencesRepo.preferencesFlow.first().cloudStoragePolicy
                 val existingMeta = aiMemoryRepo.getCloudFileByDriveId(accountKey, file.id)
@@ -302,6 +342,7 @@ class GoogleDriveWorkspaceClient(
                     )
                 )
                 destFile
+            }
             } catch (ce: CancellationException) {
                 tempFile.delete()
                 throw ce
