@@ -1,6 +1,7 @@
 package com.example.core.device
 
 import android.Manifest
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -36,19 +37,22 @@ class DeviceIntegrationManager(private val context: Context) {
     fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    fun getLaunchableApps(): List<DeviceAppInfo> {
+    fun getLaunchableApps(): List<DeviceAppInfo> = runCatching {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolveInfos = context.packageManager.queryIntentActivities(intent, 0)
-        return resolveInfos.mapNotNull { info ->
+        resolveInfos.mapNotNull { info ->
             val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
             if (pkg == context.packageName) return@mapNotNull null
             val label = info.loadLabel(context.packageManager).toString()
             DeviceAppInfo(label = label, packageName = pkg)
         }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
-    }
+    }.getOrDefault(emptyList())
 
     fun launchAppByNameOrPackage(query: String): Result<String> {
         val clean = query.trim().lowercase()
+        if (clean.isEmpty()) {
+            return Result.failure(IllegalArgumentException("App name or package is required."))
+        }
         val apps = getLaunchableApps()
         val match = apps.firstOrNull {
             it.label.lowercase() == clean || it.packageName.lowercase() == clean
@@ -59,74 +63,87 @@ class DeviceIntegrationManager(private val context: Context) {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(match.packageName)
             ?: return Result.failure(IllegalStateException("${match.label} cannot be launched directly."))
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launchIntent)
-        return Result.success("Launched ${match.label}")
+        return runCatching {
+            context.startActivity(launchIntent)
+            "Launched ${match.label}"
+        }
     }
 
     fun lookupContacts(query: String): Result<List<DeviceContactInfo>> {
         if (!hasPermission(Manifest.permission.READ_CONTACTS)) {
             return Result.failure(SecurityException("Contacts permission is not granted."))
         }
-        val results = mutableListOf<DeviceContactInfo>()
-        val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
-        val projection = arrayOf(
-            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-            ContactsContract.CommonDataKinds.Phone.NUMBER
-        )
-        val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
-        val args = arrayOf("%${query.trim()}%")
-        context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
-            val nameIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-            val numIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
-            while (cursor.moveToNext() && results.size < 10) {
-                results.add(
-                    DeviceContactInfo(
-                        name = cursor.getString(nameIdx).orEmpty(),
-                        phone = cursor.getString(numIdx).orEmpty()
-                    )
-                )
-            }
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Contact search query is required."))
         }
-        return Result.success(results)
+        return runCatching {
+            val results = mutableListOf<DeviceContactInfo>()
+            val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("%$clean%")
+            context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                if (nameIdx < 0 || numIdx < 0) return@use
+                while (cursor.moveToNext() && results.size < 10) {
+                    results.add(
+                        DeviceContactInfo(
+                            name = cursor.getString(nameIdx).orEmpty(),
+                            phone = cursor.getString(numIdx).orEmpty()
+                        )
+                    )
+                }
+            }
+            results.toList()
+        }
     }
 
     fun readUpcomingCalendarEvents(limit: Int = 10): Result<List<DeviceCalendarEvent>> {
         if (!hasPermission(Manifest.permission.READ_CALENDAR)) {
             return Result.failure(SecurityException("Calendar read permission is not granted."))
         }
-        val events = mutableListOf<DeviceCalendarEvent>()
-        val now = System.currentTimeMillis()
-        val projection = arrayOf(
-            CalendarContract.Events._ID,
-            CalendarContract.Events.TITLE,
-            CalendarContract.Events.DTSTART,
-            CalendarContract.Events.DTEND
-        )
-        val selection = "${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DELETED} != 1"
-        val args = arrayOf(now.toString())
-        context.contentResolver.query(
-            CalendarContract.Events.CONTENT_URI,
-            projection,
-            selection,
-            args,
-            "${CalendarContract.Events.DTSTART} ASC"
-        )?.use { cursor ->
-            val idIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events._ID)
-            val titleIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.TITLE)
-            val startIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.DTSTART)
-            val endIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.DTEND)
-            while (cursor.moveToNext() && events.size < limit) {
-                events.add(
-                    DeviceCalendarEvent(
-                        id = cursor.getLong(idIdx),
-                        title = cursor.getString(titleIdx).orEmpty(),
-                        startMillis = cursor.getLong(startIdx),
-                        endMillis = cursor.getLong(endIdx)
+        val boundedLimit = limit.coerceIn(1, 50)
+        return runCatching {
+            val events = mutableListOf<DeviceCalendarEvent>()
+            val now = System.currentTimeMillis()
+            val projection = arrayOf(
+                CalendarContract.Events._ID,
+                CalendarContract.Events.TITLE,
+                CalendarContract.Events.DTSTART,
+                CalendarContract.Events.DTEND
+            )
+            val selection = "${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DELETED} != 1"
+            val args = arrayOf(now.toString())
+            context.contentResolver.query(
+                CalendarContract.Events.CONTENT_URI,
+                projection,
+                selection,
+                args,
+                "${CalendarContract.Events.DTSTART} ASC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(CalendarContract.Events._ID)
+                val titleIdx = cursor.getColumnIndex(CalendarContract.Events.TITLE)
+                val startIdx = cursor.getColumnIndex(CalendarContract.Events.DTSTART)
+                val endIdx = cursor.getColumnIndex(CalendarContract.Events.DTEND)
+                if (idIdx < 0 || titleIdx < 0 || startIdx < 0 || endIdx < 0) return@use
+                while (cursor.moveToNext() && events.size < boundedLimit) {
+                    events.add(
+                        DeviceCalendarEvent(
+                            id = cursor.getLong(idIdx),
+                            title = cursor.getString(titleIdx).orEmpty(),
+                            startMillis = cursor.getLong(startIdx),
+                            endMillis = cursor.getLong(endIdx)
+                        )
                     )
-                )
+                }
             }
+            events.toList()
         }
-        return Result.success(events)
     }
 
     fun insertDeviceCalendarEvent(
@@ -140,40 +157,49 @@ class DeviceIntegrationManager(private val context: Context) {
         ) {
             return Result.failure(SecurityException("Calendar permissions are not granted."))
         }
-        var calendarId: Long? = null
-        context.contentResolver.query(
-            CalendarContract.Calendars.CONTENT_URI,
-            arrayOf(CalendarContract.Calendars._ID),
-            "${CalendarContract.Calendars.VISIBLE} = 1",
-            null,
-            null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                calendarId = cursor.getLong(0)
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Calendar event title is required."))
+        }
+        if (startMillis <= 0L || endMillis < startMillis) {
+            return Result.failure(IllegalArgumentException("Invalid calendar event time range."))
+        }
+        return runCatching {
+            var calendarId: Long? = null
+            val selection = "${CalendarContract.Calendars.VISIBLE} = 1 AND " +
+                "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ?"
+            val args = arrayOf(CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString())
+            context.contentResolver.query(
+                CalendarContract.Calendars.CONTENT_URI,
+                arrayOf(CalendarContract.Calendars._ID),
+                selection,
+                args,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    calendarId = cursor.getLong(0)
+                }
             }
-        }
-        val targetCalId = calendarId
-            ?: return Result.failure(IllegalStateException("No writable device calendar account found."))
+            val targetCalId = calendarId
+                ?: throw IllegalStateException("No writable device calendar account found.")
 
-        val values = ContentValues().apply {
-            put(CalendarContract.Events.DTSTART, startMillis)
-            put(CalendarContract.Events.DTEND, endMillis)
-            put(CalendarContract.Events.TITLE, title)
-            put(CalendarContract.Events.DESCRIPTION, description)
-            put(CalendarContract.Events.CALENDAR_ID, targetCalId)
-            put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+            val values = ContentValues().apply {
+                put(CalendarContract.Events.DTSTART, startMillis)
+                put(CalendarContract.Events.DTEND, endMillis)
+                put(CalendarContract.Events.TITLE, cleanTitle)
+                put(CalendarContract.Events.DESCRIPTION, description)
+                put(CalendarContract.Events.CALENDAR_ID, targetCalId)
+                put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+            }
+            val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+                ?: throw IllegalStateException("Failed to insert calendar event.")
+            uri.lastPathSegment?.toLongOrNull() ?: 0L
         }
-        val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
-            ?: return Result.failure(IllegalStateException("Failed to insert calendar event."))
-        val eventId = uri.lastPathSegment?.toLongOrNull() ?: 0L
-        return Result.success(eventId)
     }
 
     fun getLastKnownCoarseLocation(): Result<Pair<Double, Double>> {
-        if (ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            ) != PackageManager.PERMISSION_GRANTED
+        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) &&
+            !hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
         ) {
             return Result.failure(SecurityException("Location permission is not granted."))
         }
@@ -184,13 +210,15 @@ class DeviceIntegrationManager(private val context: Context) {
                 ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
         } catch (_: SecurityException) {
             return Result.failure(SecurityException("Location permission is not granted."))
+        } catch (_: IllegalArgumentException) {
+            return Result.failure(IllegalStateException("No supported coarse location provider available."))
         } ?: return Result.failure(IllegalStateException("No recent coarse location cached."))
         return Result.success(location.latitude to location.longitude)
     }
 
-    fun openDeviceSettings(settingType: String): Result<String> {
+    fun openDeviceSettings(settingType: String): Result<String> = runCatching {
         val useNotificationSettings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-        val action = when (settingType.lowercase()) {
+        val action = when (settingType.trim().lowercase()) {
             "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "notifications" -> if (useNotificationSettings) {
@@ -211,27 +239,31 @@ class DeviceIntegrationManager(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-        return Result.success("Opened device $settingType settings")
+        "Opened device $settingType settings"
     }
 
     fun openAppPermissionsSettings() {
-        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.fromParts("package", context.packageName, null)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
         }
-        context.startActivity(intent)
     }
 
     fun shareText(title: String, body: String) {
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, title)
-            putExtra(Intent.EXTRA_TEXT, body)
+        runCatching {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            val chooser = Intent.createChooser(sendIntent, title).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
         }
-        val chooser = Intent.createChooser(sendIntent, title).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(chooser)
     }
 
     fun shareFileUri(uri: Uri, mimeType: String, title: String, extraText: String = ""): Result<String> = runCatching {
@@ -242,7 +274,7 @@ class DeviceIntegrationManager(private val context: Context) {
             if (extraText.isNotBlank()) {
                 putExtra(Intent.EXTRA_TEXT, extraText)
             }
-            clipData = android.content.ClipData.newRawUri(title, uri)
+            clipData = ClipData.newRawUri(title, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(sendIntent, title).apply {
@@ -253,8 +285,10 @@ class DeviceIntegrationManager(private val context: Context) {
     }
 
     fun openExternalUrl(url: String): Boolean {
+        val clean = url.trim()
+        if (!isSafeWebUrl(clean)) return false
         return runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(clean)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -306,7 +340,9 @@ class DeviceIntegrationManager(private val context: Context) {
             context.startActivity(launchIntent)
             "Opened $label"
         } else {
-            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
+            val cleanUrl = fallbackUrl.trim()
+            require(isSafeWebUrl(cleanUrl)) { "Fallback URL must use http or https." }
+            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(webIntent)
@@ -344,6 +380,9 @@ class DeviceIntegrationManager(private val context: Context) {
 
     fun openDialer(phoneNumber: String): Result<String> = runCatching {
         val clean = phoneNumber.trim()
+        require(clean.any { it.isDigit() || it == '+' || it == '*' || it == '#' }) {
+            "A valid phone number is required."
+        }
         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(clean)}")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -361,6 +400,17 @@ class DeviceIntegrationManager(private val context: Context) {
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
+        }
+    }
+
+    companion object {
+        internal fun isSafeWebUrl(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return false
+            val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
+            val scheme = parsed.scheme?.lowercase() ?: return false
+            val host = parsed.host?.trim().orEmpty()
+            return (scheme == "http" || scheme == "https") && host.isNotEmpty()
         }
     }
 }

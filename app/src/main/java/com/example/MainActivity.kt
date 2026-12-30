@@ -30,7 +30,9 @@ class MainActivity : FragmentActivity() {
 
         // STEP 1: Configure Firebase App Check with launch intent BEFORE UI or ViewModels.
         configureAppCheck(this, intent)
-        handleIncomingIntent(intent)
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
 
         // STEP 2: Enable edge-to-edge layout and render PDA UI.
         enableEdgeToEdge()
@@ -65,8 +67,11 @@ class MainActivity : FragmentActivity() {
 
     internal fun handleIncomingIntent(incoming: Intent?) {
         val cmd = incoming?.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
+            ?.trim()
+            ?.take(1000)
         if (!cmd.isNullOrBlank()) {
             wakeCommandState.value = cmd
+            incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
         }
         val data = incoming?.data
         if (data?.scheme == "com.nextr.pda") {
