@@ -276,11 +276,9 @@ class GoogleDriveWorkspaceClient(
                     streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
                     fos.flush()
                 }
-                if (destFile.exists()) destFile.delete()
-                if (!tempFile.renameTo(destFile)) {
-                    tempFile.copyTo(destFile, overwrite = true)
-                    tempFile.delete()
-                }
+                // Both files live in the same directory, so rename replaces the previous
+                // cache entry atomically. Keep the old file intact if the rename fails.
+                android.system.Os.rename(tempFile.absolutePath, destFile.absolutePath)
                 val policy = preferencesRepo.preferencesFlow.first().cloudStoragePolicy
                 val existingMeta = aiMemoryRepo.getCloudFileByDriveId(accountKey, file.id)
                 aiMemoryRepo.upsertCloudFile(
