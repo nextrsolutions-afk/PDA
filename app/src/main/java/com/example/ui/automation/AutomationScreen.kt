@@ -139,6 +139,7 @@ fun AutomationScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<AutomationRuleEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<AutomationRuleEntity?>(null) }
+    var showClearHistoryConfirmation by remember { mutableStateOf(false) }
 
     val filteredRules = remember(state.rules, ruleFilter, state.emergencyShutdown) {
         when (ruleFilter) {
@@ -445,7 +446,7 @@ fun AutomationScreen(
                     if (state.runLogs.isNotEmpty()) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             OutlinedButton(
-                                onClick = viewModel::clearHistory,
+                                onClick = { showClearHistoryConfirmation = true },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) { Text("Clear History") }
                         }
@@ -527,6 +528,19 @@ fun AutomationScreen(
                 )
                 showEditor = false
             }
+        )
+    }
+
+    if (showClearHistoryConfirmation) {
+        PdaConfirmDialog(
+            title = "Clear automation history?",
+            message = "All recorded automation runs will be permanently deleted. Your automation rules will remain unchanged.",
+            confirmLabel = "Clear History",
+            onConfirm = {
+                viewModel.clearHistory()
+                showClearHistoryConfirmation = false
+            },
+            onDismiss = { showClearHistoryConfirmation = false }
         )
     }
 
