@@ -440,22 +440,17 @@ fun PdaApp(
                                 }
                             },
                             actions = {
-                                if (
-                                    currentDestination?.hasRoute<PdaRoute.Assistant>() == true ||
-                                    currentDestination?.hasRoute<PdaRoute.Home>() == true
+                                IconButton(
+                                    onClick = startNewChatAndOpen,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("topbar_new_chat_button")
                                 ) {
-                                    IconButton(
-                                        onClick = startNewChatAndOpen,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("topbar_new_chat_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AddComment,
-                                            contentDescription = "New Chat",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddComment,
+                                        contentDescription = "New Chat",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 if (currentDestination?.hasRoute<PdaRoute.GlobalSearch>() != true) {
                                     IconButton(
