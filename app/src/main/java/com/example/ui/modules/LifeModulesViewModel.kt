@@ -183,7 +183,10 @@ class LifeModulesViewModel(
 
     fun contributeToSavingsGoal(goal: SavingsGoalEntity, amountPkr: Double) {
         if (!FinanceInputRules.isValidContribution(amountPkr)) return
-        viewModelScope.launch { lifeRepo.addToSavingsGoal(goal, amountPkr) }
+        val remaining = (goal.targetAmountPkr - goal.savedAmountPkr).coerceAtLeast(0.0)
+        val contribution = minOf(amountPkr, remaining)
+        if (!FinanceInputRules.isValidContribution(contribution)) return
+        viewModelScope.launch { lifeRepo.addToSavingsGoal(goal, contribution) }
     }
 
     fun deleteSavingsGoal(id: Long) {
