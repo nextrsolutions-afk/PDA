@@ -1137,6 +1137,8 @@ class GoogleWorkspaceSuiteTest {
             val cachedB = driveClient.downloadFileToLocalCache(accountB, fileB, cacheDir, base).getOrThrow()
 
             assertNotEquals(cachedA.absolutePath, cachedB.absolutePath)
+            assertFalse(cachedA.name.contains("123456789012345678901234"))
+            assertFalse(cachedB.name.contains("123456789012345678901234"))
             assertArrayEquals(payloadA, cachedA.readBytes())
             assertArrayEquals(payloadB, cachedB.readBytes())
             assertEquals(cachedA.absolutePath, aiRepo.getCloudFileByDriveId(accountA, fileA.id)?.localCachePath)
