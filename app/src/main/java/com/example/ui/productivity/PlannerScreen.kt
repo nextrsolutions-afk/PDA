@@ -130,8 +130,8 @@ fun PlannerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "planner_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
@@ -141,7 +141,7 @@ fun PlannerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("Planner", style = MaterialTheme.typography.headlineMedium)
+                            Text("Planner", style = MaterialTheme.typography.headlineSmall)
                             Text(
                                 text = selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")),
                                 style = MaterialTheme.typography.labelMedium,
