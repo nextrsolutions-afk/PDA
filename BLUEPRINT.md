@@ -86,18 +86,18 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 ### ChatGPT 2 — Independent Developer / QA
 
-**Primary task: QA-001 — Android test and lint quality audit**
-- Inspect CI workflows, Gradle test configuration, unit tests, Robolectric tests, instrumentation tests, and lint configuration.
-- Identify concrete coverage gaps with source/test evidence.
-- Fix one bounded high-value gap only if it does not overlap ChatGPT 1 or Gemini.
-- Add deterministic regression tests where practical.
-- Do not change Gradle/plugin versions or shared build configuration unless evidence shows that is the only safe solution and the scope is explicitly approved.
-- Open a draft PR and report exact commands/results.
+**Current task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
 
-**Next queued task: DOC-002 — README feature-claim verification**
-- After QA-001 is handed to review, compare README claims with source, tests, and CI.
-- Classify each claim as verified, partial, missing, or unverified.
-- Correct misleading claims or submit an evidence-based documentation PR.
+- **Status:** IN_PROGRESS — clean QA-only branch prepared; PR handoff and exact-head CI validation pending.
+- **Branch:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci-clean`.
+- **Base SHA:** `d71df996a00082bd5bf36da414cc12a61921c999` (latest observed `main` at branch creation).
+- **Latest branch head:** recorded in GitHub; verify before reporting final CI evidence.
+- Added a separate API 35 Google APIs x86_64 emulator job invoking `:app:connectedDebugAndroidTest`, with a 30-minute timeout, job-level TCG opt-in, and instrumentation report upload.
+- Replaced the generated package-name-only instrumentation template with a deterministic launcher Activity/window attachment smoke test.
+- Added `docs/QA-002-ci-and-instrumentation-audit.md` covering CI architecture, test inventory, limitations, prior emulator boot failure, and app-startup dependency audit.
+- Earlier branch run #364 passed Debug APK and Unit/Robolectric/Lint jobs but emulator instrumentation was still running at last observation. That result is not claimed for this clean branch.
+- This branch starts from latest observed main and changes only QA workflow/test/audit plus the task-tracking docs. It does not modify voice or Drive source.
+- Next: run and inspect exact-head CI, then hand off to ChatGPT 1 for review. Do not merge or mark DONE.
 
 ### Gemini — Voice Specialist
 
@@ -176,12 +176,12 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### In progress
 - [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
-- [ ] ChatGPT 2: QA-001.
+- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; clean QA-only branch prepared, exact-head CI and review pending.
 - [~] Gemini: VOICE-001 — complete locally (`docs/VOICE-001-architecture-and-audit.md`, `VoiceDiagnostics`, FIFO wake queue, null-intent recreation guard, `wakePhraseMode` error propagation, TTS guards, Sherpa-ONNX adapter, `137/137` tests, lint exit 0, `81M` debug APK); awaiting GitHub push/PR, `AGENT_SHARED_LOG.md` sync, & ChatGPT 1 review.
 
 ### Remaining / queued
 - [x] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Audit-only redaction preserves original parameters for tool execution. Merge commit `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
-- [ ] ChatGPT 2: DOC-002 README feature-claim verification.
+- [ ] ChatGPT 2: DOC-002 README feature-claim verification (queued after QA-002 review).
 - [ ] Review and integrate agent PRs only after owner authorization.
 - [ ] Run final regression checks on the integrated default branch.
 - [ ] Keep feature-status claims aligned with source and CI evidence.
