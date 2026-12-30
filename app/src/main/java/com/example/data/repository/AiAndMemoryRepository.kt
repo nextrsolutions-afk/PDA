@@ -245,28 +245,46 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     // AI Providers
     suspend fun ensureDefaultAiProvider(): List<AiProviderConfigEntity> = defaultProviderMutex.withLock {
         val existing = dao.getAiProvidersSync()
+        val hasGeminiRest = existing.any { it.providerType == AiProviderKind.GEMINI_REST.name }
+        val legacyFirebaseProviders = existing.filter { it.providerType == AiProviderKind.FIREBASE_GEMINI.name }
+
+        // Retire legacy Firebase AI rows without deleting user history or provider records.
+        if (legacyFirebaseProviders.isNotEmpty()) {
+            val legacyWasDefault = legacyFirebaseProviders.any { it.isDefault }
+            legacyFirebaseProviders.filter { it.isDefault || it.enabled }.forEach { legacy ->
+                dao.updateAiProvider(legacy.copy(isDefault = false, enabled = false))
+            }
+            if (!hasGeminiRest) {
+                dao.insertAiProvider(createGeminiRestPreset(isDefault = legacyWasDefault))
+            }
+            return@withLock dao.getAiProvidersSync()
+        }
+
         if (existing.isNotEmpty()) return@withLock existing
-        dao.insertAiProvider(
-            AiProviderConfigEntity(
-                name = "Gemini (AI Studio REST)",
-                providerType = AiProviderKind.GEMINI_REST.name,
-                baseUrl = "https://generativelanguage.googleapis.com/v1beta",
-                endpointPath = "",
-                authMethod = AiAuthMethod.API_KEY_HEADER.name,
-                authHeaderName = "x-goog-api-key",
-                modelName = "gemini-4-hydrogen",
-                requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name,
-                responseJsonPath = "candidates[0].content.parts[0].text",
-                timeoutSeconds = 30,
-                temperature = 0.7f,
-                maxTokens = 4096,
-                enabled = true,
-                isDefault = true,
-                apiKeySlot = ""
-            )
-        )
+        dao.insertAiProvider(createGeminiRestPreset(isDefault = true, enabled = true))
         dao.getAiProvidersSync()
     }
+
+    private fun createGeminiRestPreset(
+        isDefault: Boolean,
+        enabled: Boolean = false
+    ) = AiProviderConfigEntity(
+        name = "Google Gemini REST (AI Studio)",
+        providerType = AiProviderKind.GEMINI_REST.name,
+        baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+        endpointPath = "",
+        authMethod = AiAuthMethod.API_KEY_HEADER.name,
+        authHeaderName = "x-goog-api-key",
+        modelName = "gemini-4-hydrogen",
+        requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name,
+        responseJsonPath = "candidates[0].content.parts[0].text",
+        timeoutSeconds = 30,
+        temperature = 0.7f,
+        maxTokens = 4096,
+        enabled = enabled,
+        isDefault = isDefault,
+        apiKeySlot = ""
+    )
 
     suspend fun getAiProvidersSync(): List<AiProviderConfigEntity> = ensureDefaultAiProvider()
 
