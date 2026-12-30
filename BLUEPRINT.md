@@ -91,15 +91,15 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - **Status:** REVIEW — draft PR #41 is open; exact-head CI validation is in progress.
 - **Branch:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci-clean`.
 - **Base SHA:** `d71df996a00082bd5bf36da414cc12a61921c999` (latest observed `main` at branch creation).
-- **Latest branch / PR head:** `b95a0b761ca20c780d6f971187dcd7fe4d3c8478` (based on main `d71df996a00082bd5bf36da414cc12a61921c999`).
+- **Latest branch / PR head:** `87eb8c5f44837c8bb69c40cd77a9e249b3f1e57c` (based on main `d71df996a00082bd5bf36da414cc12a61921c999`).
 - Added a separate API 35 Google APIs x86_64 emulator job invoking `:app:connectedDebugAndroidTest`, with a 30-minute timeout, job-level TCG opt-in, and instrumentation report upload.
 - Replaced the generated package-name-only instrumentation template with a deterministic launcher Activity/window attachment smoke test.
 - Added `docs/QA-002-ci-and-instrumentation-audit.md` covering CI architecture, 15-file test inventory, app-startup dependency audit, launcher test review, cross-layer regression matrix, emulator diagnostics, and reproducibility/security boundaries.
-- Added an always-run ADB diagnostics step and included device list, bounded logcat, API level, build fingerprint, and connected-test reports in the 14-day artifact.
-- Earlier branch run #364 passed Debug APK and Unit/Robolectric/Lint jobs but emulator instrumentation was still running at last observation. That result is not claimed for this clean branch.
+- Inspected the actual `reactivecircus/android-emulator-runner@v2` implementation and found it kills the AVD immediately after its script exits. Moved ADB inventory, bounded logcat, API level and build fingerprint capture into an EXIT trap inside the action script, preserving the Gradle exit code; diagnostics and connected-test reports are uploaded together for 14 days.
+- Validated the EXIT-trap failure path locally: diagnostics were written and a deliberately failing command retained exit status 1. This is shell-level validation, not emulator test evidence.
 - This branch starts from latest observed main and changes only QA workflow/test/audit plus the task-tracking docs. It does not modify voice or Drive source.
-- Exact-head run #377 (`52781793987`) is in progress on `b95a0b761ca20c780d6f971187dcd7fe4d3c8478`; APK build, Unit/Robolectric/Lint, and emulator instrumentation jobs are all running. Emulator job is at `:app:connectedDebugAndroidTest`; no final result/report is claimed yet.
-- Next: inspect run #377, emulator logs and artifact; fix evidence-backed failures only. Do not merge or mark DONE.
+- Run #379 (`52782849572`) is in progress on workflow commit `7fe876649ef16c2db26d54935a86ebc814eba8cb`; all three jobs were running at last check. Run #378 on an earlier head has APK and Unit/Robolectric/Lint successful while emulator instrumentation is still running. No emulator test pass or artifact is claimed yet. Latest docs-only PR head `87eb8c5f44837c8bb69c40cd77a9e249b3f1e57c` has not yet got a separate exact-head run.
+- Next: inspect run #379's emulator result, diagnostics and artifact when it completes; make only evidence-backed fixes. Do not merge or mark DONE.
 
 ### Gemini — Voice Specialist
 
