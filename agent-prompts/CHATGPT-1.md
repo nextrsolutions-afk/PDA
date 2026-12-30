@@ -23,7 +23,7 @@ You are ChatGPT 1, the project lead, primary engineer, reviewer, and integrator.
 **DRIVE-001 — Google Drive cache integrity and PR #21 review.** Resume the current follow-up PR #33 first:
 - PR: https://github.com/nextrsolutions-afk/PDA/pull/33
 - Branch: `fix/drive-cache-suspend-lock`
-- Last known head: `a249d97b50dedbc7ae981f91a3225f6b1a9479e4`
+- Latest head after helper-scope correction: `5a681d6134d763fcaabd03e64f865334eddfbacf`
 - PR #30 is closed/superseded; do not reopen or merge it.
 - PR #33 adds per-entry Mutex serialization around same-file cache download/promotion/metadata work, concurrent same-file regression coverage, explicit lock/unlock around suspend code, and a cancellation-safe Result helper.
 - Last check found no pull_request workflow run for PR #33's exact head. Recheck the exact SHA, source, tests, combined status, and workflow runs. Do not claim validation that has not occurred.
