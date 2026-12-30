@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.local.entity.ActionAuditEntity
 import com.example.data.local.entity.AiProviderConfigEntity
@@ -118,6 +119,51 @@ interface AiAndMemoryDao {
         afterId: Long
     )
 
+    @Transaction
+    suspend fun insertMessageAndTouchConversation(
+        message: ChatMessageEntity,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long {
+        val id = insertMessage(message)
+        getConversationById(message.conversationId)?.let { conv ->
+            updateConversation(conv.copy(updatedAtMillis = nowMillis))
+        }
+        return id
+    }
+
+    @Transaction
+    suspend fun clearConversationMessagesAtomic(
+        conversationId: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        deleteMessagesForConversation(conversationId)
+        getConversationById(conversationId)?.let { conv ->
+            updateConversation(conv.copy(updatedAtMillis = nowMillis))
+        }
+    }
+
+    @Transaction
+    suspend fun editUserMessageAndTrimFollowingAtomic(
+        conversationId: Long,
+        messageId: Long,
+        newContent: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): ChatMessageEntity? {
+        val target = getMessageById(messageId) ?: return null
+        if (target.conversationId != conversationId) return null
+        val updated = target.copy(content = newContent.trim())
+        updateMessage(updated)
+        deleteMessagesStrictlyAfter(
+            conversationId = conversationId,
+            fromTimestampMillis = target.timestampMillis,
+            afterId = target.id
+        )
+        getConversationById(conversationId)?.let { conv ->
+            updateConversation(conv.copy(updatedAtMillis = nowMillis))
+        }
+        return updated
+    }
+
     // Research
     @Query("SELECT * FROM research_items ORDER BY isSaved DESC, createdAtMillis DESC")
     fun observeResearchItems(): Flow<List<ResearchItemEntity>>
@@ -162,6 +208,13 @@ interface AiAndMemoryDao {
 
     @Query("UPDATE ai_provider_configs SET isDefault = 0")
     suspend fun clearDefaultAiProvider()
+
+    @Transaction
+    suspend fun setDefaultAiProviderAtomic(id: Long) {
+        val target = getAiProviderById(id) ?: return
+        clearDefaultAiProvider()
+        updateAiProvider(target.copy(isDefault = true, enabled = true))
+    }
 
     @Query("UPDATE ai_provider_configs SET priorityOrder = :priorityOrder WHERE id = :id")
     suspend fun updateProviderPriorityOrder(id: Long, priorityOrder: Int)

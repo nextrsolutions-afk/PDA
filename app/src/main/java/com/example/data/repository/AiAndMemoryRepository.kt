@@ -141,10 +141,7 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     }
 
     suspend fun clearConversationMessages(conversationId: Long) {
-        dao.deleteMessagesForConversation(conversationId)
-        dao.getConversationById(conversationId)?.let { conv ->
-            dao.updateConversation(conv.copy(updatedAtMillis = System.currentTimeMillis()))
-        }
+        dao.clearConversationMessagesAtomic(conversationId)
     }
 
     suspend fun deleteConversation(id: Long) = dao.deleteConversationById(id)
@@ -159,13 +156,8 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         return if (clean.isBlank()) emptyList() else dao.searchMessagesByContentSync(clean)
     }
 
-    suspend fun addMessage(message: ChatMessageEntity): Long {
-        val id = dao.insertMessage(message)
-        dao.getConversationById(message.conversationId)?.let { conv ->
-            dao.updateConversation(conv.copy(updatedAtMillis = System.currentTimeMillis()))
-        }
-        return id
-    }
+    suspend fun addMessage(message: ChatMessageEntity): Long =
+        dao.insertMessageAndTouchConversation(message)
 
     suspend fun updateMessage(message: ChatMessageEntity) = dao.updateMessage(message)
 
@@ -173,21 +165,12 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         conversationId: Long,
         messageId: Long,
         newContent: String
-    ): ChatMessageEntity? {
-        val target = dao.getMessageById(messageId) ?: return null
-        if (target.conversationId != conversationId) return null
-        val updated = target.copy(content = newContent.trim())
-        dao.updateMessage(updated)
-        dao.deleteMessagesStrictlyAfter(
+    ): ChatMessageEntity? =
+        dao.editUserMessageAndTrimFollowingAtomic(
             conversationId = conversationId,
-            fromTimestampMillis = target.timestampMillis,
-            afterId = target.id
+            messageId = messageId,
+            newContent = newContent
         )
-        dao.getConversationById(conversationId)?.let { conv ->
-            dao.updateConversation(conv.copy(updatedAtMillis = System.currentTimeMillis()))
-        }
-        return updated
-    }
 
     suspend fun deleteMessagesAfter(conversationId: Long, message: ChatMessageEntity) {
         dao.deleteMessagesStrictlyAfter(
@@ -317,9 +300,7 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
     }
 
     suspend fun setDefaultAiProvider(id: Long) {
-        val target = dao.getAiProviderById(id) ?: return
-        dao.clearDefaultAiProvider()
-        dao.updateAiProvider(target.copy(isDefault = true, enabled = true))
+        dao.setDefaultAiProviderAtomic(id)
     }
 
     suspend fun deleteAiProvider(id: Long) = dao.deleteAiProviderById(id)

@@ -252,7 +252,11 @@ class OpenAiCompatibleAdapter(
         executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
-                throw IllegalStateException("API HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
+                val safeMsg = sanitizeDiagnosticMessage(
+                    extractStructuredHttpError(resp.code, resp.message, errBody, "API"),
+                    apiKey
+                )
+                throw ProviderHttpException(resp.code, safeMsg)
             }
             val contentType = resp.header("Content-Type").orEmpty().lowercase()
             val body = resp.body ?: throw IllegalStateException("Empty response body from provider.")
@@ -325,10 +329,12 @@ class OpenAiCompatibleAdapter(
                 sampleReply = reply.take(80)
             )
         }.getOrElse { e ->
+            val statusCode = (e as? ProviderHttpException)?.statusCode ?: extractHttpStatusCode(e.message)
             ProviderConnectivityResult(
                 success = false,
+                statusCode = statusCode,
                 latencyMs = System.currentTimeMillis() - start,
-                message = e.message ?: "Connection failed"
+                message = sanitizeDiagnosticMessage(e.message ?: "Connection failed", apiKey)
             )
         }
     }
@@ -369,9 +375,11 @@ class OpenAiCompatibleAdapter(
             executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException(
-                        extractStructuredHttpError(resp.code, resp.message, raw, providerTag)
+                    val safeMsg = sanitizeDiagnosticMessage(
+                        extractStructuredHttpError(resp.code, resp.message, raw, providerTag),
+                        apiKey
                     )
+                    throw ProviderHttpException(resp.code, safeMsg)
                 }
                 val root = json.parseToJsonElement(raw).jsonObject
                 val arr = root["data"]?.jsonArray ?: JsonArray(emptyList())
@@ -654,9 +662,11 @@ class GeminiRestAdapter(
             executeCancellable(discoveryClient.newCall(reqBuilder.build())) { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException(
-                        extractStructuredHttpError(resp.code, resp.message, raw, "Gemini REST")
+                    val safeMsg = sanitizeDiagnosticMessage(
+                        extractStructuredHttpError(resp.code, resp.message, raw, "Gemini REST"),
+                        apiKey
                     )
+                    throw ProviderHttpException(resp.code, safeMsg)
                 }
                 val root = json.parseToJsonElement(raw).jsonObject
                 val arr = root["models"]?.jsonArray ?: JsonArray(emptyList())
@@ -813,7 +823,11 @@ class CustomRestAdapter(
         executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
-                throw IllegalStateException("Custom API HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
+                val safeMsg = sanitizeDiagnosticMessage(
+                    extractStructuredHttpError(resp.code, resp.message, errBody, "Custom API"),
+                    apiKey
+                )
+                throw ProviderHttpException(resp.code, safeMsg)
             }
             val raw = resp.body?.string().orEmpty()
             val text = if (config.responseJsonPath.isBlank()) {
@@ -854,10 +868,12 @@ class CustomRestAdapter(
                 sampleReply = reply.take(80)
             )
         }.getOrElse { e ->
+            val statusCode = (e as? ProviderHttpException)?.statusCode ?: extractHttpStatusCode(e.message)
             ProviderConnectivityResult(
                 success = false,
+                statusCode = statusCode,
                 latencyMs = System.currentTimeMillis() - start,
-                message = e.message ?: "Custom endpoint test failed"
+                message = sanitizeDiagnosticMessage(e.message ?: "Custom endpoint test failed", apiKey)
             )
         }
     }
@@ -987,7 +1003,11 @@ class AnthropicClaudeAdapter(
         executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
-                throw IllegalStateException("Claude HTTP ${resp.code}: ${errBody.ifBlank { resp.message }}")
+                val safeMsg = sanitizeDiagnosticMessage(
+                    extractStructuredHttpError(resp.code, resp.message, errBody, "Claude"),
+                    apiKey
+                )
+                throw ProviderHttpException(resp.code, safeMsg)
             }
             val contentType = resp.header("Content-Type").orEmpty().lowercase()
             val body = resp.body ?: throw IllegalStateException("Empty response body from Anthropic Claude.")
@@ -1073,10 +1093,12 @@ class AnthropicClaudeAdapter(
                 sampleReply = reply.take(80)
             )
         }.getOrElse { e ->
+            val statusCode = (e as? ProviderHttpException)?.statusCode ?: extractHttpStatusCode(e.message)
             ProviderConnectivityResult(
                 success = false,
+                statusCode = statusCode,
                 latencyMs = System.currentTimeMillis() - start,
-                message = e.message ?: "Claude connectivity check failed"
+                message = sanitizeDiagnosticMessage(e.message ?: "Claude connectivity check failed", apiKey)
             )
         }
     }
@@ -1117,9 +1139,11 @@ class AnthropicClaudeAdapter(
             executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException(
-                        extractStructuredHttpError(resp.code, resp.message, raw, "Claude API")
+                    val safeMsg = sanitizeDiagnosticMessage(
+                        extractStructuredHttpError(resp.code, resp.message, raw, "Claude API"),
+                        apiKey
                     )
+                    throw ProviderHttpException(resp.code, safeMsg)
                 }
                 val root = json.parseToJsonElement(raw).jsonObject
                 val arr = root["data"]?.jsonArray ?: JsonArray(emptyList())

@@ -10,10 +10,13 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.example.core.ai.AiRouter
 import com.example.core.ai.AiTaskKind
+import com.example.core.ai.AnthropicClaudeAdapter
+import com.example.core.ai.CustomRestAdapter
 import com.example.core.ai.FirebaseGeminiAiProvider
 import com.example.core.ai.GeminiRestAdapter
 import com.example.core.ai.LocalGatewayStatus
 import com.example.core.ai.LocalInferenceGateway
+import com.example.core.ai.OpenAiCompatibleAdapter
 import com.example.core.ai.ProviderConnectivityResult
 import com.example.core.firebase.resolveWebClientId
 import com.example.core.offline.LocalLlmAvailabilityReason
@@ -772,4 +775,186 @@ class LocalLlmAndGeminiRepairTest {
             manager.shutdown()
         }
     }
+
+    @Test
+    fun conversationTransactions_preserveOrderEditTrimClearAndDefaultProvider() = runTest {
+        val convId = aiRepo.createConversation("Tx Test", "en")
+        val initialUpdatedAt = aiRepo.getConversationById(convId)!!.updatedAtMillis
+        val sameTs = initialUpdatedAt + 1_000L
+
+        val m1 = aiRepo.addMessage(
+            ChatMessageEntity(
+                conversationId = convId,
+                role = "USER",
+                content = "First prompt",
+                timestampMillis = sameTs
+            )
+        )
+        aiRepo.addMessage(
+            ChatMessageEntity(
+                conversationId = convId,
+                role = "ASSISTANT",
+                content = "First reply",
+                timestampMillis = sameTs
+            )
+        )
+        aiRepo.addMessage(
+            ChatMessageEntity(
+                conversationId = convId,
+                role = "USER",
+                content = "Second prompt",
+                timestampMillis = sameTs + 500L
+            )
+        )
+        val afterInsertUpdatedAt = aiRepo.getConversationById(convId)!!.updatedAtMillis
+        assertTrue(afterInsertUpdatedAt >= initialUpdatedAt)
+        assertEquals(3, aiRepo.getMessages(convId).size)
+
+        // Wrong conversation ID must not mutate messages
+        val otherConvId = aiRepo.createConversation("Other Tx Test", "en")
+        val wrongEdit = aiRepo.editUserMessageAndTrimFollowing(otherConvId, m1, "Should fail")
+        assertNull(wrongEdit)
+        assertEquals(3, aiRepo.getMessages(convId).size)
+
+        // Editing m1 trims both same-timestamp higher-id m2 and later m3 atomically
+        val edited = aiRepo.editUserMessageAndTrimFollowing(convId, m1, "  Edited first prompt  ")
+        assertNotNull(edited)
+        assertEquals("Edited first prompt", edited!!.content)
+        val afterEdit = aiRepo.getMessages(convId)
+        assertEquals(1, afterEdit.size)
+        assertEquals(m1, afterEdit.single().id)
+        assertEquals("Edited first prompt", afterEdit.single().content)
+        assertTrue(aiRepo.getConversationById(convId)!!.updatedAtMillis >= afterInsertUpdatedAt)
+
+        // Clearing conversation messages leaves it empty and updates timestamp
+        aiRepo.clearConversationMessages(convId)
+        assertTrue(aiRepo.getMessages(convId).isEmpty())
+
+        // Atomic default AI provider switching keeps strictly one default and ignores missing IDs
+        val p1 = aiRepo.saveAiProvider(
+            AiProviderConfigEntity(
+                name = "Provider 1",
+                providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                baseUrl = "https://example.invalid/v1",
+                modelName = "gpt-test",
+                enabled = true,
+                isDefault = true
+            )
+        )
+        val p2 = aiRepo.saveAiProvider(
+            AiProviderConfigEntity(
+                name = "Provider 2",
+                providerType = AiProviderKind.ANTHROPIC_CLAUDE.name,
+                baseUrl = "https://example.invalid/v1",
+                modelName = "claude-test",
+                enabled = false,
+                isDefault = false
+            )
+        )
+        aiRepo.setDefaultAiProvider(p2)
+        var providers = aiRepo.getAiProvidersSync()
+        assertEquals(listOf(p2), providers.filter { it.isDefault }.map { it.id })
+        assertTrue(aiRepo.getAiProviderById(p2)!!.enabled)
+        assertFalse(aiRepo.getAiProviderById(p1)!!.isDefault)
+
+        // Missing ID must leave the existing default intact
+        aiRepo.setDefaultAiProvider(999_999L)
+        providers = aiRepo.getAiProvidersSync()
+        assertEquals(listOf(p2), providers.filter { it.isDefault }.map { it.id })
+    }
+
+    @Test
+    fun allHttpAdapters_returnStatusCodeAndRedactSecretsOnErrors() = runTest {
+        val secretKey = "sk-Redaction+Check/Secret=42"
+        val encodedSecret = URLEncoder.encode(secretKey, "UTF-8")
+        val statusRef = AtomicInteger(401)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        server.createContext("/") { ex ->
+            val code = statusRef.get()
+            val body = """{"error":{"code":$code,"message":"Auth failed Bearer $secretKey key=$encodedSecret raw=$secretKey"}}"""
+                .toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(code, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            // OpenAI-compatible adapter: HTTP 401
+            statusRef.set(401)
+            val openAiRes = OpenAiCompatibleAdapter().testConnection(
+                config = AiProviderConfigEntity(
+                    name = "OpenAI Err",
+                    providerType = AiProviderKind.OPENAI_COMPATIBLE.name,
+                    baseUrl = "http://127.0.0.1:$port/v1",
+                    endpointPath = "/chat/completions",
+                    modelName = "test-model"
+                ),
+                apiKey = secretKey
+            )
+            assertFalse(openAiRes.success)
+            assertEquals(401, openAiRes.statusCode)
+            assertFalse(openAiRes.message.contains(secretKey))
+            assertFalse(openAiRes.message.contains(encodedSecret))
+
+            // Custom REST adapter: HTTP 500
+            statusRef.set(500)
+            val customRes = CustomRestAdapter().testConnection(
+                config = AiProviderConfigEntity(
+                    name = "Custom Err",
+                    providerType = AiProviderKind.CUSTOM_REST.name,
+                    baseUrl = "http://127.0.0.1:$port",
+                    endpointPath = "/custom",
+                    modelName = "custom-model"
+                ),
+                apiKey = secretKey
+            )
+            assertFalse(customRes.success)
+            assertEquals(500, customRes.statusCode)
+            assertFalse(customRes.message.contains(secretKey))
+            assertFalse(customRes.message.contains(encodedSecret))
+
+            // Anthropic Claude adapter: HTTP 403
+            statusRef.set(403)
+            val claudeRes = AnthropicClaudeAdapter().testConnection(
+                config = AiProviderConfigEntity(
+                    name = "Claude Err",
+                    providerType = AiProviderKind.ANTHROPIC_CLAUDE.name,
+                    baseUrl = "http://127.0.0.1:$port",
+                    endpointPath = "/v1/messages",
+                    modelName = "claude-test"
+                ),
+                apiKey = secretKey
+            )
+            assertFalse(claudeRes.success)
+            assertEquals(403, claudeRes.statusCode)
+            assertFalse(claudeRes.message.contains(secretKey))
+            assertFalse(claudeRes.message.contains(encodedSecret))
+
+            // Gemini REST model discovery: HTTP 401
+            statusRef.set(401)
+            val geminiErr = runCatching {
+                GeminiRestAdapter().fetchAvailableModelDetails(
+                    config = AiProviderConfigEntity(
+                        name = "Gemini Discovery Err",
+                        providerType = AiProviderKind.GEMINI_REST.name,
+                        baseUrl = "http://127.0.0.1:$port/v1beta",
+                        authMethod = AiAuthMethod.API_KEY_HEADER.name,
+                        authHeaderName = "x-goog-api-key",
+                        modelName = GeminiRestAdapter.DEFAULT_GEMINI_MODEL,
+                        requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name
+                    ),
+                    apiKey = secretKey
+                )
+            }.exceptionOrNull()
+            assertNotNull(geminiErr)
+            val geminiMsg = geminiErr!!.message.orEmpty()
+            assertTrue("Expected 401 in '$geminiMsg'", geminiMsg.contains("401"))
+            assertFalse(geminiMsg.contains(secretKey))
+            assertFalse(geminiMsg.contains(encodedSecret))
+        } finally {
+            server.stop(0)
+        }
+    }
 }
+
