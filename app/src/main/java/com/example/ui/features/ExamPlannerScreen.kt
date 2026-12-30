@@ -402,6 +402,15 @@ fun ExamPlannerScreen(
         var dailyMinutes by remember { mutableStateOf("90") }
         var notes by remember { mutableStateOf("") }
         var selectedSubject by remember { mutableStateOf<LearningSubjectEntity?>(null) }
+        val daysValue = daysUntilExam.toLongOrNull()
+        val totalValue = totalChapters.toIntOrNull()
+        val preparedValue = preparedChapters.toIntOrNull()
+        val dailyValue = dailyMinutes.toIntOrNull()
+        val isExamFormValid = title.isNotBlank() &&
+            daysValue in 0L..365L &&
+            totalValue != null && totalValue in 0..500 &&
+            preparedValue != null && totalValue != null && preparedValue in 0..totalValue &&
+            dailyValue != null && dailyValue in 15..720
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
@@ -449,6 +458,12 @@ fun ExamPlannerScreen(
                         value = daysUntilExam,
                         onValueChange = { daysUntilExam = it.filter { c -> c.isDigit() } },
                         label = { Text("Days Until Exam") },
+                        isError = daysUntilExam.isBlank() || daysValue == null || daysValue !in 0L..365L,
+                        supportingText = {
+                            if (daysUntilExam.isBlank() || daysValue == null || daysValue !in 0L..365L) {
+                                Text("Enter a value from 0 to 365.")
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -457,6 +472,12 @@ fun ExamPlannerScreen(
                             value = totalChapters,
                             onValueChange = { totalChapters = it.filter { c -> c.isDigit() } },
                             label = { Text("Total Chapters") },
+                            isError = totalChapters.isBlank() || totalValue == null || totalValue !in 0..500,
+                            supportingText = {
+                                if (totalChapters.isBlank() || totalValue == null || totalValue !in 0..500) {
+                                    Text("Enter 0–500.")
+                                }
+                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -464,6 +485,14 @@ fun ExamPlannerScreen(
                             value = preparedChapters,
                             onValueChange = { preparedChapters = it.filter { c -> c.isDigit() } },
                             label = { Text("Prepared") },
+                            isError = preparedChapters.isBlank() || preparedValue == null ||
+                                totalValue == null || preparedValue !in 0..totalValue,
+                            supportingText = {
+                                if (preparedChapters.isBlank() || preparedValue == null ||
+                                    totalValue == null || preparedValue !in 0..totalValue) {
+                                    Text("Must not exceed total.")
+                                }
+                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -472,6 +501,12 @@ fun ExamPlannerScreen(
                         value = dailyMinutes,
                         onValueChange = { dailyMinutes = it.filter { c -> c.isDigit() } },
                         label = { Text("Daily Study Target (minutes)") },
+                        isError = dailyMinutes.isBlank() || dailyValue == null || dailyValue !in 15..720,
+                        supportingText = {
+                            if (dailyMinutes.isBlank() || dailyValue == null || dailyValue !in 15..720) {
+                                Text("Enter 15–720 minutes.")
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -486,12 +521,12 @@ fun ExamPlannerScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = title.isNotBlank(),
+                    enabled = isExamFormValid,
                     onClick = {
-                        val days = (daysUntilExam.toLongOrNull() ?: 14L).coerceIn(0L, 365L)
-                        val total = (totalChapters.toIntOrNull() ?: 0).coerceAtLeast(0)
-                        val prep = (preparedChapters.toIntOrNull() ?: 0).coerceIn(0, total.coerceAtLeast(0))
-                        val daily = (dailyMinutes.toIntOrNull() ?: 90).coerceIn(15, 720)
+                        val days = requireNotNull(daysValue)
+                        val total = requireNotNull(totalValue)
+                        val prep = requireNotNull(preparedValue)
+                        val daily = requireNotNull(dailyValue)
                         scope.launch {
                             container.aiAndMemoryRepository.saveExamPlan(
                                 ExamPlanEntity(
