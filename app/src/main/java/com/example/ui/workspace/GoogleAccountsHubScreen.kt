@@ -111,8 +111,8 @@ fun GoogleAccountsHubScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("google_accounts_hub_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         // Overview & Quick Navigation Hero
         item(key = "ws_hub_header") {
