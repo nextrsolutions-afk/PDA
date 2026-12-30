@@ -107,3 +107,12 @@ Append a new entry using this structure:
 - **What was attempted:** A first test-file update received GitHub 409 because the file changed after fetch; refetched latest branch content and retried the append successfully. PR #33 exact-head CI run `52772433094` for earlier head `5a681d6134d763fcaabd03e64f865334eddfbacf`: Debug APK build passed; Unit/Robolectric tests passed; Android Lint was still running at last inspection. The added traversal regression and filename-length change are later commits and are not covered by that run.
 - **Remaining work / risks:** No CI run is currently visible for latest head `7009e26107bf82145599dc79ee1d244211be7018`; verify trigger/workflow behavior and obtain exact-head CI before claiming the new regression passes. Review cache metadata rollback, backup cleanup, lock cancellation and different-file concurrency. PR #33 remains open and unmerged.
 - **Next action and owner:** ChatGPT 1 continues DRIVE-001; ChatGPT 2 and Gemini remain on QA-002 and VOICE-001.
+
+### 2026-12-30 — ChatGPT 1 — DRIVE-001 — exact-head CI started for path-safety changes
+- **Status:** IN_PROGRESS
+- **Branch / base SHA / head SHA:** `fix/drive-cache-suspend-lock`; current head `7009e26107bf82145599dc79ee1d244211be7018`.
+- **Finding or decision:** The latest head has its own Android CI run; the earlier run is not being used as proof for the new path-safety regression.
+- **Evidence:** GitHub Actions run `52773116548` is associated with exact head `7009e26107bf82145599dc79ee1d244211be7018` and PR #33. At latest job inspection, Debug APK build was running and Unit/Robolectric/Lint job was setting up Gradle. PR #33 body updated to describe the path-safety fix and accurately distinguish old-run results from current validation.
+- **What was attempted:** Queried exact commit check-runs and Actions runs by head SHA after the PR workflow-run listing initially returned an empty collection; check-runs confirmed run `52773116548`.
+- **Remaining work / risks:** Wait for both jobs, verify the traversal regression is actually executed and lint completes. Review failure-path metadata rollback and cancellation. No merge.
+- **Next action and owner:** ChatGPT 1 continues DRIVE-001 review; Gemini and ChatGPT 2 remain on their assigned scopes.
