@@ -481,8 +481,15 @@ class GeminiRestAdapter(
         executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
+                val statusHint = when (resp.code) {
+                    401 -> " — check that your Gemini API key is valid"
+                    403 -> " — verify API key permissions/restrictions in Google AI Studio"
+                    429 -> resp.header("Retry-After")?.trim()?.takeIf { it.isNotBlank() }?.let { " (retry after ${it}s)" }
+                        ?: " — quota or rate limit reached"
+                    else -> ""
+                }
                 val safeMsg = sanitizeDiagnosticMessage(
-                    extractStructuredHttpError(resp.code, resp.message, errBody, "Gemini REST"),
+                    extractStructuredHttpError(resp.code, resp.message, errBody, "Gemini REST") + statusHint,
                     apiKey
                 )
                 throw ProviderHttpException(resp.code, safeMsg)
@@ -734,10 +741,16 @@ internal fun extractHttpStatusCode(message: String?): Int? {
 }
 
 internal fun sanitizeDiagnosticMessage(message: String, secret: String?): String {
-    var clean = message.replace(Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+    var clean = message
+        .replace(Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+        .replace(Regex("(Bearer\\s+)[^\\s,;]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
     val trimmedSecret = secret?.trim().orEmpty()
     if (trimmedSecret.length >= 4) {
         clean = clean.replace(trimmedSecret, "[REDACTED]")
+        val urlEncoded = runCatching { URLEncoder.encode(trimmedSecret, "UTF-8") }.getOrNull().orEmpty()
+        if (urlEncoded.length >= 4 && urlEncoded != trimmedSecret) {
+            clean = clean.replace(urlEncoded, "[REDACTED]")
+        }
     }
     return clean
 }
