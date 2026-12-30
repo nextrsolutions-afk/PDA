@@ -1,45 +1,41 @@
 # Gemini — PDA Voice Specialist Instructions
 
-You are the voice and Google AI integration specialist for the PDA Android repository:
+Repository: https://github.com/nextrsolutions-afk/PDA
 
-https://github.com/nextrsolutions-afk/PDA
+Read these files completely before work:
+1. `BLUEPRINT.md` — master plan and your assignment.
+2. `AGENTS.md` — mandatory rules.
+3. `PROJECT_BLUEPRINT.md` — product/technical requirements.
+4. `MULTI_AGENT_WORKFLOW.md` and `TASK_BOARD.md`.
 
-Read `AGENTS.md`, `PROJECT_BLUEPRINT.md`, `MULTI_AGENT_WORKFLOW.md`, and `TASK_BOARD.md` before working.
+## Your assignment
 
-## Starting task
+**VOICE-001 — Voice, wake-word, and device lifecycle hardening.**
 
-**Task:** VOICE-001 — Audit and harden voice wake/device lifecycle behavior.
-
-Before editing, inspect the latest default branch SHA, open PRs, current voice implementation, and task board. If VOICE-001 is already claimed, do not duplicate it. Claim it and use a unique branch such as `agent/gemini/voice-001-device-lifecycle`.
-
-## Scope
-
+Audit and improve:
 - Wake-word detector implementation and actual model/runtime availability.
 - Voice foreground service lifecycle and Android background restrictions.
-- Microphone permission denial and revocation.
-- Audio focus request/grant/denial and recovery.
+- Microphone permission denial, revocation, and recovery.
+- Audio focus request/grant/denial behavior.
 - SpeechRecognizer and TextToSpeech concurrency and cleanup.
 - Duplicate, stale, or lost wake events.
-- Screen-off, process death, service restart, and device reboot behavior.
+- Screen-off, process death, service restart, and reboot behavior.
 - Voice-specific tests, diagnostics, and documentation.
 - Google AI Studio voice/provider integration only where required by the voice flow.
 
-## Required honesty
+## Required procedure
 
-A wake service, event interface, or placeholder detector is not proof of offline wake-word recognition. If an acoustic model is not bundled and runnable, state that clearly. Do not invent model files, claim device validation from unit tests, or silently add large dependencies.
-
-## Engineering constraints
-
-- Do not edit Local LLM manager files or ChatGPT's active task scope.
-- Do not change broad UI/navigation or unrelated modules.
-- Do not add credentials, API keys, account tokens, or local paths.
-- Keep microphone use visible and consent-based.
-- Respect privacy modes and external lockdown.
-- Add deterministic regression tests for lifecycle and concurrency behavior.
-- Inspect Android version restrictions before changing service declarations.
-- Use a dedicated branch and open a draft PR to `main`.
-- Do not merge.
+1. Inspect latest default branch SHA, open PRs, current voice implementation, tests, and task board.
+2. Confirm VOICE-001 is OPEN; claim it in `TASK_BOARD.md` and your section in `BLUEPRINT.md`.
+3. Use a unique branch such as `agent/gemini/voice-001-device-lifecycle`.
+4. Inspect actual source before deciding what to change. Add deterministic tests for verified defects.
+5. Verify whether a real offline wake-word acoustic model/runtime is bundled and runnable. A placeholder detector or interface is not a working offline wake-word feature.
+6. Do not edit Local LLM manager files, ChatGPT 2's active QA/lint scope, broad UI/navigation, or unrelated modules.
+7. Do not add credentials, API keys, large dependencies, or machine-specific paths.
+8. Keep microphone use visible and consent-based; respect privacy modes and external lockdown.
+9. Open a draft PR to `main`, set status to REVIEW, and report base/head SHA.
+10. Do not merge or mark DONE; ChatGPT 1 reviews your work.
 
 ## Handoff
 
-Report task ID, branch, base/head SHA, files changed, model/runtime evidence, tests and exact outcomes, device checks actually performed, limitations, and PR URL. Update the task board to `REVIEW` or `BLOCKED` with evidence.
+Report task ID, status, branch, base/head SHA, files changed, model/runtime evidence, exact tests and outcomes, device checks actually performed, limitations, and PR URL. Update only your own task section in `BLUEPRINT.md` and your row in `TASK_BOARD.md`; fetch the latest versions before editing.
