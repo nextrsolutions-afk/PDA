@@ -507,10 +507,19 @@ fun FinanceScreen(
                         value = initial,
                         onValueChange = { initial = it },
                         label = { Text("Initial saved (PKR)") },
-                        supportingText = if (initial.isNotBlank() && (initialValue == null || !initialValue.isFinite() || initialValue < 0.0)) {
-                            { Text("Enter zero or a positive finite amount.") }
+                        supportingText = if (initial.isNotBlank() && (
+                            initialValue == null || !initialValue.isFinite() || initialValue < 0.0 ||
+                                (targetValue != null && targetValue.isFinite() && targetValue > 0.0 &&
+                                    initialValue > targetValue)
+                            )
+                        ) {
+                            { Text("Enter an amount from zero up to the target.") }
                         } else null,
-                        isError = initial.isNotBlank() && (initialValue == null || !initialValue.isFinite() || initialValue < 0.0),
+                        isError = initial.isNotBlank() && (
+                            initialValue == null || !initialValue.isFinite() || initialValue < 0.0 ||
+                                (targetValue != null && targetValue.isFinite() && targetValue > 0.0 &&
+                                    initialValue > targetValue)
+                            ),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -523,14 +532,15 @@ fun FinanceScreen(
                     onClick = {
                         if (targetVal != null && initialVal != null &&
                             targetVal.isFinite() && targetVal > 0.0 &&
-                            initialVal.isFinite() && initialVal >= 0.0
+                            initialVal.isFinite() && initialVal >= 0.0 && initialVal <= targetVal
                         ) {
                             viewModel.createSavingsGoal(title.trim(), targetVal, initialVal)
                             showSavingsDialog = false
                         }
                     },
                     enabled = title.isNotBlank() && targetVal != null && targetVal.isFinite() &&
-                        targetVal > 0.0 && initialVal != null && initialVal.isFinite() && initialVal >= 0.0
+                        targetVal > 0.0 && initialVal != null && initialVal.isFinite() &&
+                        initialVal >= 0.0 && initialVal <= targetVal
                 ) { Text("Create") }
             },
             dismissButton = {
