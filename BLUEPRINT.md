@@ -115,8 +115,8 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | Task | Owner | Current status | Branch / PR | Next action |
 |---|---|---|---|---|
 | DOC-001 — Three-agent blueprint and workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | Verify docs CI/review; do not merge without owner approval |
-| LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | REVIEW | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Import collision fix submitted; Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on current head |
-| SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | REVIEW | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 | Audit identified raw agent-tool audit parameters; redaction fix and regression tests submitted; CI/review pending |
+| LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | DONE | `chatgpt/local-llm-cancellation-hardening` / PR #22 (merged) | Reviewed and merged after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `a2020d3f614aae555c25f00c6d29d8e2121390c7`; merge `78d394e7a4bbdee2f25c0c210a7dcd678c61771b` |
+| SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | REVIEW | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 | Redaction fix and regression tests submitted; Unit/Robolectric Tests passed on exact head `d0625bb478e828e29c65cab8fdd85dfcc460bc81`; Android Lint was still running at last check; APK build and verification passed |
 | QA-001 — Test/lint audit | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and creates unique branch |
 | DOC-002 — README feature verification | ChatGPT 2 | OPEN (queued) | Not started | Start after QA-001 is handed to review |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
@@ -165,13 +165,13 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [x] Defined isolated branches, PR-based handoffs, no-merge-without-owner-approval, and evidence-based reporting.
 
 ### In progress
-- [ ] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 in review; current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Latest change prevents same-name SAF imports from overwriting installed model files; regression test added. Current head CI passed.
+- [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [ ] ChatGPT 1: review and coordinate PR #23 documentation.
 - [ ] ChatGPT 2: QA-001.
 - [ ] Gemini: VOICE-001.
 
 ### Remaining / queued
-- [ ] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 open for review; raw audit parameter storage is now redacted in the proposed change; CI/review pending.
+- [ ] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 ready for review; redaction implementation and regression tests submitted. Unit/Robolectric Tests passed; Android Lint was running at last check. Await full current-head CI before merge.
 - [ ] ChatGPT 2: DOC-002 README feature-claim verification.
 - [ ] Review and integrate agent PRs only after owner authorization.
 - [ ] Run final regression checks on the integrated default branch.
@@ -180,4 +180,4 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### Blocked / unverified
 - No task is marked blocked at the time this blueprint revision was prepared.
 - Agent work not yet performed in a session remains unverified.
-- Latest CI for PR #22 must be rechecked against its current head SHA before stating it passed.
+- PR #25 remains unmerged until its complete current-head CI run finishes successfully and its diff is reviewed.
