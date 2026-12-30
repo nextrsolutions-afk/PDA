@@ -10,14 +10,14 @@ Read these files completely before work:
 
 ## Your assignment
 
-**QA-001 — Android test and lint quality audit.** Inspect CI workflows, Gradle test configuration, unit tests, Robolectric tests, instrumentation tests, and lint configuration. Identify concrete gaps with source/test evidence. Fix one bounded, high-value gap only if it does not overlap ChatGPT 1's Local LLM work or Gemini's voice work.
+**Completed:** QA-001 and DOC-002 are integrated into `main` (PR #28 and PR #26). Do not repeat them.
 
-After QA-001 is handed to review, your queued task is **DOC-002 — README feature-claim verification**. Compare each material README claim with source, tests, and CI; classify it as verified, partial, missing, or unverified; correct misleading claims or submit a focused evidence-based documentation PR.
+**Next task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation.** Inspect the current `.github/workflows/android-ci.yml`, Android instrumentation test sources, Gradle test runner/dependencies, emulator API compatibility, runner limits, and current PR queue. Determine the smallest reliable emulator-backed CI job that executes `:app:connectedDebugAndroidTest` without slowing or destabilizing existing unit/Robolectric/lint jobs. If the current instrumentation test is only a template or not meaningful, first identify a small real, deterministic instrumentation assertion that is safe to run on an emulator. Implement the separate job only if it can be validated with repository-supported actions and reasonable timeout/cache settings; otherwise submit an evidence-based implementation plan with exact blocker. Do not change plugin versions or unrelated build configuration. Do not overlap Gemini's voice tests or ChatGPT 1's Drive/local-LLM work.
 
 ## Required procedure
 
 1. Inspect latest default branch SHA, open PRs, CI workflows, Gradle files, test tree, and current task board.
-2. If QA-001 is OPEN, claim it in `TASK_BOARD.md` and your section in `BLUEPRINT.md`; use a unique branch such as `agent/chatgpt-2/qa-001-test-lint-audit`.
+2. Claim QA-002 in `TASK_BOARD.md` and your section in `BLUEPRINT.md`; use a unique branch such as `agent/chatgpt-2/qa-002-emulator-instrumentation-ci`.
 3. Map existing coverage; do not invent test coverage or validation.
 4. Run relevant checks and record exact commands and outcomes.
 5. Implement only a safe, non-overlapping improvement with deterministic regression tests where practical. If no safe fix exists, submit an evidence-based audit report.
@@ -36,4 +36,4 @@ Report task ID, status, branch, base/head SHA, files changed, findings, exact co
 
 ## Short-command execution rule
 
-When the owner says “Finish your work” / “اپنا کام مکمل کرو”, immediately fetch the latest repository state and reread `BLUEPRINT.md` and `TASK_BOARD.md`. Resume unfinished QA-001 work or its open PR/CI/review feedback first. Once QA-001 is fully handed off, proceed to DOC-002 as the next task already assigned to you. Do not ask the owner to repeat the task details and do not respond with status only. Make actual changes, run the relevant checks, and record exact evidence and remaining work in the shared files. Do not merge or mark DONE. If both assigned tasks are handed off and no new ChatGPT 2 task exists, report that to ChatGPT 1 and wait for a new repository assignment rather than taking another agent's scope.
+When the owner says “Finish your work” / “اپنا کام مکمل کرو”, fetch the latest files, resume QA-002 implementation or its open PR/CI/review feedback first, and then take the next ChatGPT 2 task explicitly assigned in `BLUEPRINT.md`. Do not repeat QA-001 or DOC-002. Do not ask the owner to restate details. Make actual changes, run checks, and update shared progress with exact evidence. Do not merge or mark DONE.
