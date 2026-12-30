@@ -170,8 +170,8 @@ fun AutomationScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             // Emergency Shutdown Switch
             item(key = "emergency_card") {
@@ -220,8 +220,8 @@ fun AutomationScreen(
             item(key = "nlp_creator") {
                 PdaCard {
                     PdaSectionHeader(
-                        title = "Natural Language & Templates",
-                        subtitle = "Describe a rule or tap a template to prefill"
+                        title = "Create an Automation",
+                        subtitle = "Describe a rule or start with a template"
                     )
                     Spacer(modifier = Modifier.height(PdaSpacing.xs))
                     Row(
