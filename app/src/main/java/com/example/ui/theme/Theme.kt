@@ -123,15 +123,15 @@ fun PdaTheme(
             successContainer = SuccessContainerDark,
             warning = WarningDark,
             warningContainer = WarningContainerDark,
-            codeBackground = Color(0xFF090E18),
-            codeOnBackground = Color(0xFFE2E8F0),
+            codeBackground = Color(0xFF0A0E17),
+            codeOnBackground = Color(0xFFE6ECF5),
             isDark = true,
             glowPrimary = colorScheme.primary,
             glowSecondary = colorScheme.tertiary,
-            glassSurface = Color(0xDD101828),
-            glassBorder = colorScheme.primary.copy(alpha = 0.24f),
-            heroGradientStart = accentPalette.primaryContainerDark.copy(alpha = 0.72f),
-            heroGradientEnd = Color(0xFF141C2E)
+            glassSurface = Color(0xE6131926),
+            glassBorder = colorScheme.outlineVariant.copy(alpha = 0.72f),
+            heroGradientStart = accentPalette.primaryContainerDark.copy(alpha = 0.42f),
+            heroGradientEnd = DarkSurfaceContainerLow
         )
     } else {
         PdaExtendedColors(
@@ -139,15 +139,15 @@ fun PdaTheme(
             successContainer = SuccessContainerLight,
             warning = WarningLight,
             warningContainer = WarningContainerLight,
-            codeBackground = Color(0xFF0F172A),
-            codeOnBackground = Color(0xFFF1F5F9),
+            codeBackground = Color(0xFF101828),
+            codeOnBackground = Color(0xFFF2F4F8),
             isDark = false,
             glowPrimary = colorScheme.primary,
             glowSecondary = colorScheme.tertiary,
-            glassSurface = Color(0xECFFFFFF),
-            glassBorder = colorScheme.primary.copy(alpha = 0.16f),
-            heroGradientStart = accentPalette.primaryContainerLight.copy(alpha = 0.65f),
-            heroGradientEnd = Color(0xFFF8FAFF)
+            glassSurface = Color(0xF5FFFFFF),
+            glassBorder = colorScheme.outlineVariant.copy(alpha = 0.9f),
+            heroGradientStart = accentPalette.primaryContainerLight.copy(alpha = 0.50f),
+            heroGradientEnd = LightSurface
         )
     }
 

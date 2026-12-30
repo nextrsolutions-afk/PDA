@@ -724,16 +724,20 @@ private fun SettingsSectionCard(
             horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
+            com.example.ui.components.PdaIconBadge(
+                icon = icon,
+                size = 40.dp,
+                iconSize = 20.dp
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                    ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
@@ -747,3 +751,4 @@ private fun SettingsSectionCard(
         content()
     }
 }
+

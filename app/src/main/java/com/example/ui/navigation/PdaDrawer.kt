@@ -2,7 +2,6 @@ package com.example.ui.navigation
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,7 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloudOff
@@ -52,13 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -67,6 +67,7 @@ import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.UserPreferences
 import com.example.ui.components.PdaStatusChip
 import com.example.ui.theme.LocalPdaColors
+import com.example.ui.theme.PdaRadii
 import com.example.ui.theme.PdaSpacing
 
 private data class DrawerNavItem(
@@ -83,32 +84,32 @@ private data class DrawerNavSection(
 
 private val drawerSections = listOf(
     DrawerNavSection(
-        title = "CORE",
+        title = "Workspace",
         items = listOf(
-            DrawerNavItem(PdaRoute.Home, "Home Dashboard", Icons.Rounded.Dashboard, "drawer_home"),
-            DrawerNavItem(PdaRoute.Assistant, "Assistant Chat", Icons.Rounded.AutoAwesome, "drawer_chat"),
+            DrawerNavItem(PdaRoute.Assistant, "Assistant", Icons.Rounded.AutoAwesome, "drawer_chat"),
+            DrawerNavItem(PdaRoute.Home, "Home", Icons.Rounded.Dashboard, "drawer_home"),
             DrawerNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, "drawer_automations"),
-            DrawerNavItem(PdaRoute.Library, "Library & Research", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
-            DrawerNavItem(PdaRoute.More, "All Modules Hub", Icons.Rounded.GridView, "drawer_more")
+            DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
+            DrawerNavItem(PdaRoute.More, "All Modules", Icons.Rounded.GridView, "drawer_more")
         )
     ),
     DrawerNavSection(
-        title = "WORKSPACES",
+        title = "Connected",
         items = listOf(
             DrawerNavItem(PdaRoute.GoogleAccountsHub, "Google Workspace", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
-            DrawerNavItem(PdaRoute.CloudSync, "Firebase Cloud Sync", Icons.Rounded.CloudSync, "drawer_cloud_sync"),
+            DrawerNavItem(PdaRoute.CloudSync, "Cloud Sync", Icons.Rounded.CloudSync, "drawer_cloud_sync"),
             DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
             DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
-            DrawerNavItem(PdaRoute.OfflineSystem, "Offline & Local AI", Icons.Rounded.CloudOff, "drawer_offline_system")
+            DrawerNavItem(PdaRoute.OfflineSystem, "Local Models", Icons.Rounded.CloudOff, "drawer_offline_system")
         )
     ),
     DrawerNavSection(
-        title = "CONTROL & PREFERENCES",
+        title = "System",
         items = listOf(
-            DrawerNavItem(PdaRoute.ApiManagement, "AI & API Management", Icons.Rounded.Key, "drawer_api"),
-            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy & Lockdown", Icons.Rounded.Security, "drawer_privacy"),
-            DrawerNavItem(PdaRoute.SecurityCenter, "Owner Security Center", Icons.Rounded.VerifiedUser, "drawer_security_center"),
-            DrawerNavItem(PdaRoute.Settings, "Settings & Backup", Icons.Rounded.Settings, "drawer_settings"),
+            DrawerNavItem(PdaRoute.ApiManagement, "AI Providers", Icons.Rounded.Key, "drawer_api"),
+            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy", Icons.Rounded.Security, "drawer_privacy"),
+            DrawerNavItem(PdaRoute.SecurityCenter, "Security Center", Icons.Rounded.VerifiedUser, "drawer_security_center"),
+            DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings"),
             DrawerNavItem(PdaRoute.HelpAbout, "Help & About", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
         )
     )
@@ -124,7 +125,7 @@ fun PdaDrawerContent(
     onCloseDrawer: () -> Unit
 ) {
     val pdaColors = LocalPdaColors.current
-    val privacyChipColor = when {
+    val privacyChipColors = when {
         preferences.masterExternalLockdown || preferences.privacyMode == PrivacyMode.LOCAL_PRIVATE ->
             MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         preferences.privacyMode == PrivacyMode.CONTROLLED_CLOUD ->
@@ -135,9 +136,10 @@ fun PdaDrawerContent(
 
     ModalDrawerSheet(
         modifier = Modifier
-            .widthIn(max = 316.dp)
+            .widthIn(max = 312.dp)
             .testTag("pda_navigation_drawer"),
-        drawerContainerColor = MaterialTheme.colorScheme.surface
+        drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        drawerTonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
@@ -145,144 +147,124 @@ fun PdaDrawerContent(
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = PdaSpacing.lg)
         ) {
-            // Drawer Hero Header
+            // Minimal, calm expressive drawer header
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
+                    .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, pdaColors.glassBorder),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_hero_banner),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.matchParentSize()
-                        )
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0x99060B14),
-                                            Color(0xEB0A111E)
-                                        )
-                                    )
-                                )
-                        )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(PdaSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    PdaEmblem(size = 42.dp)
-                                    Column {
-                                        Text(
-                                            text = "PDA",
-                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White
-                                        )
-                                        Text(
-                                            text = "Personal Digital Assistant",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        onCloseDrawer()
-                                        onNavigate(PdaRoute.Settings)
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("drawer_header_settings")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Settings,
-                                        contentDescription = "Open Settings",
-                                        tint = Color.White.copy(alpha = 0.88f)
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        text = preferences.userName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = activeProviderLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF9BE7F0),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                PdaStatusChip(
-                                    label = if (preferences.masterExternalLockdown) "Lockdown" else preferences.privacyMode.label.removeSuffix(" Mode"),
-                                    containerColor = privacyChipColor.first,
-                                    contentColor = privacyChipColor.second
-                                )
-                            }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        PdaEmblem(size = 40.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "PDA",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = preferences.userName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+                    }
+                    IconButton(
+                        onClick = {
+                            onCloseDrawer()
+                            onNavigate(PdaRoute.Settings)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("drawer_header_settings")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Open Settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
+                // Quiet status summary card
+                Surface(
+                    shape = RoundedCornerShape(PdaRadii.control),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        PdaSpacing.cardBorderWidth,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PdaSpacing.sm, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Active Model",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = activeProviderLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        PdaStatusChip(
+                            label = if (preferences.masterExternalLockdown) "Lockdown"
+                            else preferences.privacyMode.label.removeSuffix(" Mode"),
+                            containerColor = privacyChipColors.first,
+                            contentColor = privacyChipColors.second
+                        )
+                    }
+                }
+
+                // Pill primary action
                 Surface(
                     onClick = {
                         onCloseDrawer()
                         onNewChat()
                     },
-                    shape = MaterialTheme.shapes.small,
+                    shape = RoundedCornerShape(PdaRadii.pill),
                     color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = PdaSpacing.minTouchTarget)
                         .testTag("drawer_new_chat")
                 ) {
                     Row(
-                        modifier = Modifier
-                            .padding(horizontal = PdaSpacing.sm, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AddComment,
+                            imageVector = Icons.Rounded.Add,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "New Assistant Chat",
+                            text = "New Chat",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimary
                         )
@@ -290,14 +272,17 @@ fun PdaDrawerContent(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = PdaSpacing.md),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
             Spacer(modifier = Modifier.height(PdaSpacing.xs))
 
             drawerSections.forEachIndexed { index, section ->
                 Text(
                     text = section.title,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                 )
 
@@ -307,7 +292,9 @@ fun PdaDrawerContent(
                         label = {
                             Text(
                                 text = item.label,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -324,21 +311,25 @@ fun PdaDrawerContent(
                             onCloseDrawer()
                             onNavigate(item.route)
                         },
+                        shape = RoundedCornerShape(PdaRadii.pill),
                         colors = NavigationDrawerItemDefaults.colors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
                             selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.onSurface
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 1.dp)
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
                             .testTag(item.testTag)
                     )
                 }
 
                 if (index < drawerSections.lastIndex) {
+                    Spacer(modifier = Modifier.height(PdaSpacing.xxs))
                     HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.xs),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.xxs),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                     )
                 }
             }
@@ -348,7 +339,7 @@ fun PdaDrawerContent(
 
 @Composable
 fun PdaEmblem(
-    size: androidx.compose.ui.unit.Dp = 30.dp,
+    size: Dp = 30.dp,
     modifier: Modifier = Modifier
 ) {
     Box(

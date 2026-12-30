@@ -373,191 +373,194 @@ fun PdaApp(
                     contentWindowInsets = WindowInsets.safeDrawing,
                     containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
-                        Column {
-                            TopAppBar(
-                                colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                navigationIcon = {
-                                    if (isTopLevel) {
-                                        IconButton(
-                                            onClick = { coroutineScope.launch { drawerState.open() } },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("drawer_menu_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Menu,
-                                                contentDescription = "Open navigation drawer"
-                                            )
-                                        }
-                                    } else {
-                                        IconButton(
-                                            onClick = { navController.popBackStack() },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("top_back_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = "Navigate back"
-                                            )
-                                        }
-                                    }
-                                },
-                                title = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        if (isTopLevel) {
-                                            PdaEmblem(size = 30.dp)
-                                        }
-                                        Column {
-                                            Text(
-                                                text = screenTitle,
-                                                style = MaterialTheme.typography.titleMedium.copy(
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (isTopLevel) {
-                                                Text(
-                                                    text = if (prefs.masterExternalLockdown) "Lockdown Active" else assistantUiState.activeProviderLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                },
-                                actions = {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            navigationIcon = {
+                                if (isTopLevel) {
                                     IconButton(
-                                        onClick = startNewChatAndOpen,
+                                        onClick = { coroutineScope.launch { drawerState.open() } },
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
-                                            .testTag("topbar_new_chat_button")
+                                            .testTag("drawer_menu_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.AddComment,
-                                            contentDescription = "New Chat"
+                                            imageVector = Icons.Rounded.Menu,
+                                            contentDescription = "Open navigation drawer"
                                         )
                                     }
-                                    if (currentDestination?.hasRoute<PdaRoute.GlobalSearch>() != true) {
-                                        IconButton(
-                                            onClick = { navigateAny(PdaRoute.GlobalSearch) },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("topbar_search_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Search,
-                                                contentDescription = "Global Search"
-                                            )
-                                        }
+                                } else {
+                                    IconButton(
+                                        onClick = { navController.popBackStack() },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("top_back_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Navigate back"
+                                        )
                                     }
-                                    Box {
-                                        IconButton(
-                                            onClick = { showProfileMenu = true },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("topbar_profile_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AccountCircle,
-                                                contentDescription = "Account and settings"
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = showProfileMenu,
-                                            onDismissRequest = { showProfileMenu = false }
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(
-                                                    horizontal = PdaSpacing.md,
-                                                    vertical = PdaSpacing.xs
-                                                )
-                                            ) {
-                                                Text(
-                                                    text = prefs.userName,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = if (prefs.masterExternalLockdown) {
-                                                        "External Lockdown Active"
-                                                    } else {
-                                                        prefs.privacyMode.label
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            HorizontalDivider()
-                                            DropdownMenuItem(
-                                                text = { Text("Edit Home Dashboard") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            },
+                            title = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (isTopLevel) {
+                                        PdaEmblem(size = 28.dp)
+                                    }
+                                    Column {
+                                        Text(
+                                            text = screenTitle,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isTopLevel) {
+                                            Text(
+                                                text = if (prefs.masterExternalLockdown) "Lockdown Active" else assistantUiState.activeProviderLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (prefs.masterExternalLockdown) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
                                                 },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.EditDashboard)
-                                                },
-                                                modifier = Modifier.testTag("profile_menu_edit_dashboard")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Owner Security Center") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.SecurityCenter)
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Settings") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.Settings)
-                                                },
-                                                modifier = Modifier.testTag("profile_menu_settings")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Help & About") },
-                                                leadingIcon = {
-                                                    Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                },
-                                                onClick = {
-                                                    showProfileMenu = false
-                                                    navigateAny(PdaRoute.HelpAbout)
-                                                }
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
                                 }
-                            )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            )
-                        }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = startNewChatAndOpen,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("topbar_new_chat_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddComment,
+                                        contentDescription = "New Chat",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (currentDestination?.hasRoute<PdaRoute.GlobalSearch>() != true) {
+                                    IconButton(
+                                        onClick = { navigateAny(PdaRoute.GlobalSearch) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("topbar_search_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = "Global Search",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Box {
+                                    IconButton(
+                                        onClick = { showProfileMenu = true },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("topbar_profile_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AccountCircle,
+                                            contentDescription = "Account and settings",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showProfileMenu,
+                                        onDismissRequest = { showProfileMenu = false }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(
+                                                horizontal = PdaSpacing.md,
+                                                vertical = PdaSpacing.xs
+                                            )
+                                        ) {
+                                            Text(
+                                                text = prefs.userName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (prefs.masterExternalLockdown) {
+                                                    "External Lockdown Active"
+                                                } else {
+                                                    prefs.privacyMode.label
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text("Edit Home Dashboard") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showProfileMenu = false
+                                                navigateAny(PdaRoute.EditDashboard)
+                                            },
+                                            modifier = Modifier.testTag("profile_menu_edit_dashboard")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Owner Security Center") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showProfileMenu = false
+                                                navigateAny(PdaRoute.SecurityCenter)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Settings") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showProfileMenu = false
+                                                navigateAny(PdaRoute.Settings)
+                                            },
+                                            modifier = Modifier.testTag("profile_menu_settings")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Help & About") },
+                                            leadingIcon = {
+                                                Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showProfileMenu = false
+                                                navigateAny(PdaRoute.HelpAbout)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        )
                     },
                     bottomBar = {
                         if (!useNavRail && isTopLevel) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                tonalElevation = 3.dp
+                                tonalElevation = 0.dp
                             ) {
                                 Column {
                                     HorizontalDivider(
-                                        color = LocalPdaColors.current.glassBorder.copy(alpha = 0.7f)
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                                     )
                                     NavigationBar(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -578,16 +581,16 @@ fun PdaApp(
                                                     Text(
                                                         text = item.label,
                                                         style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                                         ),
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 },
                                                 colors = NavigationBarItemDefaults.colors(
-                                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                                 ),

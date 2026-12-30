@@ -104,49 +104,67 @@ fun PrivacyCenterScreen(
     ) {
         // Posture Summary
         item(key = "privacy_summary") {
-            PdaCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+            Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)) {
+                com.example.ui.components.PdaHeaderSummaryCard(
+                    title = if (prefs.masterExternalLockdown) "External Lockdown" else prefs.privacyMode.label,
+                    subtitle = "Choose how much local context PDA can share with external services.",
+                    icon = Icons.Rounded.Shield,
+                    badgeLabel = if (prefs.masterExternalLockdown) "Locked" else "Active",
+                    badgeContainerColor = if (prefs.masterExternalLockdown) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        LocalPdaColors.current.successContainer
+                    },
+                    badgeContentColor = if (prefs.masterExternalLockdown) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        LocalPdaColors.current.success
+                    }
                 ) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (prefs.masterExternalLockdown) "Posture: External Lockdown" else "Posture: ${prefs.privacyMode.label}",
-                            style = MaterialTheme.typography.titleMedium
+                    state.statusMessage?.let { msg ->
+                        val isLocked = msg.contains("Security Center", ignoreCase = true)
+                        PdaStatusChip(
+                            label = msg,
+                            containerColor = if (isLocked) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            contentColor = if (isLocked) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
                         )
-                        Text(
-                            text = "Scopes $enabledPerms/8 • ${state.memoriesCount} memories • ${state.privacyLogs.size} audit entries",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (isLocked && onNavigate != null) {
+                            PdaSecondaryButton(
+                                label = "Open Security Center",
+                                icon = Icons.Rounded.Security,
+                                onClick = { onNavigate(PdaRoute.SecurityCenter) },
+                                modifier = Modifier.testTag("privacy_open_security_center_button")
+                            )
+                        }
                     }
                 }
-                state.statusMessage?.let { msg ->
-                    val isLocked = msg.contains("Security Center", ignoreCase = true)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    PdaStatusChip(
-                        label = msg,
-                        containerColor = if (isLocked) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                        contentColor = if (isLocked) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
+                ) {
+                    com.example.ui.components.PdaMetricTile(
+                        label = "Scopes",
+                        value = "$enabledPerms/8",
+                        modifier = Modifier.weight(1f)
                     )
-                    if (isLocked && onNavigate != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        PdaSecondaryButton(
-                            label = "Open Security Center",
-                            icon = Icons.Rounded.Security,
-                            onClick = { onNavigate(PdaRoute.SecurityCenter) },
-                            modifier = Modifier.testTag("privacy_open_security_center_button")
-                        )
-                    }
+                    com.example.ui.components.PdaMetricTile(
+                        label = "Memories",
+                        value = state.memoriesCount.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    com.example.ui.components.PdaMetricTile(
+                        label = "Audits",
+                        value = state.privacyLogs.size.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -155,24 +173,29 @@ fun PrivacyCenterScreen(
         item(key = "lockdown_card") {
             PdaCard(
                 containerColor = if (prefs.masterExternalLockdown) {
-                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.36f)
                 } else MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = PdaSpacing.sm)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Text("Master External Lockdown", style = MaterialTheme.typography.titleMedium)
-                        }
+                    com.example.ui.components.PdaIconBadge(
+                        icon = Icons.Rounded.Lock,
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Blocks all external AI, web search, and cloud integrations immediately.",
+                            text = "Master External Lockdown",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Blocks external AI, web search, and cloud integrations immediately.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

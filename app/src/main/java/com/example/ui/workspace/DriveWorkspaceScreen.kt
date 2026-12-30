@@ -139,18 +139,22 @@ fun DriveWorkspaceScreen(
                                 viewModel.selectAccount(acct.accountKey)
                                 viewModel.loadDriveFiles(acct.accountKey, resetPagination = true)
                             },
-                            label = { Text(acct.email, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            label = { Text(acct.email, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 // Breadcrumbs
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.driveBreadcrumbs.forEachIndexed { idx, crumb ->
                         FilterChip(
                             selected = idx == state.driveBreadcrumbs.lastIndex,
                             onClick = { viewModel.navigateDriveBreadcrumb(idx, state.selectedAccountKey) },
-                            label = { Text(crumb.label, maxLines = 1) }
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            label = { Text(crumb.label, maxLines = 1) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         )
                     }
                 }
@@ -161,11 +165,11 @@ fun DriveWorkspaceScreen(
                         onValueChange = viewModel::updateDriveQuery,
                         placeholder = { Text("Search Drive files...") },
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(24.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                         ),
                         modifier = Modifier
                             .weight(1f)

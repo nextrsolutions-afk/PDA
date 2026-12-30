@@ -135,19 +135,12 @@ fun PlannerScreen(
         ) {
             item(key = "planner_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    com.example.ui.components.PdaHeaderSummaryCard(
+                        title = "Calendar & Planner",
+                        subtitle = selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")),
+                        icon = Icons.Rounded.CalendarMonth,
+                        badgeLabel = "${visibleEvents.size} events"
                     ) {
-                        Column {
-                            Text("Planner", style = MaterialTheme.typography.headlineMedium)
-                            Text(
-                                text = selectedDate.format(DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
                             OutlinedButton(
                                 onClick = {
@@ -161,7 +154,7 @@ fun PlannerScreen(
                             ) {
                                 Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Calendar")
+                                Text("Sync Calendar")
                             }
                             Button(
                                 onClick = { showAiPlanDialog = true },

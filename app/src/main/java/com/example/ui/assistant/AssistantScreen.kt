@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -252,24 +253,24 @@ fun AssistantScreen(
             .imePadding()
             .testTag("assistant_screen")
     ) {
-        // Sleek frosted model/session bar + History + Share + Overflow Menu
+        // Minimal tonal model & session bar
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-            tonalElevation = 1.dp
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp
         ) {
             Column {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = PdaSpacing.md, vertical = 6.dp),
+                        .padding(horizontal = PdaSpacing.md, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
@@ -282,21 +283,23 @@ fun AssistantScreen(
                                 }
                             },
                             shape = CircleShape,
+                            border = null,
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                selectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSurface
                             ),
                             label = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     PdaStatusDot(active = !state.preferences.offlineModeEnabled || state.localAiPrimaryActive)
                                     Text(
                                         text = state.activeProviderLabel,
                                         style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 96.dp)
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -306,36 +309,42 @@ fun AssistantScreen(
                                 }
                             },
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
                                 .testTag("assistant_model_chip")
                         )
 
                         FilterChip(
                             selected = state.preferences.offlineModeEnabled,
                             onClick = { viewModel.toggleOfflineMode(!state.preferences.offlineModeEnabled) },
+                            shape = CircleShape,
                             leadingIcon = {
-                                Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(14.dp))
                             },
                             label = {
                                 Text(
-                                    if (state.preferences.offlineModeEnabled) "Offline ON" else "Offline",
-                                    style = MaterialTheme.typography.labelMedium
+                                    if (state.preferences.offlineModeEnabled) "Offline" else "Local",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
                                 )
                             },
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
                                 .testTag("assistant_offline_chip")
                         )
 
                         FilterChip(
                             selected = state.isTemporaryMode,
                             onClick = viewModel::toggleTemporaryMode,
+                            shape = CircleShape,
                             leadingIcon = {
-                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(14.dp))
                             },
-                            label = { Text("Incognito", style = MaterialTheme.typography.labelMedium) },
+                            label = {
+                                Text(
+                                    "Incognito",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            },
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
                                 .testTag("assistant_incognito_chip")
                         )
 
@@ -343,6 +352,7 @@ fun AssistantScreen(
                             FilterChip(
                                 selected = false,
                                 onClick = { showLanguageMenu = true },
+                                shape = CircleShape,
                                 leadingIcon = {
                                     Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(15.dp))
                                 },
@@ -372,18 +382,11 @@ fun AssistantScreen(
                             .minimumInteractiveComponentSize()
                             .testTag("assistant_history_button")
                     ) {
-                        Icon(Icons.Rounded.History, contentDescription = "Conversation history")
-                    }
-
-                    if (state.messages.isNotEmpty()) {
-                        IconButton(
-                            onClick = { showExportSheet = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("assistant_share_button")
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = "Share or export conversation")
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "Conversation history",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Box {
@@ -393,7 +396,11 @@ fun AssistantScreen(
                                 .minimumInteractiveComponentSize()
                                 .testTag("assistant_overflow_button")
                         ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Chat menu")
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Chat menu",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
@@ -445,7 +452,7 @@ fun AssistantScreen(
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             }
         }
 

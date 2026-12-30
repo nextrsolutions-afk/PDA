@@ -570,118 +570,102 @@ internal fun AssistantWelcomeCard(
         )
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, pdaColors.glassBorder),
-            shadowElevation = if (pdaColors.isDark) 6.dp else 2.dp,
-            modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = PdaSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.lg)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_banner),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0x99060C18),
-                                    Color(0xEC09101E)
-                                )
-                            )
-                        )
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(PdaSpacing.lg),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
-                ) {
-                    PdaEmblem(size = 62.dp)
-                    Text(
-                        text = if (isTemporary) "Temporary Private Chat" else "How can PDA help today?",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    Text(
-                        text = if (isTemporary) {
-                            "Incognito session: messages are never saved to history or personal memory."
-                        } else {
-                            "English • اردو • Roman Urdu • Multimodal & Agent Tools"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFB6EDF5)
-                    )
-                }
-            }
+            PdaEmblem(size = 56.dp)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (isTemporary) "Private Session" else "How can I help?",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = if (isTemporary) {
+                    "Incognito mode — not saved to history or memory."
+                } else {
+                    "English • اردو • Roman Urdu • Local & Cloud AI"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
             Text(
-                text = "QUICK STARTERS",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
+                text = "Suggestions",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = PdaSpacing.xxs)
             )
-            starters.forEach { item ->
-                Surface(
-                    onClick = { onPromptSelected(item.prompt) },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                    tonalElevation = 1.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = PdaSpacing.md, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = item.tintColor.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, item.tintColor.copy(alpha = 0.28f)),
-                            modifier = Modifier.size(38.dp)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    starters.forEachIndexed { index, item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPromptSelected(item.prompt) }
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = PdaSpacing.md, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(item.tintColor.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = item.icon,
                                     contentDescription = null,
                                     tint = item.tintColor,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = item.prompt,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(15.dp)
                             )
-                            Text(
-                                text = item.prompt,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        }
+                        if (index < starters.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 64.dp, end = PdaSpacing.md),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                            modifier = Modifier.size(16.dp)
-                        )
                     }
                 }
             }
@@ -772,8 +756,7 @@ internal fun ChatMessageBubble(
                         bottomEnd = 6.dp
                     ),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                    shadowElevation = 2.dp,
+                    tonalElevation = 0.dp,
                     modifier = Modifier.widthIn(max = 520.dp)
                 ) {
                     Text(
@@ -791,24 +774,24 @@ internal fun ChatMessageBubble(
                 IconButton(
                     onClick = onEditUserMessage,
                     modifier = Modifier
-                        .size(36.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("msg_edit_${message.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "Edit and regenerate",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
                 IconButton(
                     onClick = onCopy,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = "Copy prompt",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         modifier = Modifier.size(16.dp)
                     )
                 }

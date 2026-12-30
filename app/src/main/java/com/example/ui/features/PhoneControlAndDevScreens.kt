@@ -926,35 +926,50 @@ fun PermissionsCenterScreen(
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
     ) {
         item(key = "perm_center_header") {
-            PdaCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    PdaSectionHeader(
-                        title = "Android OS & 4-Tier Permissions Center",
-                        subtitle = "Live Android runtime permissions, special OS access, and PDA autonomous execution policies",
+            val runtimeGranted = runtimeRows.count { it.granted }
+            val specialGranted = specialRows.count { it.granted }
+            Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)) {
+                com.example.ui.components.PdaHeaderSummaryCard(
+                    title = "Permissions Center",
+                    subtitle = "Manage Android runtime access, special OS controls, and agent execution policies.",
+                    icon = Icons.Rounded.Security,
+                    badgeLabel = "${runtimeGranted + specialGranted}/${runtimeRows.size + specialRows.size}"
+                ) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdaSecondaryButton(
+                            label = "Recheck",
+                            icon = Icons.Rounded.Refresh,
+                            onClick = { resumeTick++ },
+                            modifier = Modifier.testTag("recheck_os_permissions_button")
+                        )
+                        PdaSecondaryButton(
+                            label = "App Permissions",
+                            onClick = { ScreenAwarenessHelper.openAppSettings(context) },
+                            modifier = Modifier.testTag("open_app_permissions_button")
+                        )
+                        PdaSecondaryButton(
+                            label = "Privacy",
+                            onClick = { onNavigate(PdaRoute.PrivacyCenter) }
+                        )
+                        PdaSecondaryButton(
+                            label = "Phone Services",
+                            onClick = { onNavigate(PdaRoute.PhoneControl) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
+                ) {
+                    com.example.ui.components.PdaMetricTile(
+                        label = "Runtime",
+                        value = "$runtimeGranted/${runtimeRows.size}",
                         modifier = Modifier.weight(1f)
                     )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PdaSecondaryButton(
-                        label = "Recheck Statuses",
-                        icon = Icons.Rounded.Refresh,
-                        onClick = { resumeTick++ },
-                        modifier = Modifier.testTag("recheck_os_permissions_button")
-                    )
-                    PdaSecondaryButton(
-                        label = "App Permissions",
-                        onClick = { ScreenAwarenessHelper.openAppSettings(context) },
-                        modifier = Modifier.testTag("open_app_permissions_button")
-                    )
-                    PdaSecondaryButton(
-                        label = "Privacy Center",
-                        onClick = { onNavigate(PdaRoute.PrivacyCenter) }
-                    )
-                    PdaSecondaryButton(
-                        label = "Phone Services",
-                        onClick = { onNavigate(PdaRoute.PhoneControl) }
+                    com.example.ui.components.PdaMetricTile(
+                        label = "Special Access",
+                        value = "$specialGranted/${specialRows.size}",
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 lastPermissionMessage?.let { msg ->

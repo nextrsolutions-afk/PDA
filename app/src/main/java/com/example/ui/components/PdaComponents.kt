@@ -103,8 +103,8 @@ fun PdaAmbientBackdrop(
 ) {
     val pdaColors = LocalPdaColors.current
     val baseBg = MaterialTheme.colorScheme.background
-    val topGlow = pdaColors.glowPrimary.copy(alpha = if (pdaColors.isDark) 0.11f else 0.08f)
-    val bottomGlow = pdaColors.glowSecondary.copy(alpha = if (pdaColors.isDark) 0.10f else 0.06f)
+    val topGlow = pdaColors.glowPrimary.copy(alpha = if (pdaColors.isDark) 0.045f else 0.035f)
+    val bottomGlow = pdaColors.glowSecondary.copy(alpha = if (pdaColors.isDark) 0.035f else 0.025f)
 
     Box(
         modifier = modifier

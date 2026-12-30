@@ -122,22 +122,47 @@ fun MemoryScreen(
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "memory_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
-                    Text("Personal Memory", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        text = if (state.preferences.memoryEnabled) {
-                            "Stored separately from chat history. Sensitive memories stay excluded unless explicitly permitted in Privacy Center."
+                Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)) {
+                    com.example.ui.components.PdaHeaderSummaryCard(
+                        title = "Personal Memory",
+                        subtitle = if (state.preferences.memoryEnabled) {
+                            "Separate from chat history. Sensitive items stay excluded unless permitted."
                         } else {
-                            "Persistent AI memory is currently disabled in Privacy Center."
+                            "Persistent AI memory is disabled in Privacy Center."
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        icon = Icons.Rounded.Memory,
+                        badgeLabel = "${state.memories.size} saved",
+                        badgeContainerColor = if (state.preferences.memoryEnabled) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        badgeContentColor = if (state.preferences.memoryEnabled) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                     PdaSearchField(query = query, onQueryChange = { query = it }, placeholder = "Search saved memories...")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = selectedCategory == null, onClick = { selectedCategory = null }, label = { Text("All") })
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedCategory == null,
+                            onClick = { selectedCategory = null },
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            label = { Text("All") },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
                         MemoryCategory.entries.forEach { cat ->
-                            FilterChip(selected = selectedCategory == cat, onClick = { selectedCategory = cat }, label = { Text(cat.label) })
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = cat },
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                label = { Text(cat.label) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            )
                         }
                     }
                 }

@@ -114,15 +114,13 @@ fun GoogleAccountsHubScreen(
         contentPadding = PaddingValues(PdaSpacing.md),
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
     ) {
-        // Overview & Quick Navigation Hero
+        // Overview & Quick Navigation Header
         item(key = "ws_hub_header") {
-            PdaHeroBannerCard(
-                bannerDrawableRes = R.drawable.img_workspace_banner_1796478202368,
-                title = "Google Workspace Hub",
-                subtitle = "Independent Gmail & Drive accounts, cloud-first storage, and encrypted Drive backups.",
-                badgeLabel = "${state.accounts.size} Connected",
-                badgeIcon = Icons.Rounded.CloudDone,
-                bannerHeightDp = 114
+            com.example.ui.components.PdaHeaderSummaryCard(
+                title = "Google Workspace",
+                subtitle = "Multiple Gmail & Drive accounts, cloud-first files, and encrypted backups.",
+                icon = Icons.Rounded.CloudDone,
+                badgeLabel = "${state.accounts.size} linked"
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

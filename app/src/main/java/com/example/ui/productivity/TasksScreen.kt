@@ -136,30 +136,70 @@ fun TasksScreen(
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "tasks_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
-                    Text("Tasks", style = MaterialTheme.typography.headlineMedium)
+                val activeCount = state.tasks.count { !it.isCompleted }
+                val dueTodayCount = state.tasks.count {
+                    !it.isCompleted && (it.dueDateEpochDay == null || it.dueDateEpochDay <= todayEpoch)
+                }
+                val doneCount = state.tasks.count { it.isCompleted }
+                Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
+                    ) {
+                        com.example.ui.components.PdaMetricTile(
+                            label = "Open",
+                            value = activeCount.toString(),
+                            icon = Icons.Rounded.RadioButtonUnchecked,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        com.example.ui.components.PdaMetricTile(
+                            label = "Today",
+                            value = dueTodayCount.toString(),
+                            icon = Icons.Rounded.TaskAlt,
+                            accentColor = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        com.example.ui.components.PdaMetricTile(
+                            label = "Done",
+                            value = doneCount.toString(),
+                            icon = Icons.Rounded.CheckCircle,
+                            accentColor = LocalPdaColors.current.success,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     PdaSearchField(
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
                         placeholder = "Search tasks...",
                         testTag = "tasks_search_input"
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         TaskFilter.entries.forEach { filter ->
                             FilterChip(
                                 selected = selectedFilter == filter,
                                 onClick = { selectedFilter = filter },
-                                label = { Text(filter.label) }
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                label = { Text(filter.label) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             )
                         }
                     }
                     if (categories.size > 1) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             categories.forEach { cat ->
                                 FilterChip(
                                     selected = selectedCategory == cat,
                                     onClick = { selectedCategory = cat },
-                                    label = { Text(cat) }
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    label = { Text(cat) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 )
                             }
                         }
