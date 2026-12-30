@@ -107,7 +107,7 @@ enum class AccentPalette(
 
     companion object {
         fun fromId(id: String): AccentPalette =
-            entries.firstOrNull { it.id == id } ?: CYAN_FOCUS
+            entries.firstOrNull { it.id == id } ?: INDIGO_NEURAL
     }
 }
 
