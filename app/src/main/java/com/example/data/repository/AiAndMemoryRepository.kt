@@ -256,6 +256,14 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
             }
             if (!hasGeminiRest) {
                 dao.insertAiProvider(createGeminiRestPreset(isDefault = legacyWasDefault))
+            } else if (legacyWasDefault) {
+                val replacement = existing.firstOrNull {
+                    it.providerType == AiProviderKind.GEMINI_REST.name && it.enabled
+                } ?: existing.firstOrNull { it.providerType == AiProviderKind.GEMINI_REST.name }
+                if (replacement != null) {
+                    dao.clearDefaultAiProvider()
+                    dao.updateAiProvider(replacement.copy(isDefault = true))
+                }
             }
             return@withLock dao.getAiProvidersSync()
         }
