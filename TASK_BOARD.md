@@ -7,7 +7,7 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 | Task ID | Task | Owner | Status | Branch / PR | Scope |
 |---|---|---|---|---|---|
 | DOC-001 | Master blueprint and three-agent workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | `BLUEPRINT.md`, `AGENTS.md`, workflow, task board, prompts |
-| LLM-LOCAL-001 | Local LLM cancellation and shutdown hardening | ChatGPT 1 | REVIEW | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Local LLM manager and regression tests; Android Lint pending on current head |
+| LLM-LOCAL-001 | Local LLM cancellation and shutdown hardening | ChatGPT 1 | REVIEW | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Local LLM manager and regression tests; current-head Unit/Robolectric, Lint, and APK checks passed |
 | SEC-001 | Privacy/permission enforcement audit | ChatGPT 1 | REVIEW | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 | Redact sensitive values and free-text payloads from durable tool audit records; CI/review pending |
 | QA-001 | Android test and lint coverage audit | ChatGPT 2 | OPEN | Not yet claimed | Test/lint audit and one isolated high-value fix |
 | DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | OPEN (queued) | Not started | Evidence-based documentation corrections |
