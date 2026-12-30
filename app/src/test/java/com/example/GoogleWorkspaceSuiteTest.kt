@@ -49,6 +49,9 @@ import com.example.data.repository.BackupRepository
 import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -64,6 +67,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -565,6 +569,62 @@ class GoogleWorkspaceSuiteTest {
             assertTrue(okRelease.isSuccess)
             assertFalse(cached.exists())
             assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId("sub_alice", resFile.id)?.syncStatus)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+
+    @Test
+    fun concurrentDriveCacheDownloadsForSameFile_areSerializedAndRemainValid() = runTest {
+        val payload = ByteArray(128 * 1024) { index -> (index % 251).toByte() }
+        val activeDownloads = AtomicInteger(0)
+        val maximumConcurrentDownloads = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-lock") { exchange ->
+                val active = activeDownloads.incrementAndGet()
+                maximumConcurrentDownloads.updateAndGet { current -> maxOf(current, active) }
+                try {
+                    Thread.sleep(120)
+                    exchange.sendResponseHeaders(200, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                } finally {
+                    activeDownloads.decrementAndGet()
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-lock-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-lock",
+                name = "concurrent.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_concurrent_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val results = listOf(
+                async(Dispatchers.IO) { driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base) },
+                async(Dispatchers.IO) { driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base) }
+            ).awaitAll()
+
+            assertTrue(results.all { it.isSuccess })
+            assertEquals(1, maximumConcurrentDownloads.get())
+            assertTrue(results.all { it.getOrThrow().isFile })
+            assertArrayEquals(payload, results.last().getOrThrow().readBytes())
+            assertEquals(1, cacheDir.listFiles()?.size ?: 0)
         } finally {
             server.stop(0)
         }
