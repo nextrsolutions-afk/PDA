@@ -1,6 +1,6 @@
 # PDA — Personal Digital Assistant
 
-**PDA** is a native Android personal management, privacy-first automation, offline-capable command assistant, and provider-independent AI application built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Room** (non-destructive v1→v2→v3 migrations), **DataStore**, **WorkManager**, **AlarmManager**, **Android Keystore**, and **Firebase AI Logic**.
+**PDA** is a native Android personal management, privacy-first automation, offline-capable command assistant, and provider-independent AI application built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Room** (non-destructive v1→v2→v3 migrations), **DataStore**, **WorkManager**, **AlarmManager**, **Android Keystore**, and **Google AI Studio Gemini REST**.
 
 - **App Name:** PDA (Personal Digital Assistant)
 - **Application ID:** `com.nextr.pda`
@@ -31,7 +31,7 @@
 ## AI, Privacy & Security Architecture
 
 1. **Multi-Provider AI & Keystore Protection:**
-   - Default built-in AI uses **Firebase AI Logic** (`Firebase.ai`) + **Firebase App Check** (no embedded Gemini API key).
+   - Default Gemini integration uses **Google AI Studio Gemini REST** (`generativelanguage.googleapis.com/v1beta` with `x-goog-api-key`) encrypted on-device in Android Keystore (no embedded Gemini API key).
    - Optional external provider keys, OAuth access/refresh tokens, and connector secrets are encrypted using **Android Keystore AES-256-GCM** (`KeystoreCryptoManager`) and excluded from plaintext UI and JSON backups.
 2. **Privacy Enforcement (`AiRouter`, `ExternalConnectorService`, `AgentToolRegistry`):**
    - When **Local Private Mode**, **Dedicated Offline Mode**, or **Master External Lockdown** is active, external AI calls, web searches, and external connectors are blocked at the service/router layer and recorded in the Privacy Access Log.
