@@ -706,4 +706,31 @@ class LocalLlmAndGeminiRepairTest {
             manager.shutdown()
         }
     }
+
+    @Test
+    fun legacyFirebaseAiRows_areDisabledAndReplacedWithGeminiRestPreset() = runTest {
+        val legacyId = aiRepo.saveAiProvider(
+            AiProviderConfigEntity(
+                name = "Legacy Firebase Gemini",
+                providerType = AiProviderKind.FIREBASE_GEMINI.name,
+                baseUrl = "https://firebase.google.com",
+                authMethod = AiAuthMethod.FIREBASE_APP_CHECK.name,
+                requestFormat = AiRequestFormat.FIREBASE_AI_LOGIC.name,
+                enabled = true,
+                isDefault = true
+            )
+        )
+
+        val providers = aiRepo.ensureDefaultAiProvider()
+        val legacy = providers.first { it.id == legacyId }
+        val replacement = providers.first { it.providerType == AiProviderKind.GEMINI_REST.name }
+
+        assertFalse(legacy.enabled)
+        assertFalse(legacy.isDefault)
+        assertTrue(replacement.isDefault)
+        assertFalse(replacement.enabled)
+        assertEquals("gemini-4-hydrogen", replacement.modelName)
+        assertEquals("x-goog-api-key", replacement.authHeaderName)
+    }
+
 }
