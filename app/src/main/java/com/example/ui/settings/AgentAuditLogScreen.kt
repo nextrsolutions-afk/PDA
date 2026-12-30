@@ -37,7 +37,7 @@ fun AgentAuditLogScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(PdaSpacing.md),
+        contentPadding = PaddingValues(PdaSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "audit_header") {
