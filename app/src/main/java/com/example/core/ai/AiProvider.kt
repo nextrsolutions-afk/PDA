@@ -14,7 +14,6 @@ import com.example.data.preferences.UserPreferences
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -653,7 +652,10 @@ class AiRouter(
         }
         val apiKey = if (config.apiKeySlot.isNotBlank()) keystoreCrypto.readSecret(config.apiKeySlot) else null
         val adapter = adapterFor(config.providerType)
-        val result = adapter.testConnection(config, apiKey)
+        val rawResult = adapter.testConnection(config, apiKey)
+        val result = rawResult.copy(
+            message = sanitizeDiagnosticMessage(rawResult.message, apiKey)
+        )
         aiMemoryRepo.logPrivacyAccess(
             category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
             actor = "${config.name} (${config.modelName})",
@@ -766,70 +768,60 @@ class AiRouter(
             }
             val modelLabel = effectiveModelOverride ?: provider.modelName
 
-            val maxAttempts = if (isLocal || index < chain.lastIndex) 1 else MAX_BOUNDED_ATTEMPTS
-            var attempt = 0
-            while (attempt < maxAttempts) {
-                attempt++
-                val startMs = System.currentTimeMillis()
-                var emittedAnyToken = false
-                try {
-                    val reply = adapter.streamChat(
-                        config = provider,
-                        apiKey = apiKey,
-                        history = effectiveHistory,
-                        userMessage = effectiveUserMsg,
-                        systemInstructionText = effectiveSystem,
-                        attachments = attachments,
-                        modelOverride = effectiveModelOverride,
-                        onPartialText = { partial ->
-                            if (partial.isNotEmpty()) emittedAnyToken = true
-                            onPartialText(partial)
-                        }
-                    )
-                    val latency = System.currentTimeMillis() - startMs
-                    if (reply.isBlank()) {
-                        throw IllegalStateException("${provider.name} returned an empty response.")
-                    }
-                    aiMemoryRepo.incrementProviderUsage(provider)
-                    aiMemoryRepo.recordProviderSuccess(provider.id, latency)
-                    aiMemoryRepo.logPrivacyAccess(
-                        category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
-                        actor = "${provider.name} ($modelLabel)",
-                        detail = "${taskKind.label} • type=${provider.providerType} • model=$modelLabel" +
-                            " • ${effectiveUserMsg.length} chars + ${attachments.size} attachment(s)" +
-                            (if (index > 0) " [Fallback]" else "") +
-                            if (prefs.privacyCategories.redactPiiInPrompts) " (PII redacted)" else "",
-                        allowed = true
-                    )
-                    val label = buildString {
-                        append(provider.name)
-                        if (modelLabel.isNotBlank()) append(" ($modelLabel)")
-                        if (index > 0) append(" [Fallback]")
-                    }
-                    return reply to label
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val latency = System.currentTimeMillis() - startMs
-                    val safeErr = sanitizeDiagnosticMessage(e.message ?: "failed", apiKey)
-                    lastError = if (safeErr != e.message) IllegalStateException(safeErr, e) else e
-                    aiMemoryRepo.recordProviderFailure(provider.id, latency, safeErr)
-                    Log.w(
-                        TAG,
-                        "Provider '${provider.name}' [${provider.providerType}] model='$modelLabel' failed (chain=$index, attempt=$attempt): $safeErr"
-                    )
-                    aiMemoryRepo.logPrivacyAccess(
-                        category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
-                        actor = "${provider.name} ($modelLabel)",
-                        detail = "${taskKind.label} [${provider.providerType}] error: ${safeErr.take(100)}",
-                        allowed = true
-                    )
-                    if (!emittedAnyToken && attempt < maxAttempts && isRetryableTransportError(e)) {
-                        delay(retryDelayMs(e))
-                        continue
-                    }
-                    break
+            val startMs = System.currentTimeMillis()
+            try {
+                val reply = adapter.streamChat(
+                    config = provider,
+                    apiKey = apiKey,
+                    history = effectiveHistory,
+                    userMessage = effectiveUserMsg,
+                    systemInstructionText = effectiveSystem,
+                    attachments = attachments,
+                    modelOverride = effectiveModelOverride,
+                    onPartialText = onPartialText
+                )
+                val latency = System.currentTimeMillis() - startMs
+                if (reply.isBlank()) {
+                    throw IllegalStateException("${provider.name} returned an empty response.")
                 }
+                aiMemoryRepo.incrementProviderUsage(provider)
+                aiMemoryRepo.recordProviderSuccess(provider.id, latency)
+                aiMemoryRepo.logPrivacyAccess(
+                    category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
+                    actor = "${provider.name} ($modelLabel)",
+                    detail = "${taskKind.label} • type=${provider.providerType} • model=$modelLabel" +
+                        " • ${effectiveUserMsg.length} chars + ${attachments.size} attachment(s)" +
+                        (if (index > 0) " [Fallback]" else "") +
+                        if (prefs.privacyCategories.redactPiiInPrompts) " (PII redacted)" else "",
+                    allowed = true
+                )
+                val label = buildString {
+                    append(provider.name)
+                    if (modelLabel.isNotBlank()) append(" ($modelLabel)")
+                    if (index > 0) append(" [Fallback]")
+                }
+                return reply to label
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val latency = System.currentTimeMillis() - startMs
+                val safeErr = sanitizeDiagnosticMessage(e.message ?: "failed", apiKey)
+                lastError = when {
+                    e is ProviderHttpException && safeErr != e.message -> ProviderHttpException(e.statusCode, safeErr)
+                    safeErr != e.message -> IllegalStateException(safeErr)
+                    else -> e
+                }
+                aiMemoryRepo.recordProviderFailure(provider.id, latency, safeErr)
+                Log.w(
+                    TAG,
+                    "Provider '${provider.name}' [${provider.providerType}] model='$modelLabel' failed (chain=$index): $safeErr"
+                )
+                aiMemoryRepo.logPrivacyAccess(
+                    category = if (isLocal) "LOCAL_AI" else "EXTERNAL_AI",
+                    actor = "${provider.name} ($modelLabel)",
+                    detail = "${taskKind.label} [${provider.providerType}] error: ${safeErr.take(100)}",
+                    allowed = true
+                )
             }
         }
         throw lastError ?: IllegalStateException("All configured AI providers failed.")
@@ -916,7 +908,11 @@ class AiRouter(
             } catch (e: Exception) {
                 val latency = System.currentTimeMillis() - startMs
                 val safeErr = sanitizeDiagnosticMessage(e.message ?: "failed", apiKey)
-                lastError = if (safeErr != e.message) IllegalStateException(safeErr, e) else e
+                lastError = when {
+                    e is ProviderHttpException && safeErr != e.message -> ProviderHttpException(e.statusCode, safeErr)
+                    safeErr != e.message -> IllegalStateException(safeErr)
+                    else -> e
+                }
                 aiMemoryRepo.recordProviderFailure(provider.id, latency, safeErr)
                 Log.w(TAG, "Weekly plan provider '${provider.name}' failed (attempt $index): $safeErr")
                 aiMemoryRepo.logPrivacyAccess(
@@ -928,26 +924,6 @@ class AiRouter(
             }
         }
         throw lastError ?: IllegalStateException("All configured AI providers failed.")
-    }
-
-    private fun isRetryableTransportError(error: Exception): Boolean {
-        val msg = error.message.orEmpty().lowercase()
-        return error is java.net.SocketTimeoutException ||
-            "http 429" in msg ||
-            "http 502" in msg ||
-            "http 503" in msg ||
-            "http 504" in msg ||
-            "timeout" in msg
-    }
-
-    private fun retryDelayMs(error: Exception): Long {
-        val match = RETRY_AFTER_REGEX.find(error.message.orEmpty())
-        val seconds = match?.groupValues?.getOrNull(1)?.toLongOrNull()
-        return if (seconds != null && seconds > 0L) {
-            (seconds * 1000L).coerceIn(RETRY_BACKOFF_MS, MAX_RETRY_BACKOFF_MS)
-        } else {
-            RETRY_BACKOFF_MS
-        }
     }
 
     private suspend fun enforcePrivacyGate(
@@ -974,10 +950,6 @@ class AiRouter(
 
     companion object {
         private const val TAG = "AiRouter"
-        private const val MAX_BOUNDED_ATTEMPTS = 2
-        private const val RETRY_BACKOFF_MS = 400L
-        private const val MAX_RETRY_BACKOFF_MS = 2_500L
-        private val RETRY_AFTER_REGEX = Regex("retry after\\s+(\\d+)s", RegexOption.IGNORE_CASE)
         const val LOCAL_FALLBACK_SYNTHETIC_ID = -9999L
     }
 }

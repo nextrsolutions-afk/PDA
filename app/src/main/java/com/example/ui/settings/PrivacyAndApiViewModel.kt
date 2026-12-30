@@ -221,7 +221,14 @@ class PrivacyAndApiViewModel(
                     baseUrl = cleanBase,
                     endpointPath = normalizedEndpointPath,
                     authMethod = authMethod.name,
-                    authHeaderName = authHeaderName.trim().ifBlank { "Authorization" },
+                    authHeaderName = authHeaderName.trim().ifBlank {
+                        when (kind) {
+                            AiProviderKind.GEMINI_REST -> "x-goog-api-key"
+                            AiProviderKind.ANTHROPIC_CLAUDE -> "x-api-key"
+                            AiProviderKind.LOCAL_LLM -> ""
+                            else -> "Authorization"
+                        }
+                    },
                     modelName = modelName.trim(),
                     requestFormat = format,
                     customHeadersJson = customHeadersJson.trim().ifBlank { "{}" },

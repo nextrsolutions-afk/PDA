@@ -6,10 +6,11 @@ import com.example.data.local.entity.AiAuthMethod
 import com.example.data.local.entity.AiProviderConfigEntity
 import com.example.data.local.entity.AiProviderKind
 import com.example.data.local.entity.ChatMessageEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,13 +25,18 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
 enum class AiTaskKind(val label: String) {
@@ -475,10 +481,11 @@ class GeminiRestAdapter(
             })
         }
 
-        val client = baseClient.newBuilder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(config.timeoutSeconds.coerceIn(5, 180).toLong(), TimeUnit.SECONDS)
-            .build()
+        val client = buildScopedHttpClient(
+            baseClient = baseClient,
+            timeoutSeconds = config.timeoutSeconds,
+            isStreaming = true
+        )
 
         val reqBuilder = Request.Builder()
             .url(finalUrl)
@@ -488,17 +495,13 @@ class GeminiRestAdapter(
         val callContext = currentCoroutineContext()
         executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
-                val errBody = resp.body?.string().orEmpty().take(240)
-                val statusHint = when (resp.code) {
-                    401 -> " — check that your Gemini API key is valid"
-                    403 -> " — verify API key permissions/restrictions in Google AI Studio"
-                    429 -> resp.header("Retry-After")?.trim()?.takeIf { it.isNotBlank() }?.let { " (retry after ${it}s)" }
-                        ?: " — quota or rate limit reached"
-                    else -> ""
-                }
-                val safeMsg = sanitizeDiagnosticMessage(
-                    extractStructuredHttpError(resp.code, resp.message, errBody, "Gemini REST") + statusHint,
-                    apiKey
+                val errBody = readCappedBody(resp.body, MAX_ERROR_BODY_BYTES)
+                val safeMsg = buildGeminiHttpErrorMessage(
+                    code = resp.code,
+                    httpMessage = resp.message,
+                    rawBody = errBody,
+                    retryAfterHeader = resp.header("Retry-After"),
+                    apiKey = apiKey
                 )
                 throw ProviderHttpException(resp.code, safeMsg)
             }
@@ -507,50 +510,124 @@ class GeminiRestAdapter(
 
             if ("text/event-stream" in contentType) {
                 val acc = StringBuilder()
+                val eventDataBuffer = StringBuilder()
+                var lastEmittedDisplay = ""
                 var lastBlockDiagnostic: String? = null
+                var malformedChunkCount = 0
+
+                fun processSsePayload(data: String) {
+                    val trimmedData = data.trim()
+                    if (trimmedData.isEmpty() || trimmedData == "[DONE]") return
+                    val parsed = runCatching { json.parseToJsonElement(trimmedData) }.getOrNull()
+                    val obj = parsed as? JsonObject
+                    if (obj == null) {
+                        malformedChunkCount++
+                        return
+                    }
+                    extractGeminiErrorMessage(obj)?.let { err ->
+                        val safeErr = sanitizeDiagnosticMessage(err, apiKey)
+                        throw IllegalStateException("Gemini REST error: $safeErr")
+                    }
+                    extractGeminiBlockReason(obj, apiKey)?.let { lastBlockDiagnostic = it }
+                    val chunkText = extractGeminiCandidateText(obj)
+                    if (chunkText.isNotEmpty()) {
+                        acc.append(chunkText)
+                        val display = AssistantReplyParser.stripToolTagForDisplay(acc.toString())
+                        if (display != lastEmittedDisplay) {
+                            lastEmittedDisplay = display
+                            onPartialText(display)
+                        }
+                    }
+                }
+
                 body.charStream().buffered().useLines { lines ->
                     for (line in lines) {
                         callContext.ensureActive()
-                        val trimmed = line.trim()
-                        if (!trimmed.startsWith("data:")) continue
-                        val data = trimmed.removePrefix("data:").trim()
-                        if (data == "[DONE]" || data.isEmpty()) continue
-                        val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull()
-                            ?: continue
-                        extractGeminiErrorMessage(obj)?.let { err ->
-                            throw IllegalStateException("Gemini REST error: $err")
+                        if (line.isBlank()) {
+                            if (eventDataBuffer.isNotEmpty()) {
+                                processSsePayload(eventDataBuffer.toString())
+                                eventDataBuffer.setLength(0)
+                            }
+                            continue
                         }
-                        extractGeminiBlockReason(obj)?.let { lastBlockDiagnostic = it }
-                        val chunkText = extractGeminiCandidateText(obj)
-                        if (chunkText.isNotEmpty()) {
-                            acc.append(chunkText)
-                            onPartialText(AssistantReplyParser.stripToolTagForDisplay(acc.toString()))
+                        val trimmed = line.trim()
+                        if (trimmed.startsWith(":")) continue
+                        if (!trimmed.startsWith("data:")) continue
+                        val dataPart = trimmed.removePrefix("data:").trim()
+                        if (dataPart == "[DONE]") {
+                            if (eventDataBuffer.isNotEmpty()) {
+                                processSsePayload(eventDataBuffer.toString())
+                                eventDataBuffer.setLength(0)
+                            }
+                            break
+                        }
+                        if (dataPart.isEmpty()) continue
+                        if (eventDataBuffer.isEmpty() && isCompleteJsonObject(dataPart)) {
+                            // Handle single-line back-to-back `data: {...}` streams with no blank separator
+                            processSsePayload(dataPart)
+                        } else {
+                            if (eventDataBuffer.isNotEmpty()) eventDataBuffer.append('\n')
+                            eventDataBuffer.append(dataPart)
                         }
                     }
                 }
+                if (eventDataBuffer.isNotEmpty()) {
+                    processSsePayload(eventDataBuffer.toString())
+                    eventDataBuffer.setLength(0)
+                }
                 val resultText = acc.toString()
-                if (resultText.isBlank() && lastBlockDiagnostic != null) {
-                    throw IllegalStateException("Gemini REST blocked response: $lastBlockDiagnostic")
+                if (resultText.isBlank()) {
+                    if (lastBlockDiagnostic != null) {
+                        throw IllegalStateException("Gemini REST blocked response: $lastBlockDiagnostic")
+                    }
+                    if (malformedChunkCount > 0) {
+                        throw IllegalStateException("Gemini REST stream returned malformed JSON chunk(s) with no readable text.")
+                    }
                 }
                 return@executeCancellable resultText
             } else {
-                val raw = body.string()
-                val parsedObj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
-                if (parsedObj != null) {
-                    extractGeminiErrorMessage(parsedObj)?.let { err ->
-                        throw IllegalStateException("Gemini REST error: $err")
-                    }
-                }
+                val raw = readCappedBody(body, MAX_NON_STREAM_BODY_BYTES)
+                val parsedElement = runCatching { json.parseToJsonElement(raw) }.getOrNull()
+                val parsedObj = parsedElement as? JsonObject
+                val parsedArr = parsedElement as? JsonArray
+
                 val customPath = config.responseJsonPath
                     .takeIf { it.isNotBlank() && it != "choices[0].message.content" && it != "candidates[0].content.parts[0].text" }
-                val text = if (customPath != null) {
-                    JsonPathExtractor.extract(raw, customPath).orEmpty()
+
+                val text: String
+                var arrayBlockDiagnostic: String? = null
+                if (parsedArr != null) {
+                    val acc = StringBuilder()
+                    parsedArr.forEach { el ->
+                        val itemObj = el as? JsonObject ?: return@forEach
+                        extractGeminiErrorMessage(itemObj)?.let { err ->
+                            val safeErr = sanitizeDiagnosticMessage(err, apiKey)
+                            throw IllegalStateException("Gemini REST error: $safeErr")
+                        }
+                        extractGeminiBlockReason(itemObj, apiKey)?.let { arrayBlockDiagnostic = it }
+                        acc.append(extractGeminiCandidateText(itemObj))
+                    }
+                    text = acc.toString()
                 } else {
-                    parsedObj?.let { extractGeminiCandidateText(it) }
-                        ?: JsonPathExtractor.extract(raw, "candidates[0].content.parts[0].text").orEmpty()
+                    if (parsedObj != null) {
+                        extractGeminiErrorMessage(parsedObj)?.let { err ->
+                            val safeErr = sanitizeDiagnosticMessage(err, apiKey)
+                            throw IllegalStateException("Gemini REST error: $safeErr")
+                        }
+                    } else if (raw.isNotBlank()) {
+                        throw IllegalStateException("Gemini REST returned a malformed non-JSON response.")
+                    }
+                    text = if (customPath != null) {
+                        JsonPathExtractor.extract(raw, customPath).orEmpty()
+                    } else {
+                        parsedObj?.let { extractGeminiCandidateText(it) }
+                            ?: JsonPathExtractor.extract(raw, "candidates[0].content.parts[0].text").orEmpty()
+                    }
                 }
-                if (text.isBlank() && parsedObj != null) {
-                    extractGeminiBlockReason(parsedObj)?.let { blockReason ->
+
+                if (text.isBlank()) {
+                    val blockReason = arrayBlockDiagnostic ?: parsedObj?.let { extractGeminiBlockReason(it, apiKey) }
+                    if (blockReason != null) {
                         throw IllegalStateException("Gemini REST blocked response: $blockReason")
                     }
                 }
@@ -562,32 +639,49 @@ class GeminiRestAdapter(
         }
     }
 
-    private fun extractGeminiErrorMessage(obj: JsonObject): String? {
-        val errObj = obj["error"]?.jsonObject ?: return null
-        return errObj["message"]?.jsonPrimitive?.contentOrNull ?: errObj.toString()
+    private fun isCompleteJsonObject(raw: String): Boolean {
+        if (!raw.startsWith('{') || !raw.endsWith('}')) return false
+        return runCatching { json.parseToJsonElement(raw) is JsonObject }.getOrDefault(false)
     }
 
-    private fun extractGeminiBlockReason(obj: JsonObject): String? {
-        val promptBlock = obj["promptFeedback"]?.jsonObject
-            ?.get("blockReason")?.jsonPrimitive?.contentOrNull
-        if (!promptBlock.isNullOrBlank()) return "prompt blocked ($promptBlock)"
+    private fun extractGeminiErrorMessage(obj: JsonObject): String? {
+        val errEl = obj["error"] ?: return null
+        return when (errEl) {
+            is JsonObject -> (errEl["message"] as? JsonPrimitive)?.contentOrNull ?: errEl.toString()
+            is JsonPrimitive -> errEl.contentOrNull ?: errEl.toString()
+            else -> errEl.toString()
+        }
+    }
 
-        val finishReason = obj["candidates"]?.jsonArray
-            ?.firstOrNull()?.jsonObject
-            ?.get("finishReason")?.jsonPrimitive?.contentOrNull
+    private fun extractGeminiBlockReason(obj: JsonObject, apiKey: String?): String? {
+        val feedback = obj["promptFeedback"] as? JsonObject
+        val promptBlock = (feedback?.get("blockReason") as? JsonPrimitive)?.contentOrNull
+        if (!promptBlock.isNullOrBlank()) {
+            val detail = (feedback.get("blockReasonMessage") as? JsonPrimitive)?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ": ${sanitizeDiagnosticMessage(it, apiKey).take(120)}" }
+                .orEmpty()
+            return "prompt blocked ($promptBlock$detail)"
+        }
+
+        val candidates = obj["candidates"] as? JsonArray
+        val firstCandidate = candidates?.firstOrNull() as? JsonObject
+        val finishReason = (firstCandidate?.get("finishReason") as? JsonPrimitive)?.contentOrNull
         if (finishReason in BLOCKED_FINISH_REASONS) return "finishReason=$finishReason"
         return null
     }
 
     private fun extractGeminiCandidateText(obj: JsonObject): String {
-        val parts = obj["candidates"]?.jsonArray
-            ?.firstOrNull()?.jsonObject
-            ?.get("content")?.jsonObject
-            ?.get("parts")?.jsonArray
-            ?: return ""
+        val candidates = obj["candidates"] as? JsonArray ?: return ""
+        val firstCandidate = candidates.firstOrNull() as? JsonObject ?: return ""
+        val content = firstCandidate["content"] as? JsonObject ?: return ""
+        val parts = content["parts"] as? JsonArray ?: return ""
         return buildString {
             parts.forEach { part ->
-                val text = part.jsonObject["text"]?.jsonPrimitive?.contentOrNull
+                val partObj = part as? JsonObject ?: return@forEach
+                val isThought = (partObj["thought"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull() == true
+                if (isThought) return@forEach
+                val text = (partObj["text"] as? JsonPrimitive)?.contentOrNull
                 if (!text.isNullOrEmpty()) append(text)
             }
         }
@@ -643,8 +737,15 @@ class GeminiRestAdapter(
         var pageToken: String? = null
         val seenTokens = mutableSetOf<String>()
         var pageCount = 0
+        val callContext = currentCoroutineContext()
+        val discoveryClient = buildScopedHttpClient(
+            baseClient = baseClient,
+            timeoutSeconds = config.timeoutSeconds,
+            isStreaming = false
+        )
 
         while (pageCount < 20) {
+            callContext.ensureActive()
             pageCount++
             var pagedUrl = appendQueryParam("$validatedBase/models", "pageSize", "1000")
             if (!pageToken.isNullOrBlank()) {
@@ -655,32 +756,33 @@ class GeminiRestAdapter(
             applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
 
             var nextToken: String? = null
-            val discoveryClient = baseClient.newBuilder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(config.timeoutSeconds.coerceIn(5, 180).toLong(), TimeUnit.SECONDS)
-                .build()
             executeCancellable(discoveryClient.newCall(reqBuilder.build())) { resp ->
-                val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    val safeMsg = sanitizeDiagnosticMessage(
-                        extractStructuredHttpError(resp.code, resp.message, raw, "Gemini REST"),
-                        apiKey
+                    val rawErr = readCappedBody(resp.body, MAX_ERROR_BODY_BYTES)
+                    val safeMsg = buildGeminiHttpErrorMessage(
+                        code = resp.code,
+                        httpMessage = resp.message,
+                        rawBody = rawErr,
+                        retryAfterHeader = resp.header("Retry-After"),
+                        apiKey = apiKey
                     )
                     throw ProviderHttpException(resp.code, safeMsg)
                 }
-                val root = json.parseToJsonElement(raw).jsonObject
-                val arr = root["models"]?.jsonArray ?: JsonArray(emptyList())
+                val raw = readCappedBody(resp.body, MAX_MODEL_DISCOVERY_BODY_BYTES)
+                val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                    ?: throw IllegalStateException("Gemini REST model discovery returned an unexpected non-JSON response.")
+                val arr = root["models"] as? JsonArray ?: JsonArray(emptyList())
                 arr.forEach { el ->
-                    val obj = el.jsonObject
-                    val rawName = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val obj = el as? JsonObject ?: return@forEach
+                    val rawName = (obj["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
                     val id = rawName.removePrefix("models/")
                     if (id.isNotEmpty() && id !in collected) {
-                        val displayName = obj["displayName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { id }
-                        val methods = obj["supportedGenerationMethods"]?.jsonArray
-                            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                        val displayName = (obj["displayName"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty().ifBlank { id }
+                        val methods = (obj["supportedGenerationMethods"] as? JsonArray)
+                            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                             .orEmpty()
-                        val inputLimit = obj["inputTokenLimit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
-                        val outputLimit = obj["outputTokenLimit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                        val inputLimit = (obj["inputTokenLimit"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                        val outputLimit = (obj["outputTokenLimit"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
                         collected[id] = classifyGeminiRestModel(
                             id = id,
                             displayName = displayName,
@@ -690,7 +792,7 @@ class GeminiRestAdapter(
                         )
                     }
                 }
-                val token = root["nextPageToken"]?.jsonPrimitive?.contentOrNull?.trim()
+                val token = (root["nextPageToken"] as? JsonPrimitive)?.contentOrNull?.trim()
                 if (!token.isNullOrBlank() && seenTokens.add(token)) {
                     nextToken = token
                 }
@@ -706,17 +808,50 @@ class GeminiRestAdapter(
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
         const val FAST_LITE_GEMINI_MODEL = "gemini-3.5-flash-lite"
+        private const val MAX_ERROR_BODY_BYTES = 8_192L
+        private const val MAX_MODEL_DISCOVERY_BODY_BYTES = 2_097_152L
+        private const val MAX_NON_STREAM_BODY_BYTES = 4_194_304L
+        private val VALID_MODEL_ID_REGEX = Regex("^[A-Za-z0-9._-]+$")
         private val STALE_MODEL_PATH_REGEX = Regex("(?i)(/?models/)([^/:?]+)((?::[^/?]+)?(?:\\?.*)?)")
         private val BLOCKED_FINISH_REASONS = setOf(
             "SAFETY",
             "RECITATION",
             "BLOCKLIST",
             "PROHIBITED_CONTENT",
-            "SPII"
+            "SPII",
+            "IMAGE_SAFETY",
+            "MALFORMED_FUNCTION_CALL"
         )
 
+        private fun buildGeminiHttpErrorMessage(
+            code: Int,
+            httpMessage: String,
+            rawBody: String,
+            retryAfterHeader: String?,
+            apiKey: String?
+        ): String {
+            val statusHint = when (code) {
+                400 -> " — check the model ID, request parameters, or API key format"
+                401 -> " — check that your Gemini API key is valid"
+                403 -> " — verify API key permissions/restrictions in Google AI Studio"
+                404 -> " — model not found or deprecated; run Discover Models in API Settings"
+                429 -> retryAfterHeader?.trim()?.takeIf { it.isNotBlank() }?.let { " (retry after ${it}s)" }
+                    ?: " — quota or rate limit reached"
+                in 500..599 -> " — Gemini service temporarily unavailable; try again shortly"
+                else -> ""
+            }
+            return sanitizeDiagnosticMessage(
+                extractStructuredHttpError(code, httpMessage, rawBody, "Gemini REST") + statusHint,
+                apiKey
+            )
+        }
+
         fun resolveGeminiEndpointPath(configuredPath: String, selectedModel: String): String {
-            val cleanModel = selectedModel.trim().removePrefix("models/").ifBlank { DEFAULT_GEMINI_MODEL }
+            val rawModel = selectedModel.trim().removePrefix("models/")
+            val cleanModel = rawModel.ifBlank { DEFAULT_GEMINI_MODEL }
+            if (!VALID_MODEL_ID_REGEX.matches(cleanModel)) {
+                throw IllegalArgumentException("Invalid Gemini model ID. Use letters, numbers, dots, underscores, or hyphens only.")
+            }
             val trimmed = configuredPath.trim()
             val match = if (trimmed.isNotBlank() && "{{model}}" !in trimmed) {
                 STALE_MODEL_PATH_REGEX.find(trimmed)
@@ -759,6 +894,8 @@ internal fun sanitizeDiagnosticMessage(message: String, secret: String?): String
     var clean = message
         .replace(Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
         .replace(Regex("(Bearer\\s+)[^\\s,;]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+        .replace(Regex("(x-(?:goog-)?api-key[\"']?\\s*[:=]\\s*[\"']?)[^\\s,;\"']+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+        .replace(Regex("\\bAIza[0-9A-Za-z_\\-]{16,}\\b"), "[REDACTED]")
     val trimmedSecret = secret?.trim().orEmpty()
     if (trimmedSecret.length >= 4) {
         clean = clean.replace(trimmedSecret, "[REDACTED]")
@@ -768,6 +905,32 @@ internal fun sanitizeDiagnosticMessage(message: String, secret: String?): String
         }
     }
     return clean
+}
+
+internal fun buildScopedHttpClient(
+    baseClient: OkHttpClient,
+    timeoutSeconds: Int,
+    isStreaming: Boolean
+): OkHttpClient {
+    val timeout = timeoutSeconds.coerceIn(5, 180).toLong()
+    val connect = minOf(15L, timeout)
+    val write = minOf(30L, timeout)
+    val call = if (isStreaming) (timeout * 3L).coerceAtMost(360L) else (timeout + 5L).coerceAtMost(120L)
+    return baseClient.newBuilder()
+        .connectTimeout(connect, TimeUnit.SECONDS)
+        .readTimeout(timeout, TimeUnit.SECONDS)
+        .writeTimeout(write, TimeUnit.SECONDS)
+        .callTimeout(call, TimeUnit.SECONDS)
+        .build()
+}
+
+internal fun readCappedBody(body: ResponseBody?, maxBytes: Long): String {
+    if (body == null) return ""
+    val source = body.source()
+    source.request(maxBytes)
+    val buffer = source.buffer
+    val bytesToRead = minOf(buffer.size, maxBytes)
+    return buffer.snapshot(bytesToRead.toInt()).utf8()
 }
 
 class CustomRestAdapter(
@@ -1271,15 +1434,20 @@ internal fun applyAuthAndHeaders(
 ) {
     val auth = runCatching { AiAuthMethod.valueOf(config.authMethod) }.getOrDefault(AiAuthMethod.NONE)
     val key = apiKey?.trim().orEmpty()
+    if (key.any { it == '\r' || it == '\n' || it == '\u0000' }) {
+        throw IllegalStateException("API key for '${config.name}' contains invalid control characters.")
+    }
     when (auth) {
         AiAuthMethod.BEARER_TOKEN -> {
             if (key.isEmpty()) throw IllegalStateException("Bearer API key is required for '${config.name}'.")
-            val headerName = config.authHeaderName.ifBlank { "Authorization" }
+            val headerName = config.authHeaderName.trim().ifBlank { "Authorization" }
+            validateHeaderSafe(headerName, "Auth header name")
             builder.header(headerName, "Bearer $key")
         }
         AiAuthMethod.API_KEY_HEADER -> {
-            if (key.isEmpty()) throw IllegalStateException("API key header is required for '${config.name}'.")
-            val headerName = config.authHeaderName.ifBlank { defaultApiKeyHeader }
+            if (key.isEmpty()) throw IllegalStateException("API key is required for '${config.name}'.")
+            val headerName = config.authHeaderName.trim().ifBlank { defaultApiKeyHeader }
+            validateHeaderSafe(headerName, "Auth header name")
             builder.header(headerName, key)
         }
         AiAuthMethod.QUERY_PARAM -> {
@@ -1288,7 +1456,19 @@ internal fun applyAuthAndHeaders(
         AiAuthMethod.NONE, AiAuthMethod.FIREBASE_APP_CHECK -> Unit
     }
     JsonPathExtractor.parseHeadersMap(config.customHeadersJson).forEach { (k, v) ->
-        if (k.isNotBlank()) builder.header(k, v)
+        val cleanKey = k.trim()
+        if (cleanKey.isNotEmpty() && !hasControlChars(cleanKey) && !hasControlChars(v)) {
+            builder.header(cleanKey, v)
+        }
+    }
+}
+
+private fun hasControlChars(value: String): Boolean =
+    value.any { it == '\r' || it == '\n' || it == '\u0000' }
+
+private fun validateHeaderSafe(value: String, label: String) {
+    if (hasControlChars(value)) {
+        throw IllegalArgumentException("$label contains invalid control characters.")
     }
 }
 
@@ -1300,23 +1480,62 @@ internal fun isReasoningOrNewerOpenAiModel(modelName: String): Boolean {
         normalized.startsWith("gpt-5")
 }
 
-internal suspend inline fun <T> executeCancellable(call: Call, block: (Response) -> T): T {
-    val ctx = currentCoroutineContext()
-    ctx.ensureActive()
-    val handle = ctx[Job]?.invokeOnCompletion { call.cancel() }
-    return try {
-        call.execute().use(block)
-    } finally {
-        handle?.dispose()
+internal suspend inline fun <T> executeCancellable(
+    call: Call,
+    crossinline block: (Response) -> T
+): T = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { call.cancel() }
+    call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (cont.isCancelled || call.isCanceled()) return
+            cont.resumeWithException(e)
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            try {
+                response.use { resp ->
+                    if (cont.isCancelled || call.isCanceled()) return
+                    val value = block(resp)
+                    if (!cont.isCancelled && !call.isCanceled()) {
+                        cont.resume(value)
+                    }
+                }
+            } catch (e: CancellationException) {
+                if (cont.isActive) cont.cancel(e)
+            } catch (t: Throwable) {
+                if (cont.isActive && !call.isCanceled()) {
+                    cont.resumeWithException(t)
+                }
+            }
+        }
+    })
+}
+
+private const val MAX_TOTAL_IMAGE_BASE64_CHARS = 18_000_000
+
+internal fun normalizeImageMimeType(rawMime: String): String {
+    val cleaned = rawMime.trim().lowercase().substringBefore(';').trim()
+    return when {
+        cleaned.isBlank() -> "image/jpeg"
+        cleaned == "image/jpg" -> "image/jpeg"
+        else -> cleaned
     }
 }
 
 internal fun collectImageBase64Payloads(attachments: List<ChatAttachment>): List<Pair<String, String>> {
     val payloads = mutableListOf<Pair<String, String>>()
+    var totalChars = 0L
     attachments.forEach { att ->
-        val mime = if (att.type == AttachmentType.IMAGE) att.mimeType.ifBlank { "image/jpeg" } else "image/jpeg"
+        val mime = if (att.type == AttachmentType.IMAGE) normalizeImageMimeType(att.mimeType) else "image/jpeg"
         att.resolveImageBase64List().forEach { b64 ->
-            if (b64.isNotBlank()) payloads.add(mime to b64)
+            val trimmed = b64.trim()
+            if (trimmed.isNotEmpty()) {
+                totalChars += trimmed.length
+                if (totalChars > MAX_TOTAL_IMAGE_BASE64_CHARS) {
+                    throw IllegalArgumentException("Attached images exceed the inline payload limit (max ~13 MB combined). Remove or resize an image and retry.")
+                }
+                payloads.add(mime to trimmed)
+            }
         }
     }
     return payloads
@@ -1368,9 +1587,11 @@ internal fun buildGeminiUserParts(
             })
         })
     }
-    add(buildJsonObject {
-        put("text", promptText)
-    })
+    if (promptText.isNotBlank() || imagePayloads.isEmpty()) {
+        add(buildJsonObject {
+            put("text", promptText)
+        })
+    }
 }
 
 internal fun appendQueryParam(url: String, name: String, value: String): String {

@@ -6,6 +6,7 @@ import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.entity.GeneratedImageEntity
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -261,13 +262,14 @@ class ImageStudioService(
         }
     }
 
-    private fun callGeminiImages(
+    private suspend fun callGeminiImages(
         baseUrl: String,
         apiKey: String,
         model: String,
         prompt: String,
         aspectRatio: String
-    ): Result<ByteArray> = runCatching {
+    ): Result<ByteArray> = try {
+        val result = run {
         val isImagen = model.contains("imagen", ignoreCase = true)
         if (isImagen) {
             val payload = JSONObject().apply {
@@ -282,12 +284,13 @@ class ImageStudioService(
                 .addHeader("x-goog-api-key", apiKey)
                 .post(payload.toString().toRequestBody(JSON_MEDIA))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
+            executeCancellable(httpClient.newCall(req)) { resp ->
                 if (!resp.isSuccessful) {
-                    val msg = extractErrorMessage(raw).ifBlank { "HTTP ${resp.code}" }
+                    val raw = readCappedBody(resp.body, 8_192L)
+                    val msg = sanitizeDiagnosticMessage(extractErrorMessage(raw).ifBlank { "HTTP ${resp.code}" }, apiKey)
                     throw IllegalStateException("Gemini Imagen error (${resp.code}) for model '$model': $msg")
                 }
+                val raw = resp.body?.string().orEmpty()
                 val preds = JSONObject(raw).optJSONArray("predictions")
                     ?: throw IllegalStateException("Model '$model' returned no predictions.")
                 val b64 = preds.optJSONObject(0)?.optString("bytesBase64Encoded").orEmpty()
@@ -308,12 +311,13 @@ class ImageStudioService(
                 .addHeader("x-goog-api-key", apiKey)
                 .post(payload.toString().toRequestBody(JSON_MEDIA))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
+            executeCancellable(httpClient.newCall(req)) { resp ->
                 if (!resp.isSuccessful) {
-                    val msg = extractErrorMessage(raw).ifBlank { "HTTP ${resp.code}" }
+                    val raw = readCappedBody(resp.body, 8_192L)
+                    val msg = sanitizeDiagnosticMessage(extractErrorMessage(raw).ifBlank { "HTTP ${resp.code}" }, apiKey)
                     throw IllegalStateException("Gemini image model '$model' error (${resp.code}): $msg")
                 }
+                val raw = resp.body?.string().orEmpty()
                 val parts = JSONObject(raw)
                     .optJSONArray("candidates")?.optJSONObject(0)
                     ?.optJSONObject("content")?.optJSONArray("parts")
@@ -334,6 +338,12 @@ class ImageStudioService(
                 Base64.decode(foundB64, Base64.DEFAULT)
             }
         }
+        }
+        Result.success(result)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
     }
 
     private fun callOpenAiVision(
@@ -377,13 +387,14 @@ class ImageStudioService(
         }
     }
 
-    private fun callGeminiVision(
+    private suspend fun callGeminiVision(
         baseUrl: String,
         apiKey: String,
         base64Image: String,
         question: String,
         mimeType: String = "image/png"
-    ): Result<String> = runCatching {
+    ): Result<String> = try {
+        val result = run {
         val parts = JSONArray().apply {
             put(JSONObject().put("text", question))
             put(JSONObject().put("inlineData", JSONObject().apply {
@@ -399,17 +410,25 @@ class ImageStudioService(
             .addHeader("x-goog-api-key", apiKey)
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .build()
-        httpClient.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
+        executeCancellable(httpClient.newCall(req)) { resp ->
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Gemini Vision error (${resp.code}): ${extractErrorMessage(raw)}")
+                val raw = readCappedBody(resp.body, 8_192L)
+                val msg = sanitizeDiagnosticMessage(extractErrorMessage(raw).ifBlank { "HTTP ${resp.code}" }, apiKey)
+                throw IllegalStateException("Gemini Vision error (${resp.code}): $msg")
             }
+            val raw = resp.body?.string().orEmpty()
             JSONObject(raw)
                 .optJSONArray("candidates")?.optJSONObject(0)
                 ?.optJSONObject("content")?.optJSONArray("parts")
                 ?.optJSONObject(0)?.optString("text").orEmpty()
                 .ifBlank { "No analysis returned." }
         }
+        }
+        Result.success(result)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
     }
 
     private fun extractErrorMessage(raw: String): String = runCatching {

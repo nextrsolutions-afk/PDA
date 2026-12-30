@@ -456,13 +456,13 @@ class VoiceLifecycleRegressionTest {
             assertTrue(HelloPdaBus.statusText.value.contains("Battery Saver", ignoreCase = true))
 
             // Entering Doze pauses the detector; exiting Doze resumes it cleanly.
-            shadowPm.setDeviceIdleMode(true)
+            shadowPm.setIsDeviceIdleMode(true)
             context.sendBroadcast(Intent(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED))
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(HelloPdaBus.serviceState.value.isPaused)
             assertTrue(detector.pauseCount.get() >= 1)
 
-            shadowPm.setDeviceIdleMode(false)
+            shadowPm.setIsDeviceIdleMode(false)
             shadowPm.setIsPowerSaveMode(false)
             context.sendBroadcast(Intent(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED))
             shadowOf(Looper.getMainLooper()).idle()

@@ -531,6 +531,8 @@ class AssistantViewModel(
     }
 
     fun selectConversation(id: Long) {
+        activeGenerationJob?.cancel()
+        activeGenerationJob = null
         _isTemporaryMode.value = false
         _activeConversationId.value = id
         _pendingNewChatProviderId.value = null
@@ -541,6 +543,8 @@ class AssistantViewModel(
     }
 
     fun startNewConversation() {
+        activeGenerationJob?.cancel()
+        activeGenerationJob = null
         _ephemeralMessages.value = emptyList()
         _activeConversationId.value = null
         _pendingNewChatProviderId.value = null
@@ -552,6 +556,8 @@ class AssistantViewModel(
     }
 
     fun toggleTemporaryMode() {
+        activeGenerationJob?.cancel()
+        activeGenerationJob = null
         val next = !_isTemporaryMode.value
         _isTemporaryMode.value = next
         _ephemeralMessages.value = emptyList()
@@ -1489,9 +1495,11 @@ class AssistantViewModel(
                 }
                 _agentActivity.value = _agentActivity.value.copy(isRunning = false, currentOperation = "Failed")
                 _lastFailedPrompt.value = effectivePrompt
-                _generationState.value = GenerationUiState.Error(
-                    e.localizedMessage ?: "Failed to connect to AI provider. Check Privacy Center or network."
+                val safeError = com.example.core.ai.sanitizeDiagnosticMessage(
+                    e.localizedMessage ?: "Failed to connect to AI provider. Check Privacy Center or network.",
+                    null
                 )
+                _generationState.value = GenerationUiState.Error(safeError)
             }
         }
     }
@@ -2002,6 +2010,8 @@ class AssistantViewModel(
     }
 
     override fun onCleared() {
+        activeGenerationJob?.cancel()
+        activeGenerationJob = null
         _voiceConversationActive.value = false
         pendingDirectSendJob?.cancel()
         pendingDirectSendJob = null
@@ -2011,12 +2021,6 @@ class AssistantViewModel(
         voiceController.stopSpeaking()
         super.onCleared()
     }
-
-    internal fun clearForTesting() {
-        onCleared()
-    }
-
-    internal fun isVoiceConversationActiveForTesting(): Boolean = _voiceConversationActive.value
 
     internal fun clearForTesting() {
         onCleared()

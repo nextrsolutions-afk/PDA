@@ -33,9 +33,13 @@ data class ChatAttachment(
         if (type == AttachmentType.IMAGE && previewUri.startsWith("file://")) {
             val file = File(previewUri.removePrefix("file://"))
             if (file.exists() && file.length() in 1L..5_000_000L) {
-                return runCatching {
+                return try {
                     listOf(Base64.encodeToString(file.readBytes(), Base64.NO_WRAP))
-                }.getOrDefault(emptyList())
+                } catch (_: OutOfMemoryError) {
+                    emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
         }
         return emptyList()
