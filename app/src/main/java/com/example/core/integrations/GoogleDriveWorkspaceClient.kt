@@ -693,9 +693,10 @@ class GoogleDriveWorkspaceClient(
                     }
                     val parent = cachedFile.parentFile
                         ?: error("Local cache file has no parent directory; it was preserved.")
-                    tombstoneFile = File.createTempFile("${cachedFile.name}.release.", ".tmp", parent)
-                    check(tombstoneFile.delete()) { "Unable to prepare a local-cache release path." }
-                    check(cachedFile.renameTo(tombstoneFile)) {
+                    val stagedFile = File.createTempFile("${cachedFile.name}.release.", ".tmp", parent)
+                    tombstoneFile = stagedFile
+                    check(stagedFile.delete()) { "Unable to prepare a local-cache release path." }
+                    check(cachedFile.renameTo(stagedFile)) {
                         "Unable to stage the verified local cache file for release."
                     }
                     cacheFileMoved = true
