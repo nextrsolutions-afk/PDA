@@ -32,3 +32,8 @@ No speculative fixes, secrets, destructive migrations, live-account tests, broad
 ## Handoff
 
 Report task ID, status, branch, base/head SHA, files changed, findings, exact commands/results, remaining risks, unverified behavior, and PR URL. Update only your own task section in `BLUEPRINT.md` and your row in `TASK_BOARD.md`; fetch the latest files before editing.
+
+
+## Short-command execution rule
+
+When the owner says “Finish your work” / “اپنا کام مکمل کرو”, immediately fetch the latest repository state and reread `BLUEPRINT.md` and `TASK_BOARD.md`. Resume unfinished QA-001 work or its open PR/CI/review feedback first. Once QA-001 is fully handed off, proceed to DOC-002 as the next task already assigned to you. Do not ask the owner to repeat the task details and do not respond with status only. Make actual changes, run the relevant checks, and record exact evidence and remaining work in the shared files. Do not merge or mark DONE. If both assigned tasks are handed off and no new ChatGPT 2 task exists, report that to ChatGPT 1 and wait for a new repository assignment rather than taking another agent's scope.
