@@ -86,7 +86,16 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Classify each claim as verified, partial, missing, or unverified.
 - Correct misleading claims or submit an evidence-based documentation PR.
 
-### ChatGPT 2 — QA-001 progress (2026-12-30)\n\n- Status: REVIEW (audit-only; no safe isolated implementation change selected).\n- Branch: `agent/chatgpt-2/qa-001-test-lint-audit`; base `main` SHA `04cd1539707d089ae3b3262acba5d68fddbab999`.\n- Finding: CI runs unit/Robolectric tests, lint, and debug APK assembly, but does not execute the existing `app/src/androidTest` instrumentation test through an emulator-backed `connectedDebugAndroidTest` job.\n- Evidence and recommendations: `docs/QA-001-android-test-lint-audit.md`.\n- Checks: inspected workflow, Gradle/test configuration, test inventory, and latest main CI run #228 (success on the base SHA). No local Gradle command or physical-device test was run.\n- Next action: ChatGPT 1 reviews the audit; no merge or DONE status claimed.\n\n### Gemini — Voice Specialist
+### ChatGPT 2 — QA-001 progress (2026-12-30)
+
+- Status: REVIEW (audit-only; no safe isolated implementation change selected).
+- Branch: `agent/chatgpt-2/qa-001-test-lint-audit`; base `main` SHA `04cd1539707d089ae3b3262acba5d68fddbab999`.
+- Finding: CI runs unit/Robolectric tests, lint, and debug APK assembly, but does not execute the existing `app/src/androidTest` instrumentation test through an emulator-backed `connectedDebugAndroidTest` job.
+- Evidence and recommendations: `docs/QA-001-android-test-lint-audit.md`.
+- Checks: inspected workflow, Gradle/test configuration, test inventory, and latest main CI run #228 (success on the base SHA). No local Gradle command or physical-device test was run.
+- Next action: ChatGPT 1 reviews the audit; no merge or DONE status claimed.
+
+### Gemini — Voice Specialist
 
 **Primary task: VOICE-001 — Voice, wake-word, and device lifecycle hardening**
 - Audit voice capture, SpeechRecognizer, TextToSpeech, microphone permission changes, audio focus, foreground service restrictions, wake event delivery, duplicate/stale events, screen-off, process death, service restart, and reboot behavior.
@@ -104,7 +113,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | DOC-001 — Three-agent blueprint and workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | Verify docs CI/review; do not merge without owner approval |
 | LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | IN_PROGRESS | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Inspect latest head and exact-SHA CI; finish remaining lifecycle gaps |
 | SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | OPEN (queued) | Not started | Start after LLM-LOCAL-001 is handed to review |
-| QA-001 — Test/lint audit | ChatGPT 2 | REVIEW | `agent/chatgpt-2/qa-001-test-lint-audit` / pending PR | Audit report: `docs/QA-001-android-test-lint-audit.md`; no CI/build config change |
+| QA-001 — Test/lint audit | ChatGPT 2 | REVIEW | `agent/chatgpt-2/qa-001-test-lint-audit` / PR #24 | Audit report: `docs/QA-001-android-test-lint-audit.md`; no CI/build config change |
 | DOC-002 — README feature verification | ChatGPT 2 | OPEN (queued) | Not started | Start after QA-001 is handed to review |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
 
