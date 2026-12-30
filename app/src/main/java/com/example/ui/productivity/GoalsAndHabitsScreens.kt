@@ -157,6 +157,23 @@ fun GoalsScreen(
         )
     }
 
+    deleteHabitAction?.let { action ->
+        PdaConfirmDialog(
+            title = "Delete Habit?",
+            message = "Permanently delete \"${deleteHabitTitle}\" and its completion history?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                action()
+                deleteHabitAction = null
+                deleteHabitTitle = ""
+            },
+            onDismiss = {
+                deleteHabitAction = null
+                deleteHabitTitle = ""
+            }
+        )
+    }
+
     if (showCreate) {
         var title by remember { mutableStateOf("") }
         var description by remember { mutableStateOf("") }
@@ -321,6 +338,8 @@ fun HabitsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showCreate by remember { mutableStateOf(false) }
+    var deleteHabitTitle by remember { mutableStateOf("") }
+    var deleteHabitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val today = remember { LocalDate.now().toEpochDay() }
     val last7Days = remember(today) { (6L downTo 0L).map { today - it } }
 
@@ -385,7 +404,10 @@ fun HabitsScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { viewModel.deleteHabit(habit) },
+                                onClick = {
+                                    deleteHabitTitle = habit.title
+                                    deleteHabitAction = { viewModel.deleteHabit(habit) }
+                                },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete habit")
