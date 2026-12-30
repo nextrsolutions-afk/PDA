@@ -69,7 +69,7 @@ fun HelpAboutScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("PDA — Personal Digital Assistant", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Version $versionInfo • ${context.packageName}",
+                            text = "Version $versionInfo",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
