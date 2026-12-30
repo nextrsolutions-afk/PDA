@@ -59,3 +59,12 @@ ChatGPT 1 checks scope, changed files, API/architecture compatibility, concurren
 ## 7. Security and owner control
 
 Never store credentials or secrets in the repository. A Gmail account is not an agent and does not grant GitHub access. Use only the repository permissions already authorized by the owner. The owner controls priorities and all merges, publishing, credential changes, and irreversible actions.
+
+
+## 8. Short continuation command
+
+The owner may use only this instruction: “Finish your PDA work. If any work remains, continue it; otherwise read the latest blueprint and do the next task assigned to you.”
+
+Treat this as an execution command, not a request for a progress-only message. On every such instruction, fetch the latest repository state and reread `BLUEPRINT.md`, `TASK_BOARD.md`, and your role-specific prompt. Resume your own unfinished task or unresolved PR/CI feedback first. Only after it is handed off should you take the next task assigned to your agent. Never take another agent's scope, invent a task, or wait for the owner to restate details. Update the shared progress files with actual changes, exact commit SHAs, test results, PR links, blockers, and remaining work. If no next task is assigned, tell ChatGPT 1 so the coordinator can assign one.
+
+**Refresh limitation:** a repository update does not notify or refresh an already-open AI session. The next time the owner gives the short command, the agent must fetch the latest files before acting. The owner starts each session; the repository cannot autonomously wake an agent.
