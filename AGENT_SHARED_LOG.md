@@ -152,3 +152,12 @@ Append a new entry using this structure:
 - **What was attempted:** Retrieved the failing build job logs, confirmed the exact compiler error, added the missing import, and verified the PR head advanced with the fix and subsequent changes. No PR merge attempted.
 - **Remaining work / risks:** Verify run `52773444323` on exact head `0e4ee1a7ab523fd1cc491f3e07bf19df3ae4314d`; review newly changed cache-release code and ensure the tests cover it. Keep prior failed run documented; do not report CI passed.
 - **Next action and owner:** ChatGPT 1 continues DRIVE-001 and rechecks exact-head CI. ChatGPT 2 and Gemini retain their independent assignments.
+
+### 2026-12-30 — ChatGPT 1 — DRIVE-001 — resumable-upload tail cleanup
+- **Status:** IN_PROGRESS
+- **Branch / base SHA / head SHA:** PR #33 branch `fix/drive-cache-suspend-lock`; latest head after cleanup `426259c764e2736fd7ab002e15d2dadeb0dab3e9`.
+- **Finding or decision:** The current source contained a duplicated trailing fragment after the final return in `performResumableUpload`, leaving unmatched control-flow tokens. Removed only the duplicate fragment and preserved the preceding loop/return logic. This was found during source inspection while CI on the prior head was queued.
+- **Evidence:** File `app/src/main/java/com/example/core/integrations/GoogleDriveWorkspaceClient.kt`, function `performResumableUpload`, duplicate tail removed in commit `426259c764e2736fd7ab002e15d2dadeb0dab3e9`. Earlier run `52773116548` failed on missing IOException import; import added before the subsequent head. Run `52773444323` for prior head `0e4ee1a7ab523fd1cc491f3e07bf19df3ae4314d` was in progress at last inspection. No exact-head CI result yet for `426259c764e2736fd7ab002e15d2dadeb0dab3e9`.
+- **What was attempted:** Retrieved full source around lines 926–978, confirmed the duplicate fragment, removed it using an exact-match edit, and rechecked current PR head. No merge attempted.
+- **Remaining work / risks:** Check whether the queued run on prior head reports any additional compiler errors; verify the latest head receives fresh CI and all tests/lint pass. PR #33 currently reports mergeable=false at latest metadata inspection; do not merge.
+- **Next action and owner:** ChatGPT 1 continues DRIVE-001. Gemini and ChatGPT 2 remain assigned to VOICE-001 and QA-002.
