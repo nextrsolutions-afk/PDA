@@ -1303,6 +1303,8 @@ class LocalLlmManager(
             lastRuntimeFailureReason = null
             lastRuntimeFailureDetail = ""
             "Activated & smoke-tested (${reply.take(24)})."
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (ule: UnsatisfiedLinkError) {
             // Expected on x86_64/Robolectric JVM tests where liblitertlm_jni.so is absent
             "Activated & SHA-256 verified (native JNI skipped on host JVM)."
@@ -1425,6 +1427,9 @@ class LocalLlmManager(
                 refreshStateFromDiskLocked()
                 Result.success(entity)
             }
+        } catch (ce: CancellationException) {
+            partFile.delete()
+            throw ce
         } catch (t: Throwable) {
             partFile.delete()
             Result.failure(t)
