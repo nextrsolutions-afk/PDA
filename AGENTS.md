@@ -36,6 +36,10 @@ No fourth agent is part of this workflow. These are human-started sessions, not 
 - Report exact commands and outcomes. Never claim a build/test/lint/device check passed unless it completed on the exact commit being reported.
 - If blocked, record evidence and a safe next step.
 
+## Short continuation command
+
+If the owner says “Finish your work” / “اپنا کام مکمل کرو”, do not answer with status alone. Fetch the latest `BLUEPRINT.md` and `TASK_BOARD.md`, resume your own unfinished task or outstanding PR/CI feedback, then take the next task assigned to your agent if the current one is handed off. Make and validate real changes, update the shared progress ledger, and report exact evidence. Do not invent tasks or cross agent ownership. If no next task is assigned, notify ChatGPT 1. An open session does not automatically receive GitHub updates; refresh the repository whenever this command is given.
+
 ## Required handoff
 
 Report task ID, status, branch, base/head SHA, changed files, behavior changed, exact tests/checks and results, risks/unverified behavior, PR URL, and next action. Update your own task section in `BLUEPRINT.md` and your row in `TASK_BOARD.md` without overwriting other agents' updates.
