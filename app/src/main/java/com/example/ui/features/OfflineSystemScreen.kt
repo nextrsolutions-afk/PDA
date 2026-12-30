@@ -241,25 +241,39 @@ fun OfflineSystemScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("offline_system_screen"),
-        contentPadding = PaddingValues(PdaSpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+        contentPadding = PaddingValues(PdaSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
     ) {
         item(key = "offline_mode_card") {
-            PdaCard {
-                PdaSectionHeader(
-                    title = "Dedicated Offline System",
-                    subtitle = if (prefs.offlineModeEnabled) {
-                        "Offline Mode is ACTIVE — all cloud calls paused"
-                    } else if (isOnline) {
-                        "Online connectivity detected • Local tools always ready"
-                    } else {
-                        "No internet detected • PDA auto-routes to offline engine"
-                    }
-                )
-                Spacer(modifier = Modifier.height(PdaSpacing.xs))
+            com.example.ui.components.PdaHeaderSummaryCard(
+                title = "Offline & Local AI",
+                subtitle = if (prefs.offlineModeEnabled) {
+                    "Offline Mode active — cloud requests paused."
+                } else if (isOnline) {
+                    "Online detected • Local tools & cache always ready."
+                } else {
+                    "Offline detected • Routing to local engine."
+                },
+                icon = Icons.Rounded.Memory,
+                badgeLabel = if (prefs.offlineModeEnabled) "Offline" else if (isOnline) "Online" else "No Net",
+                badgeContainerColor = if (prefs.offlineModeEnabled) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else if (isOnline) {
+                    LocalPdaColors.current.successContainer
+                } else {
+                    LocalPdaColors.current.warningContainer
+                },
+                badgeContentColor = if (prefs.offlineModeEnabled) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else if (isOnline) {
+                    LocalPdaColors.current.success
+                } else {
+                    LocalPdaColors.current.warning
+                }
+            ) {
                 PdaSwitchRow(
                     title = "Enable Dedicated Offline Mode",
-                    subtitle = "Forces Assistant chat and tools to run strictly on-device (Code B protected)",
+                    subtitle = "Runs Assistant chat and tools on-device (Code B protected)",
                     checked = prefs.offlineModeEnabled,
                     onCheckedChange = { enabled ->
                         if (!container.securityCenterManager.isScopeUnlockedInSession(SecurityScope.CODE_B)) {
@@ -272,13 +286,11 @@ fun OfflineSystemScreen(
                     switchTestTag = "offline_mode_master_switch"
                 )
                 offlineSecurityMessage?.let { lockMsg ->
-                    Spacer(modifier = Modifier.height(6.dp))
                     PdaStatusChip(
                         label = lockMsg,
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
                     PdaSecondaryButton(
                         label = "Open Security Center",
                         icon = Icons.Rounded.Security,
@@ -286,7 +298,6 @@ fun OfflineSystemScreen(
                         modifier = Modifier.testTag("offline_open_security_center_button")
                     )
                 }
-                Spacer(modifier = Modifier.height(PdaSpacing.xs))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
