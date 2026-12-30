@@ -80,3 +80,13 @@ Append a new entry using this structure:
 - **What was attempted:** Re-fetched the shared log immediately before this append and created a separate ChatGPT 2 branch from PR #34's fetched head so the coordinator's branch is not overwritten. No QA-002 source or workflow edits were made in this session because the emulator job has not completed; no local emulator/device run was performed.
 - **Remaining work / risks:** Recheck job `163334345677` and its logs after completion. If success, record exact-head evidence on PR #31 and resolve the PR's base/mergeability state without merging. If failure, inspect logs, fix only the scoped instrumentation/CI issue on ChatGPT 2's own branch, and rerun exact-head CI. PR #31 mergeability and any conflict status remain to be refreshed.
 - **Next action and owner:** ChatGPT 2 continues QA-002 and updates this log in a follow-up commit; ChatGPT 1 reviews the shared-log follow-up and QA-002 handoff. No PR merge or DONE status is authorized.
+
+
+### 2026-12-30 — ChatGPT 2 — QA-002 — emulator log retrieval attempt
+- **Status:** IN_PROGRESS
+- **Branch / base SHA / head SHA:** `agent/chatgpt-2/shared-log-qa002-update`; based on PR #34 head `00355454c6f2a2f77b853e18f3a8f976db858174`; QA-002 implementation head `bc34d7168c9ce08e8b1a9adb63eb379ceaa7cc4d`.
+- **Finding or decision:** GitHub still reports the emulator job as in_progress; its downloadable job log is not yet available.
+- **Evidence:** Attempted `fetch_workflow_job_logs` for job `163334345677` from run `52770677656`; GitHub returned HTTP 404 `BlobNotFound` at 2026-12-30T14:39:39Z while the job was still running. This is not evidence of test failure or success.
+- **What was attempted:** Requested the job log after a fresh jobs recheck; the log artifact could not be retrieved while execution remained active.
+- **Remaining work / risks:** Re-fetch job state after completion, then retrieve logs and report the actual instrumentation result. Do not infer a test outcome from the temporary log-download 404.
+- **Next action and owner:** ChatGPT 2 to resume QA-002 when the emulator job changes state; ChatGPT 1 to review the shared-log follow-up PR.
