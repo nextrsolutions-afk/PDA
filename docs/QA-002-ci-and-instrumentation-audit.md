@@ -14,7 +14,7 @@ Source: `.github/workflows/android-ci.yml`.
 |---|---|---|---|---|
 | `test` — Unit, Robolectric Tests & Lint | `ubuntu-latest`; no job-level timeout declared | `:app:testDebugUnitTest` with Robolectric offline cache properties, then `:app:lintDebug` | Unit/Robolectric HTML report and lint HTML report, each retained 14 days when generated | JVM and Robolectric only; not an emulator or physical-device run |
 | `build-apk` — Build Debug APK | `ubuntu-latest`; no job-level timeout declared | `:app:assembleDebug`, then `unzip -tq` verification | Debug APK artifact, retained 30 days | Proves assembly and archive integrity, not app runtime behavior |
-| `instrumentation` — Emulator Instrumentation Tests | `ubuntu-latest`; 30-minute job timeout | `reactivecircus/android-emulator-runner@v2`, API 35 / Google APIs / x86_64 / Pixel 2; invokes `:app:connectedDebugAndroidTest` | Connected Android test reports/results plus best-effort ADB device inventory, last 5,000 logcat lines, API level and build fingerprint; retained 14 days | Only this job can prove emulator instrumentation; a green unit or APK job cannot substitute. Diagnostics help distinguish boot, install, launch and test failures. |
+| `instrumentation` — Emulator Instrumentation Tests | `ubuntu-latest`; 30-minute job timeout | `reactivecircus/android-emulator-runner@v2`, API 35 / Google APIs / x86_64 / Pixel 2; invokes `:app:connectedDebugAndroidTest` | Connected Android test reports/results plus best-effort ADB device inventory, last 5,000 logcat lines, API level and build fingerprint captured before emulator teardown; retained 14 days | Only this job can prove emulator instrumentation; a green unit or APK job cannot substitute. Diagnostics help distinguish boot, install, launch and test failures. |
 
 Workflow triggers are `push` to `main`/`master`, pull requests targeting `main`/`master`, and `workflow_dispatch`. Workflow permissions are restricted to `contents: read`. The emulator job has a job-level `ANDROID_I_WANT_MY_TCG: "yes"` setting and a preflight assertion. Gradle setup is shared by all jobs but the jobs run independently, so APK/unit/lint success does not imply emulator success.
 
@@ -26,7 +26,7 @@ Workflow triggers are `push` to `main`/`master`, pull requests targeting `main`/
 - Unit test options enable Android resources for Robolectric and forward supported Robolectric system properties.
 - Workflow emulator image is API 35, while app compile/target SDK is 36. This is a compatibility choice to validate and not a claim of API 36 emulator coverage.
 - The test and APK jobs currently have no explicit job-level timeout. This is a bounded reliability improvement candidate, but changing global limits is deferred until observed duration evidence is available.
-- The emulator artifact upload uses `if: always()` and `if-no-files-found: ignore`. A new always-run diagnostics step writes `adb devices -l`, up to 5,000 logcat lines, Android API level, and build fingerprint to `artifacts/emulator-diagnostics/` before the combined report/diagnostics artifact upload. If the AVD never boots, the ADB commands may fail; their output is still captured as text, and the artifact is best-effort rather than proof of a boot.
+- The emulator runner action calls `killEmulator()` as soon as its `script` input exits. Therefore diagnostics must run inside that script, not in a later workflow step. The script now installs an EXIT trap that captures `adb devices -l`, up to 5,000 logcat lines, Android API level, and build fingerprint while the emulator is still reachable, then preserves the Gradle script's original exit status. The following artifact upload runs with `if: always()` and `if-no-files-found: ignore`. If the AVD never boots, ADB commands can fail; those failures are captured as text and do not mask the original test result.
 
 ## 2. Test source inventory
 
@@ -135,13 +135,13 @@ The inventory below distinguishes existing JVM/Robolectric coverage from real OS
 
 ## 9. Emulator diagnostics and artifact retention improvement
 
-The emulator job now has an always-run `Capture emulator diagnostics` step after the emulator runner action. It records:
+The emulator runner action terminates the AVD immediately after its `script` input exits. An initial post-action diagnostics step would therefore have run too late to capture live ADB/logcat state. The workflow was corrected to use an EXIT trap inside the emulator action's script, before runner teardown. It records:
 
 - `adb devices -l` output,
 - the most recent 5,000 logcat lines (threadtime format),
 - Android API level,
 - emulator build fingerprint.
 
-The existing 14-day instrumentation artifact now includes both Gradle connected-test reports and this diagnostics directory. The diagnostic commands are best-effort (`|| true`) so a missing ADB device does not mask the original emulator/test failure. This improves post-failure evidence but does not itself prove that an emulator booted. The change requires exact-head CI validation.
+The existing 14-day instrumentation artifact now includes both Gradle connected-test reports and this diagnostics directory. The diagnostic commands are best-effort (`|| true`) so a missing ADB device does not mask the original emulator/test failure. The trap saves and restores the Gradle script's exit status. This improves post-failure evidence but does not itself prove that an emulator booted. The correction requires exact-head CI validation.
 
 No task is marked DONE. PR #31 remains open for coordinator disposition.
