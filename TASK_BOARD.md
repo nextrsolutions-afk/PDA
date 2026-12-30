@@ -1,6 +1,6 @@
 # PDA Shared Agent Task Board
 
-The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three agents are permitted: ChatGPT 1, ChatGPT 2, and Gemini.
+The master plan and detailed assignment are in `BLUEPRINT.md`. Shared discoveries and handoffs must be appended to `AGENT_SHARED_LOG.md`. Exactly three agents are permitted: ChatGPT 1, ChatGPT 2, and Gemini.
 
 **Status meanings:** `OPEN` = available; `IN_PROGRESS` = actively owned; `REVIEW` = PR opened; `BLOCKED` = waiting on documented dependency; `DONE` = reviewed, accepted, and integrated by ChatGPT 1.
 
@@ -11,9 +11,13 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 | SEC-001 | Privacy/permission enforcement audit | ChatGPT 1 | DONE | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 (merged) | Audit credentials and free-text payloads redacted from durable tool audit records; current-head Unit/Robolectric, Lint, Debug APK, and APK verification passed |
 | QA-001 | Android test and lint coverage audit | ChatGPT 2 | DONE | `docs/qa-001-audit-integration` / PR #28 | Evidence audit reviewed and integrated; emulator-backed instrumentation job recorded as a separate follow-up; no unvalidated source/build change made |
 | DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | Corrected `.litertlm` format, Room v7 migration chain, Gradle wrapper commands, and physical-device validation wording; exact-head CI passed |
-| VOICE-001 | Voice wake/device lifecycle hardening | Gemini | OPEN | Not yet claimed | Voice service, wake detection, audio focus, lifecycle, tests |
-| QA-002 | Emulator-backed instrumentation CI feasibility and implementation | ChatGPT 2 | OPEN | Not yet claimed | Evaluate and, if reliable, implement a separate `connectedDebugAndroidTest` job with meaningful deterministic coverage |
-| DRIVE-001 | Google Drive cache integrity and PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Added per-file serialization around cache download/promotion/metadata and a concurrent-download Robolectric regression test; current-head CI pending |
+| VOICE-001 | Deep voice, wake-word, and device lifecycle reliability | Gemini | OPEN | PR #32 docs expansion conflicted; implementation not verified | Six-phase source/runtime inventory, lifecycle audit, verified fixes, tests and documentation; preserve full scope in clean docs PR |
+| QA-002 | Emulator-backed instrumentation CI feasibility and implementation | ChatGPT 2 | REVIEW | PR #31 open/draft, mergeable false; head `bc34d7168c9ce08e8b1a9adb63eb379ceaa7cc4d` | Recheck run `52770677656`, resolve conflicts and verify exact-head CI |
+| DRIVE-001 | Google Drive cache integrity and PR #21 review | ChatGPT 1 | REVIEW | PR #30 closed/superseded; PR #33 open, head `a249d97b50dedbc7ae981f91a3225f6b1a9479e4` | Per-file cache serialization and compile corrections; exact-head pull_request CI not found at last check; review source and validate |
+
+## Shared knowledge requirement
+
+All three agents must fetch and read `AGENT_SHARED_LOG.md` at every start/resume. Append findings, decisions, failed approaches, blockers, exact test evidence, SHAs and handoffs there during the same session. Fetch the latest file immediately before each edit and append a new dated entry; never overwrite another agent's entry. Do not store secrets. ChatGPT 1 reconciles stale entries with a new dated correction rather than deleting history.
 
 ## Claiming and completion
 
@@ -35,4 +39,4 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 | 2026-12-30 | DOC-002 | README feature claims corrected against source/config and merged after exact-head CI success. | PR #26; head `6b41b072eb9d15194000b2b359a6d1e42230c133`; merge `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`; CI run 52768117510 |
 | 2026-12-30 | QA-001 | Audit reviewed and integrated; emulator-backed instrumentation job recorded as a separate follow-up. | `docs/QA-001-android-test-lint-audit.md`; PR #28 |
 
-Do not claim tests passed unless their actual run completed successfully on the exact commit.
+Do not claim tests passed unless their actual run completed successfully on the exact commit. PR #30 is closed/superseded by PR #33; do not list PR #30 as active.
