@@ -135,7 +135,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | DOC-002 — README feature verification | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | README corrections and evidence report integrated; exact-head CI passed; merge `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff` |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
 | QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and evaluates the smallest reliable emulator job |
-| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Found same-file concurrent cache promotion race; added per-file mutex and Robolectric regression test. latest head `8c290a3afd4cd59a8b73b90cac01676c62ae8ac3`; CI not yet reported; no live OAuth/device validation claimed |
+| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | PR #30 closed as superseded; PR #33 integration review | PR #33 consolidates cache integrity and upload safeguards. Review on head `e103ab99708e89f38fdbb65a3b4448f8b6a4e833` found a release-vs-download race and account-key namespace collision. Latest observed head `1caf94efc765245fcc7030f5d663f5b85b94154b` adds a digest-based account namespace; release still needs the shared per-file lock. Exact-head CI is running; no live OAuth/device validation claimed |
 
 ## 6. Required progress updates
 
@@ -186,7 +186,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [x] ChatGPT 2: QA-001 evidence audit reviewed and integrated in PR #28; no source/config change made because the emulator job needs separate runtime/cost validation.
 - [ ] Gemini: VOICE-001.
 - [ ] ChatGPT 2: QA-002 emulator-backed instrumentation CI.
-- [ ] ChatGPT 1: DRIVE-001 — PR #30 submitted; verify exact-head Android CI and review concurrent cache promotion behavior.
+- [ ] ChatGPT 1: DRIVE-001 — PR #30 closed as superseded by PR #33. Review PR #33 for release/download serialization and account namespace isolation; latest head `1caf94efc765245fcc7030f5d663f5b85b94154b`; exact-head CI run `52774324468` in progress.
 
 ### Remaining / queued
 - [x] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Audit-only redaction preserves original parameters for tool execution. Merge commit `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
