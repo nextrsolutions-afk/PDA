@@ -202,6 +202,10 @@ open class VoiceAudioFocusManager(
 
     internal fun isReleasedForTesting(): Boolean = released
 
+    internal fun dispatchFocusChangeForTesting(focusChange: Int) {
+        focusChangeListener.onAudioFocusChange(focusChange)
+    }
+
     private fun registerRouteMonitorsIfNeededLocked(am: AudioManager) {
         if (!noisyReceiverRegistered) {
             runCatching {

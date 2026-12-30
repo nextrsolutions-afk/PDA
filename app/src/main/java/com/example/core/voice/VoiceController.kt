@@ -89,6 +89,7 @@ class VoiceController(
     // Protected by ttsLock.
     private var textToSpeech: TextToSpeech? = null
     private var ttsInitCompleted = false
+    private var ttsListenerAttached = false
     private var ttsInitWatchdog: Runnable? = null
     private var activeUtteranceId: String? = null
     private var onSpeechFinishedCallback: (() -> Unit)? = null
@@ -193,12 +194,37 @@ class VoiceController(
         }
     }
 
+    private fun attachUtteranceListener(targetEngine: TextToSpeech) {
+        runCatching {
+            targetEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    if (released || !isActiveUtterance(utteranceId)) return
+                    _voiceState.value = VoiceState.SPEAKING
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    completeUtteranceIfActive(utteranceId)?.invoke()
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    onUtteranceError(utteranceId, "Text-to-Speech playback failed.")
+                }
+
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    onUtteranceError(utteranceId, "Text-to-Speech error ($errorCode).")
+                }
+            })
+        }
+    }
+
     private fun initTts() {
         var createdInstance: TextToSpeech? = null
         val listener = TextToSpeech.OnInitListener { status ->
             val engineToShutdown: TextToSpeech?
             val shouldConfigureListener: Boolean
             val targetEngine: TextToSpeech?
+            val initSuccess = status == TextToSpeech.SUCCESS
             synchronized(ttsLock) {
                 ttsInitCompleted = true
                 clearTtsInitWatchdogLocked()
@@ -209,13 +235,15 @@ class VoiceController(
                     shouldConfigureListener = false
                     targetEngine = null
                 } else {
-                    val ok = status == TextToSpeech.SUCCESS
-                    ttsReady = ok
+                    ttsReady = initSuccess
                     targetEngine = textToSpeech ?: createdInstance
                     if (textToSpeech == null && createdInstance != null) {
                         textToSpeech = createdInstance
                     }
-                    shouldConfigureListener = ok && targetEngine != null
+                    shouldConfigureListener = initSuccess && targetEngine != null && !ttsListenerAttached
+                    if (shouldConfigureListener) {
+                        ttsListenerAttached = true
+                    }
                     engineToShutdown = null
                 }
             }
@@ -228,41 +256,25 @@ class VoiceController(
                 _ttsAvailable.value = false
                 return@OnInitListener
             }
-            val ok = shouldConfigureListener
-            _ttsAvailable.value = ok
-            _ttsStatusMessage.value = if (ok) {
+            if (initSuccess && targetEngine == null) {
+                // Synchronous OnInitListener fired inside constructor; constructor completion block
+                // below will attach the listener and flip _ttsAvailable once the instance returns.
+                return@OnInitListener
+            }
+            _ttsAvailable.value = initSuccess
+            _ttsStatusMessage.value = if (initSuccess) {
                 null
             } else {
                 "Text-to-Speech engine unavailable (status $status)."
             }
             VoiceDiagnostics.record(
                 VoiceComponent.VOICE_CONTROLLER,
-                if (ok) VoiceDiagnosticEvent.TTS_READY else VoiceDiagnosticEvent.TTS_UNAVAILABLE,
+                if (initSuccess) VoiceDiagnosticEvent.TTS_READY else VoiceDiagnosticEvent.TTS_UNAVAILABLE,
                 state = _voiceState.value.name,
                 detailCode = "status_$status"
             )
             if (shouldConfigureListener && targetEngine != null) {
-                runCatching {
-                    targetEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            if (released || !isActiveUtterance(utteranceId)) return
-                            _voiceState.value = VoiceState.SPEAKING
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            completeUtteranceIfActive(utteranceId)?.invoke()
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            onUtteranceError(utteranceId, "Text-to-Speech playback failed.")
-                        }
-
-                        override fun onError(utteranceId: String?, errorCode: Int) {
-                            onUtteranceError(utteranceId, "Text-to-Speech error ($errorCode).")
-                        }
-                    })
-                }
+                attachUtteranceListener(targetEngine)
             }
         }
 
@@ -273,6 +285,7 @@ class VoiceController(
                 listener
             )
             createdInstance = instance
+            var shouldAttachAfterReturn = false
             val shutdownImmediately = synchronized(ttsLock) {
                 if (released) {
                     true
@@ -280,11 +293,25 @@ class VoiceController(
                     if (textToSpeech == null) {
                         textToSpeech = instance
                     }
+                    if (ttsReady && ttsInitCompleted && !ttsListenerAttached) {
+                        ttsListenerAttached = true
+                        shouldAttachAfterReturn = true
+                    }
                     false
                 }
             }
             if (shutdownImmediately) {
                 runCatching { instance.shutdown() }
+            } else if (shouldAttachAfterReturn) {
+                attachUtteranceListener(instance)
+                _ttsAvailable.value = true
+                _ttsStatusMessage.value = null
+                VoiceDiagnostics.record(
+                    VoiceComponent.VOICE_CONTROLLER,
+                    VoiceDiagnosticEvent.TTS_READY,
+                    state = _voiceState.value.name,
+                    detailCode = "sync_init"
+                )
             }
         }.onFailure { err ->
             synchronized(ttsLock) {

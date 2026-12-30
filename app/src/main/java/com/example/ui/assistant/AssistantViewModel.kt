@@ -2012,6 +2012,18 @@ class AssistantViewModel(
         super.onCleared()
     }
 
+    internal fun clearForTesting() {
+        onCleared()
+    }
+
+    internal fun isVoiceConversationActiveForTesting(): Boolean = _voiceConversationActive.value
+
+    internal fun clearForTesting() {
+        onCleared()
+    }
+
+    internal fun isVoiceConversationActiveForTesting(): Boolean = _voiceConversationActive.value
+
     fun interruptAssistantSpeech() {
         voiceController.interruptSpeech()
         if (_voiceConversationActive.value) {
