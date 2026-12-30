@@ -175,10 +175,19 @@ fun NotesScreen(
                 item(key = "notes_empty") {
                     PdaEmptyState(
                         icon = Icons.Rounded.EditNote,
-                        title = if (showArchived) "No archived notes" else "No notes yet",
-                        description = "Capture quick thoughts, meeting summaries, or study notes.",
-                        actionLabel = if (!showArchived) "Create Note" else null,
-                        onAction = if (!showArchived) {
+                        title = when {
+                            query.isNotBlank() -> "No matching notes"
+                            selectedCategory != "All" -> "No notes in this category"
+                            showArchived -> "No archived notes"
+                            else -> "No notes yet"
+                        },
+                        description = when {
+                            query.isNotBlank() -> "Try a different search phrase or clear the search field."
+                            selectedCategory != "All" -> "Choose All or another category to see more notes."
+                            else -> "Capture quick thoughts, meeting summaries, or study notes."
+                        },
+                        actionLabel = if (!showArchived && query.isBlank() && selectedCategory == "All") "Create Note" else null,
+                        onAction = if (!showArchived && query.isBlank() && selectedCategory == "All") {
                             { showCreate = true }
                         } else null
                     )
