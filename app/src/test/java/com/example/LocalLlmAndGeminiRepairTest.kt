@@ -23,6 +23,7 @@ import com.example.core.offline.LocalLlmAvailabilityReason
 import com.example.core.offline.LocalLlmManager
 import com.example.core.offline.LocalLlmRuntimeState
 import com.example.core.offline.WifiRequiredDownloadException
+import com.example.core.offline.runCatchingCancellable
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AiAuthMethod
@@ -36,6 +37,7 @@ import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -956,5 +958,29 @@ class LocalLlmAndGeminiRepairTest {
             server.stop(0)
         }
     }
+    @Test
+    fun localInferenceResultWrapper_propagatesCancellationAndCapturesOrdinaryFailures() = runTest {
+        val cancelled = try {
+            runCatchingCancellable<Int> {
+                throw CancellationException("cancel local inference")
+            }
+            null
+        } catch (expected: CancellationException) {
+            expected
+        }
+        assertNotNull(cancelled)
+        assertEquals("cancel local inference", cancelled?.message)
+
+        val ordinaryFailure = runCatchingCancellable<Int> {
+            throw IllegalStateException("model unavailable")
+        }
+        assertTrue(ordinaryFailure.isFailure)
+        assertEquals("model unavailable", ordinaryFailure.exceptionOrNull()?.message)
+
+        val successful = runCatchingCancellable { 42 }
+        assertTrue(successful.isSuccess)
+        assertEquals(42, successful.getOrNull())
+    }
+
 }
 
