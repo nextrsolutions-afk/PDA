@@ -73,6 +73,7 @@ fun EditDashboardScreen(
 
     var selectedCategory by remember { mutableStateOf("All") }
     var showRestoreConfirm by remember { mutableStateOf(false) }
+    var removeWidgetTarget by remember { mutableStateOf<DashboardWidgetConfig?>(null) }
 
     val categories = remember {
         listOf("All") + DashboardWidgetId.entries.map { it.category }.distinct()
@@ -161,7 +162,7 @@ fun EditDashboardScreen(
                 },
                 onToggleSize = { viewModel.toggleWidgetSize(config.id) },
                 onToggleSubtitle = { viewModel.toggleWidgetSubtitle(config.id) },
-                onRemove = { viewModel.removeWidget(config.id) }
+                onRemove = { removeWidgetTarget = config }
             )
         }
 
@@ -222,6 +223,22 @@ fun EditDashboardScreen(
             )
             Spacer(modifier = Modifier.height(PdaSpacing.lg))
         }
+    }
+
+    removeWidgetTarget?.let { target ->
+        val targetName = runCatching { DashboardWidgetId.valueOf(target.id).defaultTitle }
+            .getOrDefault(target.id)
+        PdaConfirmDialog(
+            title = "Remove dashboard widget?",
+            message = "\"$targetName\" will be removed from your Home dashboard. You can add it again from the Widget Catalog.",
+            confirmLabel = "Remove",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.removeWidget(target.id)
+                removeWidgetTarget = null
+            },
+            onDismiss = { removeWidgetTarget = null }
+        )
     }
 
     if (showRestoreConfirm) {
