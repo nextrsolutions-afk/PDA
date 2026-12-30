@@ -111,7 +111,29 @@ No additional assertions were added: asserting Compose text or navigation now wo
 1. Packages 6–7: obtain exact-head emulator CI, inspect preflight/AVD/ADB/Gradle logs and test report artifacts, and make a root-cause fix if evidence supports one. Do not use retries or skipped tests to conceal boot failure.
 2. Continue packages 5, 8, 9 and 10 with separate evidence and exact-head checks.
 
-## 8. Emulator diagnostics and artifact retention improvement
+## 8. Cross-layer regression matrix
+
+The inventory below distinguishes existing JVM/Robolectric coverage from real OS/emulator evidence. Test names are grounded in the test tree at baseline `d71df996a00082bd5bf36da414cc12a61921c999`.
+
+| Risk area | Existing regression coverage | Evidence layer | Remaining gap / next safe validation |
+|---|---|---|---|
+| Permission and privacy gates | `ownerSecurity_isFailClosed_expiresSession_locksOnBackground_andBlocksBypasses`, `hardenedSecurityGates_protectMemoryCrudFullBackupToolsOfflineAndSlidingTtl`, `wakeServiceStartAndStop_failSafelyWithoutPermissionOrWhenInactive` | JVM/Robolectric | No Android instrumentation test verifies OS runtime/special permission denial or revocation. Add one only for a non-sensitive, deterministic permission contract; never grant microphone/SMS/contacts/calendar/accessibility for CI. |
+| Process and Activity recreation | `mainActivity_deduplicatesByEventIdStripsExtrasAndSkipsRecreationReplay`, `wakeService_nullIntentRecreationNeverAutoStartsMicrophone` | JVM/Robolectric | No true OS process-death or Activity recreation instrumentation test. A future test needs an explicit state contract and deterministic local state source; do not infer process-death coverage from Robolectric lifecycle simulation. |
+| Background restrictions and boot | `wakeService_probeDoesNotLeakPowerSaveDozeAndDeviceIdleCapabilities`, `bootCompletedReceiver_recognizesRecoveryActionsAndNeverAutoStartsMicrophone` | JVM/Robolectric | No physical-device validation of Doze, app standby, boot restrictions, or OEM battery management. Keep those as device/manual acceptance checks; emulator coverage cannot represent OEM behavior. |
+| Service lifecycle and audio focus | `wakeService_withFakeDetector_handlesInitFailureScreenOffPauseAndCleanup`, `wakeService_stopDestroyAndRecreateCycleReleasesAndRestartsCleanly`, `voiceController_repeatedStartStopCyclesReleaseFocusAndStateCleanly`, `voiceController_deniesListeningAndSpeakingWhenAudioFocusDenied` | JVM/Robolectric with fakes | No emulator test currently validates actual foreground-service policy, notification behavior, or platform audio focus. Gemini owns voice implementation; QA will not change voice source. |
+| Persistence and migration | Room migration tests across `PdaAuditRegressionTest`, `PdaDatabaseAndToolTest`, `PdaMasterUpgradeTest`, and `PdaUpgradeV2Test`; repository edit/backup round-trip tests | JVM/Robolectric | No instrumentation test covers persistence across actual OS process death or app upgrade install. Add later only with an isolated test database/app-data contract and safe cleanup. |
+| Startup and external SDK failure | `appCheckAndFirebaseProvider_handleMissingGoogleServicesGracefully`, `geminiRestAndFirebase_enforceDefaultsDynamicEndpointRewriteSafeErrorsAndMigrationRepair` | JVM/Robolectric | The emulator launcher smoke test exercises startup but does not prove live Firebase, OAuth, Google APIs, or network access. Keep live-account flows out of CI. |
+| Offline queue and crash recovery | `offlineQueue_hardeningGuardsCrashRecoveryMultipartSmsSanitizationAndRedaction`, `offlineMessageQueueRecovery_handlesCrashedProcessingAndBackoff`, `atomicQueueClaim_andSmsSentDeliveredCallbacksTransitionStrictly` | JVM/Robolectric | No actual OS process kill/restart test validates scheduler/worker recovery. A future instrumentation test should use a fake local worker boundary and never dispatch a real SMS/email. |
+| Emulator launcher baseline | `launchesMainActivityAndAttachesItsWindow` | Android instrumentation (pending exact-head result) | First prove API 35 AVD boot and connected test execution. Do not add more UI assertions until the first emulator run gives a stable baseline. |
+
+### Regression strategy
+
+- Keep business rules, Room migrations, queue recovery, permission policy, and fake-service lifecycle tests in the fast JVM/Robolectric job.
+- Use emulator instrumentation only for contracts that require Android framework behavior: Activity/window lifecycle, permission dialogs, service/notification OS integration, or process recreation.
+- Reserve Doze/OEM restrictions, physical hardware, microphone acoustics, and real account/OAuth validation for explicitly controlled device/manual checks.
+- Do not add a live provider key, grant sensitive permissions, or make CI send external messages to increase coverage.
+
+## 9. Emulator diagnostics and artifact retention improvement
 
 The emulator job now has an always-run `Capture emulator diagnostics` step after the emulator runner action. It records:
 
