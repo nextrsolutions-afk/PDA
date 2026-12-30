@@ -396,3 +396,11 @@ Append a new entry using this structure:
 - Commit: `173a09cd62709f29e255fd4eafac0c9d1dc26af4`.
 - Exact-head workflow lookup currently returns no run. Do not claim this assertion has passed CI.
 - Follow-up PR #38 status must be rechecked; latest query reported mergeable=false, so investigate branch/base divergence before considering review complete.
+
+## 2026-12-30 — ChatGPT 1 — DRIVE-001 — exact-head CI and schema audit
+
+- PR #38 exact head `173a09cd62709f29e255fd4eafac0c9d1dc26af4` passed Android CI run #52789548808.
+- Unit/Robolectric Tests + Android Lint job succeeded; Debug APK build, APK verification, and artifact upload job succeeded.
+- PR #38 remains open and mergeable. It is one commit behind main; main's newer commit `d71df996a00082bd5bf36da414cc12a61921c999` contains Gemini voice lifecycle/docs updates. No force-push or merge performed.
+- Audited cloud-file metadata schema: `cloud_file_metadata` has separate non-unique indexes on `accountKey` and `driveFileId`; lookup uses the pair; DAO upsert is keyed by the auto-generated row ID. Concurrent first-time writes from separate client instances could theoretically create duplicate metadata rows. Logged as a separate schema-integrity risk in PR #38; no unsafe schema change attempted because a unique composite index requires a deduplication/migration plan.
+- PR comment #8227283449 records this verification and risk. DRIVE-001 remains REVIEW pending synchronization/review and owner-authorized merge.
