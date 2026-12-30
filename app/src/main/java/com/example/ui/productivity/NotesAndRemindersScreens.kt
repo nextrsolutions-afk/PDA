@@ -128,7 +128,7 @@ fun NotesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
+            contentPadding = PaddingValues(PdaSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "notes_header") {
@@ -139,7 +139,7 @@ fun NotesScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (showTitle) {
-                            Text("Notes", style = MaterialTheme.typography.headlineMedium)
+                            Text("Notes", style = MaterialTheme.typography.headlineSmall)
                         } else {
                             Text(
                                 text = if (showArchived) "Archived Notes" else "Active Notes",
@@ -437,7 +437,7 @@ fun RemindersScreen(
         ) {
             item(key = "reminders_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Reminders", style = MaterialTheme.typography.headlineMedium)
+                    Text("Reminders", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         text = "Scheduled reliably with WorkManager (approximate timing under OS battery rules).",
                         style = MaterialTheme.typography.bodySmall,
