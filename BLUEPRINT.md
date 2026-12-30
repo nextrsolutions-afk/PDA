@@ -77,6 +77,13 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Added audit-only sanitization for secret fields, free-text payload fields, inline bearer/API-key tokens, credential URLs, and PII; original tool execution parameters remain unchanged.
 - Added regression coverage and reviewed/merged PR #25 after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `d0625bb478e828e29c65cab8fdd85dfcc460bc81`. Merge commit: `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
 
+**Current task: DRIVE-001 — Google Drive cache integrity (integration review)**
+- Reviewed the agent implementation on PR #33: same-file download/release mutex, deterministic release-vs-refresh regression test, SHA-256 account namespace, cache rollback/path checks, cancellation handling, and resumable-upload boundary coverage.
+- PR #33 diverged from current main by 2 commits. To preserve the latest merged Gemini voice work without touching the agent branch, copied only the two reviewed Drive files onto fresh branch `chatgpt/drive-001-main-integration` / PR #38.
+- PR #38 head: `b01d0c8ec0a0539c565746c92f5e5009eebb162f`; base: `84d7795fa86264a1cc7f2534b52bba9ad5dff142`; diff limited to `GoogleDriveWorkspaceClient.kt` and `GoogleWorkspaceSuiteTest.kt`.
+- Prior exact-source CI run `52774878444` passed on PR #33 head `20f92e57c639dc6832bf304c94452c3b30ae1cdc`. Fresh CI for PR #38 has not appeared yet; keep DRIVE-001 in REVIEW until exact-head checks pass.
+- No live OAuth or physical-device validation is claimed. No PR has been merged; owner authorization is required.
+
 **Coordinator duties**
 - Review ChatGPT 2 and Gemini branches/PRs when they appear.
 - Check changed files, behavior, tests, privacy, lifecycle, migration safety, and exact-SHA CI.
@@ -126,6 +133,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | DOC-001 — Three-agent blueprint and workflow | ChatGPT 1 | DONE | `docs/multi-agent-project-blueprint` / PR #23 (merged) | Three-agent workflow and shared instructions integrated; merge `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8` |
 | LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | DONE | `chatgpt/local-llm-cancellation-hardening` / PR #22 (merged) | Reviewed and merged after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `a2020d3f614aae555c25f00c6d29d8e2121390c7`; merge `78d394e7a4bbdee2f25c0c210a7dcd678c61771b` |
 | SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | DONE | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 (merged) | Audit redaction and regression tests reviewed; all current-head CI checks passed on `d0625bb478e828e29c65cab8fdd85dfcc460bc81`; merge `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`; CI run 52767898881 |
+| DRIVE-001 — Drive cache integrity | ChatGPT 1 | REVIEW | `chatgpt/drive-001-main-integration` / PR #38 | Clean integration on current main; 2-file diff; previous exact-source CI passed; fresh exact-head CI pending |
 | QA-001 — Test/lint audit | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and creates unique branch |
 | DOC-002 — README feature verification | ChatGPT 2 | OPEN (queued) | Not started | Start after QA-001 is handed to review |
 | VOICE-001 — Voice/device lifecycle | Gemini | REVIEW | `agent/gemini/voice-001-device-lifecycle` (pending push — no `.git` in sandbox) | Milestones A–D done locally: `VoiceDiagnostics`, FIFO wake queue, routing/lockdown/VM fixes, `docs/VOICE-001-architecture-and-audit.md`, `133/133` tests (`27/27` voice), lint `0` errors, `81M` debug APK; sync workspace to GitHub to open draft PR |
