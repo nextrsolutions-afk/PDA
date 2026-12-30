@@ -401,8 +401,8 @@ fun PdaCard(
         shape = MaterialTheme.shapes.medium,
         color = containerColor,
         border = BorderStroke(PdaSpacing.cardBorderWidth, borderColor),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+        tonalElevation = 1.dp,
+        shadowElevation = if (LocalPdaColors.current.isDark) 0.dp else 1.dp
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
