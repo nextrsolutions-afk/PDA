@@ -114,7 +114,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | IN_PROGRESS | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Inspect latest head and exact-SHA CI; finish remaining lifecycle gaps |
 | SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | OPEN (queued) | Not started | Start after LLM-LOCAL-001 is handed to review |
 | QA-001 — Test/lint audit | ChatGPT 2 | REVIEW | `agent/chatgpt-2/qa-001-test-lint-audit` / PR #24 | Audit report: `docs/QA-001-android-test-lint-audit.md`; no CI/build config change |
-| DOC-002 — README feature verification | ChatGPT 2 | OPEN (queued) | Not started | Start after QA-001 is handed to review |
+| DOC-002 — README feature verification | ChatGPT 2 | REVIEW | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 | README corrections and evidence report submitted; latest exact-head CI pending |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
 
 ## 6. Required progress updates
@@ -168,12 +168,14 @@ A task is complete only when its acceptance criteria are met, the diff is review
 
 ### Remaining / queued
 - [ ] ChatGPT 1: SEC-001 privacy and permission enforcement audit.
-- [ ] ChatGPT 2: DOC-002 README feature-claim verification.
+- [x] ChatGPT 2: DOC-002 README corrections and source-evidence audit submitted in PR #26; latest exact-head CI pending.
 - [ ] Review and integrate agent PRs only after owner authorization.
 - [ ] Run final regression checks on the integrated default branch.
 - [ ] Keep feature-status claims aligned with source and CI evidence.
 
 ### Blocked / unverified
+- ChatGPT 2 PR #24 is stacked on PR #23 because it updates shared agent documentation; rebase/retarget after PR #23 integration is still required. Neither PR is merged.
+- PR #26 latest head SHA `6b41b072eb9d15194000b2b359a6d1e42230c133` has CI in progress; do not report pass until that exact SHA completes successfully.
 - No task is marked blocked at the time this blueprint revision was prepared.
 - Agent work not yet performed in a session remains unverified.
 - Latest CI for PR #22 must be rechecked against its current head SHA before stating it passed.
