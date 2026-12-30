@@ -125,6 +125,18 @@ class GoogleDriveWorkspaceClient(
         return "${readable}_${digest}"
     }
 
+    /**
+     * Cache release may delete only files inside PDA's private files/cache roots.
+     * Canonical paths prevent a symlink or traversal-shaped metadata path escaping them.
+     */
+    private fun isManagedCacheFile(file: File): Boolean {
+        val candidatePath = file.canonicalPath
+        return listOf(context.filesDir, context.cacheDir).any { root ->
+            val rootPath = root.canonicalPath.trimEnd(File.separatorChar)
+            candidatePath.startsWith(rootPath + File.separator)
+        }
+    }
+
     /** Preserve coroutine cancellation while converting ordinary failures to Result. */
     private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
         Result.success(block())
@@ -688,6 +700,9 @@ class GoogleDriveWorkspaceClient(
             var metadataUpdated = false
             try {
                 if (cachedFile?.exists() == true) {
+                    require(isManagedCacheFile(cachedFile)) {
+                        "Local cache path is outside PDA's private cache directories; the file was preserved."
+                    }
                     require(cachedFile.isFile && cachedFile.length() == meta.sizeBytes) {
                         "Local cache verification failed; the file was preserved."
                     }
