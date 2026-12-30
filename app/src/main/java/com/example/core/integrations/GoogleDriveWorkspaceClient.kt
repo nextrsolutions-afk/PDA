@@ -83,7 +83,7 @@ class GoogleDriveWorkspaceClient(
         foldersOnly: Boolean = false,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveListPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_BROWSE,
@@ -155,7 +155,7 @@ class GoogleDriveWorkspaceClient(
         fileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_BROWSE,
@@ -189,7 +189,7 @@ class GoogleDriveWorkspaceClient(
         parentFolderId: String = "root",
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val cleanName = folderName.trim()
             require(cleanName.isNotEmpty()) { "Folder name cannot be empty." }
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
@@ -239,7 +239,7 @@ class GoogleDriveWorkspaceClient(
         file: DriveWorkspaceFile,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val out = ByteArrayOutputStream()
             streamDownloadToOutput(
                 accountKey = accountKey,
@@ -258,8 +258,13 @@ class GoogleDriveWorkspaceClient(
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL,
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            targetDir.mkdirs()
+        runCatchingCancellable {
+            if (!targetDir.exists() && !targetDir.mkdirs()) {
+                error("Unable to create the Drive cache directory.")
+            }
+            if (!targetDir.isDirectory) {
+                error("Drive cache path is not a directory.")
+            }
             val safeAcct = accountKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(24)
             val safeName = file.name.ifBlank { file.id }.replace(Regex("[^a-zA-Z0-9._ -]"), "_")
             val extSuffix = if (file.isGoogleDocFamily && !safeName.contains('.')) {
@@ -270,16 +275,43 @@ class GoogleDriveWorkspaceClient(
                 }
             } else ""
             val destFile = File(targetDir, "${safeAcct}_${file.id}_$safeName$extSuffix")
-            val tempFile = File(targetDir, "${destFile.name}.tmp")
+            // Unique staging files prevent simultaneous downloads of the same Drive item
+            // from writing into or deleting each other's partial data.
+            val tempFile = File.createTempFile("${destFile.name}.", ".tmp", targetDir)
             try {
-                FileOutputStream(tempFile).use { fos ->
-                    streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
+                val downloadedBytes = FileOutputStream(tempFile).use { fos ->
+                    val bytes = streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
+                    check(file.sizeBytes <= 0L || bytes == file.sizeBytes) {
+                        "Downloaded Drive file size does not match remote metadata."
+                    }
                     fos.flush()
+                    fos.fd.sync()
+                    bytes
                 }
-                if (destFile.exists()) destFile.delete()
-                if (!tempFile.renameTo(destFile)) {
-                    tempFile.copyTo(destFile, overwrite = true)
-                    tempFile.delete()
+                // Move an existing cache entry aside first. Some Android test/runtime
+                // implementations do not replace an existing destination on rename.
+                // This keeps the previous verified copy recoverable until the new file
+                // has been promoted and its length checked.
+                val backupFile = if (destFile.exists()) {
+                    File.createTempFile("${destFile.name}.backup.", ".tmp", targetDir).apply { delete() }
+                } else null
+                var previousFileMoved = false
+                try {
+                    if (backupFile != null) {
+                        check(destFile.renameTo(backupFile)) { "Unable to preserve the previous Drive cache file." }
+                        previousFileMoved = true
+                    }
+                    check(tempFile.renameTo(destFile)) { "Unable to promote the downloaded Drive cache file." }
+                    check(destFile.isFile && destFile.length() == downloadedBytes) {
+                        "Downloaded Drive cache file failed post-write verification."
+                    }
+                    backupFile?.delete()
+                } catch (e: Exception) {
+                    if (destFile.exists()) destFile.delete()
+                    if (previousFileMoved && backupFile?.exists() == true) {
+                        runCatching { check(backupFile.renameTo(destFile)) { "Unable to restore the previous Drive cache file." } }
+                    }
+                    throw e
                 }
                 val policy = preferencesRepo.preferencesFlow.first().cloudStoragePolicy
                 val existingMeta = aiMemoryRepo.getCloudFileByDriveId(accountKey, file.id)
@@ -319,7 +351,7 @@ class GoogleDriveWorkspaceClient(
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<Long> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_DOWNLOAD,
@@ -375,7 +407,11 @@ class GoogleDriveWorkspaceClient(
                 val refreshed = authManager.getValidAccessToken(accountKey, forceRefresh = true).getOrThrow()
                 accessToken = refreshed.accessToken
                 val retry = attemptStream(accessToken)
+                code = retry.first
                 bytes = retry.second
+            }
+            if (code !in 200..299) {
+                error("Drive download authorization retry failed (HTTP $code).")
             }
             aiMemoryRepo.logPrivacyAccess(
                 category = "GOOGLE_WORKSPACE_DRIVE",
@@ -470,7 +506,7 @@ class GoogleDriveWorkspaceClient(
         onProgress: (Long, Long) -> Unit = { _, _ -> },
         resumableThresholdBytes: Long = RESUMABLE_THRESHOLD_BYTES
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_UPLOAD,
@@ -560,17 +596,25 @@ class GoogleDriveWorkspaceClient(
         driveFileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val meta = aiMemoryRepo.getCloudFileByDriveId(accountKey, driveFileId)
                 ?: error("No tracked cloud record for Drive file $driveFileId.")
             val remote = getFileMetadata(accountKey, driveFileId, driveBaseUrl).getOrThrow()
-            require(remote.id == driveFileId && (remote.sizeBytes > 0L || meta.sizeBytes == 0L)) {
+            val remoteSizeVerified = remote.isGoogleDocFamily || remote.sizeBytes == meta.sizeBytes
+            require(remote.id == driveFileId && remoteSizeVerified) {
                 "Remote Drive verification failed; local file was preserved."
             }
             val path = meta.localCachePath
             if (path.isNotBlank()) {
                 val f = File(path)
-                if (f.exists()) f.delete()
+                if (f.exists()) {
+                    require(f.isFile && f.length() == meta.sizeBytes) {
+                        "Local cache verification failed; the file was preserved."
+                    }
+                    check(f.delete() || !f.exists()) {
+                        "Unable to delete the verified local cache file."
+                    }
+                }
             }
             aiMemoryRepo.upsertCloudFile(
                 meta.copy(
@@ -588,7 +632,7 @@ class GoogleDriveWorkspaceClient(
         fileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_UPLOAD,
@@ -741,17 +785,33 @@ class GoogleDriveWorkspaceClient(
         var lastBody = ""
 
         openStream().use { input ->
+            // One-byte lookahead lets unknown-length streams identify the final chunk even
+            // when their length is an exact multiple of RESUMABLE_CHUNK_BYTES.
+            var pendingByte: Int? = null
             while (true) {
                 currentCoroutineContext().ensureActive()
                 var filled = 0
+                pendingByte?.let { first ->
+                    chunkBuffer[filled++] = first.toByte()
+                    pendingByte = null
+                }
                 while (filled < chunkBuffer.size) {
                     val read = input.read(chunkBuffer, filled, chunkBuffer.size - filled)
                     if (read <= 0) break
                     filled += read
                 }
-                if (filled == 0 && offset > 0L) break
 
-                val isLast = filled < chunkBuffer.size || (totalBytes > 0L && offset + filled >= totalBytes)
+                var isLast = filled < chunkBuffer.size ||
+                    (totalBytes > 0L && offset + filled >= totalBytes)
+                if (totalBytes <= 0L && filled == chunkBuffer.size) {
+                    val lookahead = input.read()
+                    if (lookahead < 0) {
+                        isLast = true
+                    } else {
+                        pendingByte = lookahead
+                    }
+                }
+
                 val finalTotal = if (totalBytes > 0L) totalBytes else if (isLast) (offset + filled) else -1L
                 val rangeTotalStr = if (finalTotal >= 0L) finalTotal.toString() else "*"
                 val rangeHeader = if (filled == 0) {
@@ -885,6 +945,19 @@ class GoogleDriveWorkspaceClient(
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * Preserve structured-concurrency cancellation while converting ordinary failures to Result.
+     * Kotlin's standard runCatching catches CancellationException, which can otherwise make a
+     * cancelled Drive transfer continue into later work as an ordinary failure.
+     */
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
     }
 
     companion object {
