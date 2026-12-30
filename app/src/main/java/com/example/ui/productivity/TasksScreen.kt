@@ -132,12 +132,12 @@ fun TasksScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
         ) {
             item(key = "tasks_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
-                    Text("Tasks", style = MaterialTheme.typography.headlineMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Tasks", style = MaterialTheme.typography.headlineSmall)
                     PdaSearchField(
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
@@ -277,7 +277,7 @@ private fun TaskItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = task.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
