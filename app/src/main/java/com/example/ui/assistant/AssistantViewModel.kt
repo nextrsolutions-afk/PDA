@@ -1274,14 +1274,15 @@ class AssistantViewModel(
             prompt
         }
         if (effectivePrompt.isEmpty()) return
-        if (_generationState.value is GenerationUiState.Loading ||
+        if (activeGenerationJob?.isActive == true ||
+            _generationState.value is GenerationUiState.Loading ||
             _generationState.value is GenerationUiState.Streaming
         ) return
 
         securityCenterManager?.touchActiveSessions()
+        _lastFailedPrompt.value = null
+        _generationState.value = GenerationUiState.Loading
         activeGenerationJob = viewModelScope.launch {
-            _lastFailedPrompt.value = null
-            _generationState.value = GenerationUiState.Loading
             try {
                 val prefs = preferencesRepo.preferencesFlow.first()
                 val temporary = _isTemporaryMode.value
