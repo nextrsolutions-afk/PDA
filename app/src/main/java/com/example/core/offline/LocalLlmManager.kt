@@ -892,6 +892,7 @@ class LocalLlmManager(
     }
 
     fun pauseActiveDownload() {
+        if (shutdownRequested.get()) return
         downloadCancelRequested = true
         downloadDeleteRequested = false
         runCatching { activeDownloadCall?.cancel() }
@@ -957,6 +958,9 @@ class LocalLlmManager(
     }
 
     suspend fun resumePendingDownload(allowMeteredOnce: Boolean = false): Result<LocalModelEntity> {
+        if (shutdownRequested.get()) {
+            return Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
         val prefs = preferencesRepo.preferencesFlow.first()
         val pending = parsePendingDownloadSpec(prefs.pendingLocalDownloadJson)
             ?: return Result.failure(IllegalStateException("No paused or interrupted local download found to resume."))
@@ -1012,6 +1016,11 @@ class LocalLlmManager(
             )
         }
         try {
+            if (shutdownRequested.get()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Local LLM manager has been shut down.")
+                )
+            }
             if (downloadDeletePending) {
                 return@withContext Result.failure(
                     IllegalStateException("Local model download cleanup is in progress. Try again when it finishes.")
