@@ -350,6 +350,12 @@ class PdaCoreLogicTest {
         assertFalse(FinanceInputRules.isValidMonthlyBudget(Double.POSITIVE_INFINITY))
         assertFalse(FinanceInputRules.isValidMonthlyBudget(Double.MAX_VALUE))
 
+        assertTrue(FinanceInputRules.isValidCategoryBudget("Food", 12_000.0))
+        assertFalse(FinanceInputRules.isValidCategoryBudget(" ", 12_000.0))
+        assertFalse(FinanceInputRules.isValidCategoryBudget("Food", 0.0))
+        assertFalse(FinanceInputRules.isValidCategoryBudget("Food", Double.NaN))
+        assertFalse(FinanceInputRules.isValidCategoryBudget("Food", Double.POSITIVE_INFINITY))
+
         assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 5_000.0))
         assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 0.0))
         assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, -1.0))
