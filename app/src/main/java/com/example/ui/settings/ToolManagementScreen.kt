@@ -198,7 +198,30 @@ fun ToolManagementScreen(
                 }
             }
 
-            items(items = filteredTools, key = { it.name }) { desc ->
+            if (filteredTools.isEmpty()) {
+                item(key = "tools_empty_state") {
+                    PdaCard(modifier = Modifier.testTag("tools_empty_state")) {
+                        Text(
+                            text = "No matching tools",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "Try another search phrase or clear the selected category.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                searchQuery = ""
+                                selectedCategory = null
+                            }
+                        ) {
+                            Text("Clear filters")
+                        }
+                    }
+                }
+            } else items(items = filteredTools, key = { it.name }) { desc ->
                 val cfg = configMap[desc.name] ?: ToolConfigEntity(toolName = desc.name)
                 val pdaColors = LocalPdaColors.current
                 val riskColors = when (desc.riskLevel) {
