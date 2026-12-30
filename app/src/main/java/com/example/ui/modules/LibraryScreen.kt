@@ -77,7 +77,9 @@ fun LibraryScreen(
                     )
                     TextButton(
                         onClick = { onNavigate(PdaRoute.Memory) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_memory_button")
                     ) {
                         Icon(Icons.Rounded.Psychology, contentDescription = null)
                         Text(" Memory")
@@ -87,13 +89,19 @@ fun LibraryScreen(
                     options = LibraryTab.entries,
                     selectedOption = selectedTab,
                     labelProvider = { it.label },
-                    onOptionSelected = { selectedTab = it }
+                    onOptionSelected = { selectedTab = it },
+                    modifier = Modifier.testTag("library_tab_selector")
                 )
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("library_content_${selectedTab.name.lowercase()}")
+        ) {
             when (selectedTab) {
                 LibraryTab.DOCUMENTS -> ResearchScreen(
                     viewModel = settingsViewModel,
