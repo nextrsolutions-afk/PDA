@@ -99,8 +99,8 @@ fun PrivacyCenterScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("privacy_center_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         // Posture Summary
         item(key = "privacy_summary") {
