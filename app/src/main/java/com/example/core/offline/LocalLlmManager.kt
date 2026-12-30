@@ -726,6 +726,11 @@ class LocalLlmManager(
                         engine.createConversation(convConfig)
                     }
                     activeConversation = conversation
+                    // Close the race where shutdown begins while createConversation() is running.
+                    // shutdown() can only cancel the conversation after this reference is published.
+                    if (shutdownRequested.get()) {
+                        throw CancellationException("Local LLM manager has been shut down.")
+                    }
 
                     val conv = conversation
                     withContext(inferenceDispatcher) {
