@@ -49,6 +49,10 @@ import com.example.data.repository.BackupRepository
 import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -64,6 +68,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -567,6 +575,667 @@ class GoogleWorkspaceSuiteTest {
             assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId("sub_alice", resFile.id)?.syncStatus)
         } finally {
             server.stop(0)
+        }
+    }
+
+
+    @Test
+    fun driveCacheDownload_untrustedFileIdCannotEscapeTargetDirectory() = runTest {
+        val payload = "safe-cache-payload".toByteArray()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files") { exchange ->
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-path-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "../../outside/../../escape",
+                name = "untrusted.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_path_safety").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+
+            val cached = driveClient.downloadFileToLocalCache(
+                accountKey = "sub_alice",
+                file = file,
+                targetDir = cacheDir,
+                driveBaseUrl = "http://127.0.0.1:$port/drive/v3"
+            ).getOrThrow()
+
+            assertTrue(cached.isFile)
+            assertEquals(cacheDir.canonicalFile, cached.canonicalFile.parentFile)
+            assertArrayEquals(payload, cached.readBytes())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun concurrentDriveCacheDownloadsForSameFile_areSerializedAndRemainValid() = runTest {
+        val payload = ByteArray(128 * 1024) { index -> (index % 251).toByte() }
+        val activeDownloads = AtomicInteger(0)
+        val maximumConcurrentDownloads = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-lock") { exchange ->
+                val active = activeDownloads.incrementAndGet()
+                maximumConcurrentDownloads.updateAndGet { current -> maxOf(current, active) }
+                try {
+                    Thread.sleep(120)
+                    exchange.sendResponseHeaders(200, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                } finally {
+                    activeDownloads.decrementAndGet()
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-lock-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-lock",
+                name = "concurrent.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_concurrent_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val results = listOf(
+                async(Dispatchers.IO) { driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base) },
+                async(Dispatchers.IO) { driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base) }
+            ).awaitAll()
+
+            assertTrue(results.all { it.isSuccess })
+            assertEquals(1, maximumConcurrentDownloads.get())
+            assertTrue(results.all { it.getOrThrow().isFile })
+            assertArrayEquals(payload, results.last().getOrThrow().readBytes())
+            assertEquals(1, cacheDir.listFiles()?.size ?: 0)
+        } finally {
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun concurrentDriveCacheDownloadsForDifferentFiles_canProceedInParallelAndReleaseLocks() = runTest {
+        val payloadA = ByteArray(64 * 1024) { index -> (index % 239).toByte() }
+        val payloadB = ByteArray(64 * 1024) { index -> (index % 233).toByte() }
+        val bothRequestsStarted = CountDownLatch(2)
+        val bothRequestsOverlapped = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        val port = server.address.port
+        try {
+            fun register(path: String, payload: ByteArray) {
+                server.createContext(path) { exchange ->
+                    bothRequestsStarted.countDown()
+                    try {
+                        if (bothRequestsStarted.await(2, TimeUnit.SECONDS)) {
+                            bothRequestsOverlapped.set(1)
+                        }
+                        exchange.sendResponseHeaders(200, payload.size.toLong())
+                        exchange.responseBody.use { it.write(payload) }
+                    } finally {
+                        exchange.close()
+                    }
+                }
+            }
+            register("/drive/v3/files/bin-a", payloadA)
+            register("/drive/v3/files/bin-b", payloadB)
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-parallel-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val fileA = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-a",
+                name = "parallel-a.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payloadA.size.toLong()
+            )
+            val fileB = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-b",
+                name = "parallel-b.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payloadB.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_different_file_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val results = listOf(
+                async(Dispatchers.IO) { driveClient.downloadFileToLocalCache("sub_alice", fileA, cacheDir, base) },
+                async(Dispatchers.IO) { driveClient.downloadFileToLocalCache("sub_alice", fileB, cacheDir, base) }
+            ).awaitAll()
+
+            assertTrue(results.all { it.isSuccess })
+            assertEquals(1, bothRequestsOverlapped.get())
+            assertArrayEquals(payloadA, results[0].getOrThrow().readBytes())
+            assertArrayEquals(payloadB, results[1].getOrThrow().readBytes())
+
+            val lockField = GoogleDriveWorkspaceClient::class.java
+                .getDeclaredField("cachePromotionLocks")
+                .apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val remainingLocks = lockField.get(driveClient) as Map<String, *>
+            assertTrue("Per-file lock entries should be removed after all callers finish", remainingLocks.isEmpty())
+        } finally {
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun cancelledSameFileWaiter_releasesLockReferenceAndDoesNotCancelOwner() = runTest {
+        val payload = "owner-download-remains-valid".toByteArray()
+        val requestStarted = CountDownLatch(1)
+        val allowResponse = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-cancel-lock") { exchange ->
+                requestStarted.countDown()
+                try {
+                    allowResponse.await(5, TimeUnit.SECONDS)
+                    exchange.sendResponseHeaders(200, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-cancel-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-cancel-lock",
+                name = "cancel-lock.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_cancel_lock_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val owner = async(Dispatchers.IO) {
+                driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base)
+            }
+            assertTrue(requestStarted.await(5, TimeUnit.SECONDS))
+
+            val waiter = async(Dispatchers.IO) {
+                driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base)
+            }
+            val lockField = GoogleDriveWorkspaceClient::class.java
+                .getDeclaredField("cachePromotionLocks")
+                .apply { isAccessible = true }
+            fun registeredUsers(): Int {
+                @Suppress("UNCHECKED_CAST")
+                val registry = lockField.get(driveClient) as Map<String, Any>
+                val entry = registry.values.firstOrNull() ?: return 0
+                val usersField = entry.javaClass.getDeclaredField("users").apply { isAccessible = true }
+                return usersField.getInt(entry)
+            }
+
+            withContext(Dispatchers.IO) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (registeredUsers() < 2 && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+            }
+            assertEquals(2, registeredUsers())
+
+            waiter.cancel()
+            waiter.join()
+            assertTrue(waiter.isCancelled)
+            assertEquals(1, registeredUsers())
+
+            allowResponse.countDown()
+            val cached = owner.await().getOrThrow()
+            assertArrayEquals(payload, cached.readBytes())
+            assertTrue(registeredUsers() == 0)
+        } finally {
+            allowResponse.countDown()
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun failedDriveCacheRefresh_preservesPreviousVerifiedCopyAndMetadata() = runTest {
+        val originalPayload = "previous-verified-cache".toByteArray()
+        val requestCount = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-preserve") { exchange ->
+                try {
+                    if (requestCount.incrementAndGet() == 1) {
+                        exchange.sendResponseHeaders(200, originalPayload.size.toLong())
+                        exchange.responseBody.use { it.write(originalPayload) }
+                    } else {
+                        val errorBody = """{"error":{"message":"temporary failure"}}""".toByteArray()
+                        exchange.sendResponseHeaders(503, errorBody.size.toLong())
+                        exchange.responseBody.use { it.write(errorBody) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-preserve-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-preserve",
+                name = "preserve.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = originalPayload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_preserve_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val initial = driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base).getOrThrow()
+            val metadataBefore = aiRepo.getCloudFileByDriveId("sub_alice", file.id)
+            assertArrayEquals(originalPayload, initial.readBytes())
+
+            val refresh = driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base)
+            assertTrue(refresh.isFailure)
+            assertTrue(initial.exists())
+            assertArrayEquals(originalPayload, initial.readBytes())
+            assertEquals(metadataBefore?.localCachePath, aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.localCachePath)
+            assertEquals("CACHED", aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.syncStatus)
+            assertEquals(1, cacheDir.listFiles()?.size ?: 0)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun releaseVerifiedCacheCopy_requiresMatchingRemoteAndLocalSize() = runTest {
+        val payload = ByteArray(32 * 1024) { index -> (index % 197).toByte() }
+        val remoteSize = AtomicInteger(payload.size)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-release") { exchange ->
+                try {
+                    if (exchange.requestURI.query.orEmpty().contains("alt=media")) {
+                        exchange.sendResponseHeaders(200, payload.size.toLong())
+                        exchange.responseBody.use { it.write(payload) }
+                    } else {
+                        val metadata = """{"id":"bin-release","name":"release.bin","mimeType":"application/octet-stream","size":"${remoteSize.get()}"}"""
+                            .toByteArray()
+                        exchange.sendResponseHeaders(200, metadata.size.toLong())
+                        exchange.responseBody.use { it.write(metadata) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-release-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-release",
+                name = "release.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_release_verification").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+            val cached = driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base).getOrThrow()
+
+            remoteSize.set(payload.size - 1)
+            val remoteMismatch = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(remoteMismatch.isFailure)
+            assertTrue(cached.exists())
+            assertArrayEquals(payload, cached.readBytes())
+
+            remoteSize.set(payload.size)
+            cached.writeBytes(payload.copyOf(payload.size - 1))
+            val localMismatch = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(localMismatch.isFailure)
+            assertTrue(cached.exists())
+
+            cached.writeBytes(payload)
+            val released = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(released.isSuccess)
+            assertFalse(cached.exists())
+            assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.syncStatus)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun driveResumableUpload_unknownLengthExactChunkBoundaryCompletesWithoutEmptyFollowUp() = runTest {
+        val payload = ByteArray(512 * 1024) { index -> (index % 173).toByte() }
+        val receivedRanges = mutableListOf<String>()
+        val receivedSizes = mutableListOf<Int>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/upload/files") { exchange ->
+                exchange.requestBody.use { it.readBytes() }
+                exchange.responseHeaders.add("Location", "http://127.0.0.1:$port/resumable-exact-boundary")
+                exchange.sendResponseHeaders(200, -1)
+                exchange.close()
+            }
+            server.createContext("/resumable-exact-boundary") { exchange ->
+                receivedRanges += exchange.requestHeaders.getFirst("Content-Range").orEmpty()
+                receivedSizes += exchange.requestBody.use { it.readBytes().size }
+                val response = """{"id":"exact-boundary-1","name":"exact.bin","mimeType":"application/octet-stream","size":"${payload.size}"}"""
+                    .toByteArray()
+                exchange.sendResponseHeaders(200, response.size.toLong())
+                exchange.responseBody.use { it.write(response) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-exact-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+
+            val uploaded = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "exact.bin",
+                totalBytes = 0L,
+                mimeType = "application/octet-stream",
+                driveBaseUrl = "http://127.0.0.1:$port/drive/v3",
+                openStream = { payload.inputStream() },
+                resumableThresholdBytes = 1L
+            ).getOrThrow()
+
+            assertEquals("exact-boundary-1", uploaded.id)
+            assertEquals(listOf("bytes 0-${payload.lastIndex}/${payload.size}"), receivedRanges)
+            assertEquals(listOf(payload.size), receivedSizes)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun releaseVerifiedCacheCopy_rejectsPathOutsideManagedCacheRoots() = runTest {
+        val payload = "do-not-delete-outside-cache".toByteArray()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-outside") { exchange ->
+                try {
+                    if (exchange.requestURI.query.orEmpty().contains("alt=media")) {
+                        exchange.sendResponseHeaders(200, payload.size.toLong())
+                        exchange.responseBody.use { it.write(payload) }
+                    } else {
+                        val metadata = """{"id":"bin-outside","name":"outside.bin","mimeType":"application/octet-stream","size":"${payload.size}"}"""
+                            .toByteArray()
+                        exchange.sendResponseHeaders(200, metadata.size.toLong())
+                        exchange.responseBody.use { it.write(metadata) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-outside-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-outside",
+                name = "outside.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_outside_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+            val cached = driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base).getOrThrow()
+            val metadata = aiRepo.getCloudFileByDriveId("sub_alice", file.id)!!
+
+            val privateDataRoot = context.cacheDir.parentFile ?: context.filesDir.parentFile ?: context.filesDir
+            val outsideCache = File(privateDataRoot, "pda_outside_cache_test.bin").apply {
+                writeBytes(payload)
+            }
+            aiRepo.upsertCloudFile(metadata.copy(localCachePath = outsideCache.absolutePath))
+
+            val release = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(release.isFailure)
+            assertTrue(outsideCache.exists())
+            assertArrayEquals(payload, outsideCache.readBytes())
+            assertTrue(cached.exists())
+            assertEquals(
+                outsideCache.absolutePath,
+                aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.localCachePath
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun driveCacheNamespaces_doNotCollideForAccountsWithSameTruncatedPrefix() = runTest {
+        val payloadA = "account-a-cache-data".toByteArray()
+        val payloadB = "account-b-cache-data-is-different".toByteArray()
+        val accountA = "123456789012345678901234-A"
+        val accountB = "123456789012345678901234-B"
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/shared-cache-id") { exchange ->
+                try {
+                    val authorization = exchange.requestHeaders.getFirst("Authorization").orEmpty()
+                    val payload = when {
+                        authorization.contains("account-a-token") -> payloadA
+                        authorization.contains("account-b-token") -> payloadB
+                        else -> error("Unexpected test authorization header.")
+                    }
+                    exchange.sendResponseHeaders(200, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slotA = KeystoreCryptoManager.googleAccountSlot(accountA)
+            val slotB = KeystoreCryptoManager.googleAccountSlot(accountB)
+            connectorService.saveCredentialBundle(slotA, OAuthCredentialBundle(accessToken = "account-a-token"))
+            connectorService.saveCredentialBundle(slotB, OAuthCredentialBundle(accessToken = "account-b-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(
+                    accountKey = accountA,
+                    email = "account-a@work.com",
+                    secretSlot = slotA,
+                    isDefault = true
+                )
+            )
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(
+                    accountKey = accountB,
+                    email = "account-b@work.com",
+                    secretSlot = slotB,
+                    isDefault = false
+                )
+            )
+
+            val fileA = com.example.core.integrations.DriveWorkspaceFile(
+                id = "shared-cache-id",
+                name = "shared.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payloadA.size.toLong()
+            )
+            val fileB = fileA.copy(sizeBytes = payloadB.size.toLong())
+            val cacheDir = File(context.cacheDir, "drive_account_isolation").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val cachedA = driveClient.downloadFileToLocalCache(accountA, fileA, cacheDir, base).getOrThrow()
+            val cachedB = driveClient.downloadFileToLocalCache(accountB, fileB, cacheDir, base).getOrThrow()
+
+            assertNotEquals(cachedA.absolutePath, cachedB.absolutePath)
+            assertFalse(cachedA.name.contains("123456789012345678901234"))
+            assertFalse(cachedB.name.contains("123456789012345678901234"))
+            assertArrayEquals(payloadA, cachedA.readBytes())
+            assertArrayEquals(payloadB, cachedB.readBytes())
+            assertEquals(cachedA.absolutePath, aiRepo.getCloudFileByDriveId(accountA, fileA.id)?.localCachePath)
+            assertEquals(cachedB.absolutePath, aiRepo.getCloudFileByDriveId(accountB, fileB.id)?.localCachePath)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun cacheRelease_waitsForInFlightRefreshOfSameAccountAndFile() = runTest {
+        val payload = "same-sized-cache-payload".toByteArray()
+        val downloadCount = AtomicInteger(0)
+        val refreshStarted = CountDownLatch(1)
+        val allowRefresh = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-release-race") { exchange ->
+                try {
+                    if (exchange.requestURI.query.orEmpty().contains("alt=media")) {
+                        if (downloadCount.incrementAndGet() == 2) {
+                            refreshStarted.countDown()
+                            allowRefresh.await(5, TimeUnit.SECONDS)
+                        }
+                        exchange.sendResponseHeaders(200, payload.size.toLong())
+                        exchange.responseBody.use { it.write(payload) }
+                    } else {
+                        val metadata = """{"id":"bin-release-race","name":"race.bin","mimeType":"application/octet-stream","size":"${payload.size}"}"""
+                            .toByteArray()
+                        exchange.sendResponseHeaders(200, metadata.size.toLong())
+                        exchange.responseBody.use { it.write(metadata) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val accountKey = "sub_alice"
+            val slot = KeystoreCryptoManager.googleAccountSlot(accountKey)
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-release-race-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = accountKey, email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-release-race",
+                name = "race.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_release_race").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+            driveClient.downloadFileToLocalCache(accountKey, file, cacheDir, base).getOrThrow()
+
+            val refresh = async(Dispatchers.IO) {
+                driveClient.downloadFileToLocalCache(accountKey, file, cacheDir, base)
+            }
+            assertTrue(refreshStarted.await(5, TimeUnit.SECONDS))
+
+            val release = async(Dispatchers.IO) {
+                driveClient.releaseVerifiedLocalCacheCopy(accountKey, file.id, base)
+            }
+            val lockField = GoogleDriveWorkspaceClient::class.java
+                .getDeclaredField("cachePromotionLocks")
+                .apply { isAccessible = true }
+            fun registeredUsers(): Int {
+                @Suppress("UNCHECKED_CAST")
+                val registry = lockField.get(driveClient) as Map<String, Any>
+                val entry = registry.values.firstOrNull() ?: return 0
+                val usersField = entry.javaClass.getDeclaredField("users").apply { isAccessible = true }
+                return usersField.getInt(entry)
+            }
+            withContext(Dispatchers.IO) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (registeredUsers() < 2 && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+            }
+            assertEquals(2, registeredUsers())
+
+            allowRefresh.countDown()
+            val refreshedFile = refresh.await().getOrThrow()
+            assertTrue(release.await().getOrThrow())
+            assertFalse("Release must run after refresh and remove the refreshed cache copy", refreshedFile.exists())
+            assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId(accountKey, file.id)?.syncStatus)
+            assertEquals(0, registeredUsers())
+        } finally {
+            allowRefresh.countDown()
+            server.stop(0)
+            executor.shutdownNow()
         }
     }
 
