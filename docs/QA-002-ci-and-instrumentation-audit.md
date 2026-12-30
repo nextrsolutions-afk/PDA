@@ -147,9 +147,11 @@ The existing 14-day instrumentation artifact now includes both Gradle connected-
 No task is marked DONE. PR #31 remains open for coordinator disposition.
 
 
-### 2026-12-30 follow-up: software-emulator boot timeout
+### 2026-12-30 follow-up: emulator boot and post-boot ADB failure
 
 - Exact latest-head run #384 (`52782978775`) on PR head `be6d9f5d31a2972b068dc638e08624618c2bc3b1` completed: Debug APK and Unit/Robolectric/Lint passed; emulator job failed before the `script` input with `Timeout waiting for emulator to boot`.
-- The `reactivecircus/android-emulator-runner@v2` `action.yml` was inspected directly: `emulator-boot-timeout` defaults to 600 seconds and accepts seconds. The AVD was created and launched with software TCG (`-accel off`); ADB repeatedly polled `sys.boot_completed` without reaching `1` before teardown. This is a runner/AVD boot failure, not an instrumentation assertion failure.
-- Corrective change on this branch: set `emulator-boot-timeout: 1200` and increase this job's timeout to 40 minutes. This retains API 35, Google APIs, x86_64, the real `:app:connectedDebugAndroidTest` command, and all assertions. No retry/skip or pass override was added.
-- New workflow commit: `6335098605dacff737514cb10de00a0ca7fb4787`. Its resulting CI run must be inspected before deciding whether a different runner/image strategy is needed.
+- The `reactivecircus/android-emulator-runner@v2` `action.yml` was inspected directly: `emulator-boot-timeout` defaults to 600 seconds and accepts seconds. The AVD was created and launched with software TCG (`-accel off`).
+- Follow-up run #388 (`52789486083`) proved the 1,200-second timeout lets this AVD reach `sys.boot_completed=1`: emulator reported `Boot completed in 566951 ms` and `Emulator booted.` The action then failed in its own post-boot setup at its unconditional `adb shell input keyevent 82` command with ADB exit 224 / broken-pipe errors (Android `settings` and `input` services). The custom Gradle script never began, so `:app:connectedDebugAndroidTest` did not execute and the EXIT-trap artifact was not produced. This is an emulator startup/ADB stability failure, not an instrumentation assertion failure.
+- Follow-up workflow strategy: use the supported, leaner API 35 `google_atd` Android Test Device image and allocate 4 emulator cores, retaining x86_64, software TCG, 1,200-second boot timeout, 40-minute job timeout, the real Gradle connected-test command, and all assertions. No retry/skip or pass override was added.
+- New workflow strategy commit: `dfae583a026de2df81be1128edf3799c1f49340d`. Inspect its CI run before claiming emulator stability or changing runner strategy.
+- Separate main-branch blocker: run #395 (`52791816997`) at main SHA `94dab9b0a69f00c7ae5b253a1b93415eee7a02d4` failed both Debug APK and Unit/Robolectric at Kotlin compilation due to duplicate `clearForTesting()` and `isVoiceConversationActiveForTesting()` methods in `AssistantViewModel.kt` (lines 2015-2025). This is Gemini-owned voice code; ChatGPT 2 reported the exact evidence on PR #41 and did not modify that source.
