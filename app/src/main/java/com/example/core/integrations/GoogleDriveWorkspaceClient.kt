@@ -279,13 +279,37 @@ class GoogleDriveWorkspaceClient(
             // from writing into or deleting each other's partial data.
             val tempFile = File.createTempFile("${destFile.name}.", ".tmp", targetDir)
             try {
-                FileOutputStream(tempFile).use { fos ->
-                    streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
+                val downloadedBytes = FileOutputStream(tempFile).use { fos ->
+                    val bytes = streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
                     fos.flush()
+                    fos.fd.sync()
+                    bytes
                 }
-                // Both files live in the same directory, so rename replaces the previous
-                // cache entry atomically. Keep the old file intact if the rename fails.
-                android.system.Os.rename(tempFile.absolutePath, destFile.absolutePath)
+                // Move an existing cache entry aside first. Some Android test/runtime
+                // implementations do not replace an existing destination on rename.
+                // This keeps the previous verified copy recoverable until the new file
+                // has been promoted and its length checked.
+                val backupFile = if (destFile.exists()) {
+                    File.createTempFile("${destFile.name}.backup.", ".tmp", targetDir).apply { delete() }
+                } else null
+                var previousFileMoved = false
+                try {
+                    if (backupFile != null) {
+                        android.system.Os.rename(destFile.absolutePath, backupFile.absolutePath)
+                        previousFileMoved = true
+                    }
+                    android.system.Os.rename(tempFile.absolutePath, destFile.absolutePath)
+                    check(destFile.isFile && destFile.length() == downloadedBytes) {
+                        "Downloaded Drive cache file failed post-write verification."
+                    }
+                    backupFile?.delete()
+                } catch (e: Exception) {
+                    if (destFile.exists()) destFile.delete()
+                    if (previousFileMoved && backupFile?.exists() == true) {
+                        runCatching { android.system.Os.rename(backupFile.absolutePath, destFile.absolutePath) }
+                    }
+                    throw e
+                }
                 val policy = preferencesRepo.preferencesFlow.first().cloudStoragePolicy
                 val existingMeta = aiMemoryRepo.getCloudFileByDriveId(accountKey, file.id)
                 aiMemoryRepo.upsertCloudFile(
