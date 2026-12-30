@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.entity.GoalEntity
 import com.example.data.repository.ProductivityRepository
 import com.example.ui.components.PdaCard
+import com.example.ui.components.PdaConfirmDialog
 import com.example.ui.components.PdaEmptyState
 import com.example.ui.components.PdaStatusChip
 import com.example.ui.theme.LocalPdaColors
@@ -72,6 +73,7 @@ fun GoalsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showCompleted by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
+    var deleteGoalTarget by remember { mutableStateOf<GoalEntity?>(null) }
 
     val filtered = remember(state.goals, showCompleted) {
         state.goals.filter { it.isCompleted == showCompleted }
@@ -135,11 +137,24 @@ fun GoalsScreen(
                         onProgressChange = { pct, note -> viewModel.updateGoalProgress(goal, pct, note) },
                         onAddMilestone = { title -> viewModel.addGoalMilestone(goal.id, title) },
                         onToggleMilestone = viewModel::toggleGoalMilestone,
-                        onDelete = { viewModel.deleteGoal(goal.id) }
+                        onDelete = { deleteGoalTarget = goal }
                     )
                 }
             }
         }
+    }
+
+    deleteGoalTarget?.let { target ->
+        PdaConfirmDialog(
+            title = "Delete Goal?",
+            message = "Permanently delete \"${target.title}\" and its progress history?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.deleteGoal(target.id)
+                deleteGoalTarget = null
+            },
+            onDismiss = { deleteGoalTarget = null }
+        )
     }
 
     if (showCreate) {
