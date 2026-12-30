@@ -21,7 +21,8 @@ object FinanceInputRules {
     ): Boolean =
         title.isNotBlank() &&
             targetAmountPkr.isFinite() && targetAmountPkr > 0.0 &&
-            initialSavedPkr.isFinite() && initialSavedPkr >= 0.0
+            initialSavedPkr.isFinite() && initialSavedPkr >= 0.0 &&
+            initialSavedPkr <= targetAmountPkr
 
     fun isValidContribution(amountPkr: Double): Boolean =
         amountPkr.isFinite() && amountPkr > 0.0
