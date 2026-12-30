@@ -241,8 +241,8 @@ fun OfflineSystemScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("offline_system_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "offline_mode_card") {
             PdaCard {
