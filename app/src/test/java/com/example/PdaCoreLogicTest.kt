@@ -7,6 +7,7 @@ import com.example.core.dynamic.DynamicFieldSchema
 import com.example.core.dynamic.DynamicFieldType
 import com.example.core.dynamic.DynamicPageSchemaDefinition
 import com.example.core.dynamic.DynamicPageSchemaEngine
+import com.example.core.finance.FinanceInputRules
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.offline.OfflineCommandProcessor
 import com.example.data.local.entity.PermissionTier
@@ -333,5 +334,30 @@ class PdaCoreLogicTest {
 
         assertEquals(4, PermissionTier.LEVEL_4_HIGH_IMPACT.level)
         assertEquals(1, PermissionTier.LEVEL_1_LOCAL_ROUTINE.level)
+    }
+
+    @Test
+    fun financeInputRules_rejectNonFiniteAndOutOfRangeValues() {
+        assertTrue(FinanceInputRules.isValidTransaction("Internet bill", 2500.0))
+        assertFalse(FinanceInputRules.isValidTransaction("Internet bill", 0.0))
+        assertFalse(FinanceInputRules.isValidTransaction("Internet bill", Double.NaN))
+        assertFalse(FinanceInputRules.isValidTransaction("Internet bill", Double.POSITIVE_INFINITY))
+        assertFalse(FinanceInputRules.isValidTransaction("   ", 100.0))
+
+        assertTrue(FinanceInputRules.isValidMonthlyBudget(50_000.0))
+        assertFalse(FinanceInputRules.isValidMonthlyBudget(-1.0))
+        assertFalse(FinanceInputRules.isValidMonthlyBudget(Double.NaN))
+        assertFalse(FinanceInputRules.isValidMonthlyBudget(Double.POSITIVE_INFINITY))
+        assertFalse(FinanceInputRules.isValidMonthlyBudget(Double.MAX_VALUE))
+
+        assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 5_000.0))
+        assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 0.0))
+        assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, -1.0))
+        assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", Double.NaN, 0.0))
+        assertFalse(FinanceInputRules.isValidSavingsGoal("", 100_000.0, 0.0))
+
+        assertTrue(FinanceInputRules.isValidContribution(1.0))
+        assertFalse(FinanceInputRules.isValidContribution(0.0))
+        assertFalse(FinanceInputRules.isValidContribution(Double.NEGATIVE_INFINITY))
     }
 }
