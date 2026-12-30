@@ -42,19 +42,19 @@ enum class AccentPalette(
     ),
     INDIGO_NEURAL(
         id = "indigo",
-        displayName = "Indigo Slate",
-        primaryLight = Color(0xFF3B4EC4),
+        displayName = "Royal Violet",
+        primaryLight = Color(0xFF5138D8),
         onPrimaryLight = Color(0xFFFFFFFF),
-        primaryContainerLight = Color(0xFFE1E4FF),
-        onPrimaryContainerLight = Color(0xFF0B145C),
-        secondaryLight = Color(0xFF585D72),
-        tertiaryLight = Color(0xFF6B5474),
-        primaryDark = Color(0xFFBAC3FF),
-        onPrimaryDark = Color(0xFF102087),
-        primaryContainerDark = Color(0xFF2838A3),
-        onPrimaryContainerDark = Color(0xFFE1E4FF),
-        secondaryDark = Color(0xFFC2C5D8),
-        tertiaryDark = Color(0xFFD9BEDF)
+        primaryContainerLight = Color(0xFFEAE5FF),
+        onPrimaryContainerLight = Color(0xFF21105F),
+        secondaryLight = Color(0xFF5F5A72),
+        tertiaryLight = Color(0xFF76518F),
+        primaryDark = Color(0xFFC6B8FF),
+        onPrimaryDark = Color(0xFF2B176F),
+        primaryContainerDark = Color(0xFF4932A5),
+        onPrimaryContainerDark = Color(0xFFEAE5FF),
+        secondaryDark = Color(0xFFC8C1D8),
+        tertiaryDark = Color(0xFFE0BDF3)
     ),
     EMERALD_PULSE(
         id = "emerald",
@@ -112,16 +112,16 @@ enum class AccentPalette(
 }
 
 // Refined minimalist light porcelain surfaces (clean editorial contrast)
-val LightBackground = Color(0xFFF4F7FB)
+val LightBackground = Color(0xFFFAF9FF)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFE9EFF6)
+val LightSurfaceVariant = Color(0xFFF0EDFA)
 val LightSurfaceContainerLow = Color(0xFFFFFFFF)
-val LightSurfaceContainer = Color(0xFFEEF3FA)
-val LightSurfaceContainerHigh = Color(0xFFE2EBF5)
-val LightOnSurface = Color(0xFF0C1524)
-val LightOnSurfaceVariant = Color(0xFF475569)
+val LightSurfaceContainer = Color(0xFFF3F0FC)
+val LightSurfaceContainerHigh = Color(0xFFEAE6F6)
+val LightOnSurface = Color(0xFF17152A)
+val LightOnSurfaceVariant = Color(0xFF625E72)
 val LightOutline = Color(0xFF94A3B8)
-val LightOutlineVariant = Color(0xFFDDE5F0)
+val LightOutlineVariant = Color(0xFFE5E0F0)
 
 // Refined deep obsidian glass dark surfaces
 val DarkBackground = Color(0xFF070B12)
