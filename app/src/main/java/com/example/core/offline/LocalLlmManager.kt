@@ -49,6 +49,7 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -110,6 +111,19 @@ internal suspend inline fun <T> runCatchingCancellable(block: suspend () -> T): 
     throw cancelled
 } catch (failure: Exception) {
     Result.failure(failure)
+}
+
+/** Convert an OkHttp cancellation failure into the manager's explicit pause/delete signal. */
+internal fun downloadCancellationFor(
+    failure: IOException,
+    cancelRequested: Boolean,
+    deleteRequested: Boolean
+): CancellationException? {
+    if (!cancelRequested) return null
+    return CancellationException(
+        if (deleteRequested) "Download cancelled and deleted by user."
+        else "Download paused by user."
+    ).also { it.initCause(failure) }
 }
 
 data class LocalModelDownloadState(
@@ -229,6 +243,12 @@ class LocalLlmManager(
     }
 
     fun shutdown() {
+        // OkHttp execute() is blocking; cancelling the manager scope alone does not reliably
+        // interrupt the active socket. Cancel the call before shutting down the scope.
+        downloadCancelRequested = true
+        downloadDeleteRequested = false
+        runCatching { activeDownloadCall?.cancel() }
+        activeDownloadCall = null
         runCatching { activeConversation?.cancelProcess() }
         runCatching { activeConversation?.close() }
         runCatching { activeEngine?.close() }
@@ -1297,7 +1317,15 @@ class LocalLlmManager(
             }
             val call = redirectSafeClient.newCall(reqBuilder.build())
             activeDownloadCall = call
-            val response = call.execute()
+            val response = try {
+                call.execute()
+            } catch (failure: IOException) {
+                throw downloadCancellationFor(
+                    failure = failure,
+                    cancelRequested = downloadCancelRequested,
+                    deleteRequested = downloadDeleteRequested
+                ) ?: failure
+            }
             if (response.code in REDIRECT_STATUS_CODES) {
                 val location = response.header("Location")?.trim().orEmpty()
                 response.close()
