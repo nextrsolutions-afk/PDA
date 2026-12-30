@@ -14,7 +14,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -49,6 +48,15 @@ data class DriveWorkspaceFile(
 ) {
     val isFolder: Boolean get() = mimeType == FOLDER_MIME_TYPE
     val isGoogleDocFamily: Boolean get() = mimeType.startsWith("application/vnd.google-apps.") && !isFolder
+
+    /** Preserve coroutine cancellation while converting ordinary failures to Result. */
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
+    }
 
     companion object {
         const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
@@ -282,7 +290,8 @@ class GoogleDriveWorkspaceClient(
             val destFile = File(targetDir, "${safeAcct}_${file.id}_$safeName$extSuffix")
             val lockKey = "${targetDir.canonicalPath}/$safeAcct/${file.id}"
             val cacheLock = cachePromotionLocks.computeIfAbsent(lockKey) { Mutex() }
-            cacheLock.withLock {
+            cacheLock.lock()
+            try {
             // Unique staging files prevent simultaneous downloads of the same Drive item
             // from writing into or deleting each other's partial data.
             val tempFile = File.createTempFile("${destFile.name}.", ".tmp", targetDir)
@@ -349,6 +358,8 @@ class GoogleDriveWorkspaceClient(
                 tempFile.delete()
                 throw e
             }
+            } finally {
+                cacheLock.unlock()
             }
         }
     }
