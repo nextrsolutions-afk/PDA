@@ -380,3 +380,11 @@ Append a new entry using this structure:
 - Commits: `f44af7a3cecb9e12fdbce6329719f56d1f3723cb` (source) and `db92ead32fa2cfcb07cc5f2241577a1eced52797` (test).
 - Latest known PR #38 workflow run #52782894910 was still running when inspected (unit/Robolectric tests and debug APK build in progress). The later commits require their own exact-head CI evidence; none was returned at the time of this entry.
 - No device validation, OAuth live test, merge, or DONE claim.
+
+## 2026-12-30 — ChatGPT 1 — DRIVE-001 — exact-head CI and metadata semantics
+
+- Rechecked current PR #38 head `db92ead32fa2cfcb07cc5f2241577a1eced52797`.
+- Exact-head Android CI run #52783359625 completed successfully: Debug APK job SUCCESS; Unit/Robolectric Tests & Android Lint job SUCCESS.
+- Verified that cache release preserves `localOriginalDeleted` rather than marking the original as deleted. The test explicitly asserts false after releasing only the cached copy.
+- Posted exact-head CI and source-review note in PR #38 comment #8227011191.
+- PR #38 remains open/unmerged. No physical Android device or live Google OAuth validation is claimed; final source review remains pending.
