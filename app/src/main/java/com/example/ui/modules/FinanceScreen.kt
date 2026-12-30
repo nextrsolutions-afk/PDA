@@ -274,12 +274,24 @@ fun FinanceScreen(
 
             if (filteredTx.isEmpty()) {
                 item(key = "tx_empty") {
+                    val hasActiveFilter = searchQuery.isNotBlank() || filterType != null
                     PdaEmptyState(
                         icon = Icons.Rounded.AccountBalanceWallet,
-                        title = "No transactions recorded",
-                        description = "Tap + to record income or expenses in PKR.",
-                        actionLabel = "Record Transaction",
-                        onAction = { showAddTx = true }
+                        title = if (hasActiveFilter) "No matching transactions" else "No transactions recorded",
+                        description = if (hasActiveFilter) {
+                            "Try a different search term or clear the transaction filters."
+                        } else {
+                            "Tap + to record income or expenses in PKR."
+                        },
+                        actionLabel = if (hasActiveFilter) "Clear filters" else "Record Transaction",
+                        onAction = {
+                            if (hasActiveFilter) {
+                                searchQuery = ""
+                                filterType = null
+                            } else {
+                                showAddTx = true
+                            }
+                        }
                     )
                 }
             } else {
@@ -372,10 +384,15 @@ fun FinanceScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    val enteredAmount = amountText.toDoubleOrNull()
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
                         label = { Text("Amount (PKR)") },
+                        supportingText = if (amountText.isNotBlank() && (enteredAmount == null || !enteredAmount.isFinite() || enteredAmount <= 0.0)) {
+                            { Text("Enter a finite amount greater than zero.") }
+                        } else null,
+                        isError = amountText.isNotBlank() && (enteredAmount == null || !enteredAmount.isFinite() || enteredAmount <= 0.0),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -395,13 +412,16 @@ fun FinanceScreen(
                 }
             },
             confirmButton = {
-                val amount = amountText.toDoubleOrNull() ?: 0.0
+                val amount = amountText.toDoubleOrNull()
                 Button(
                     onClick = {
-                        viewModel.addTransaction(type, title, amount, category, note)
-                        showAddTx = false
+                        amount?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                            viewModel.addTransaction(type, title.trim(), it, category.trim(), note.trim())
+                            showAddTx = false
+                        }
                     },
-                    enabled = title.isNotBlank() && amount > 0.0
+                    enabled = title.isNotBlank() && category.isNotBlank() &&
+                        amount != null && amount.isFinite() && amount > 0.0
                 ) { Text("Save") }
             },
             dismissButton = {
@@ -416,20 +436,30 @@ fun FinanceScreen(
             onDismissRequest = { showBudgetDialog = false },
             title = { Text("Monthly Budget (PKR)") },
             text = {
+                val budgetValue = budgetText.toDoubleOrNull()
                 OutlinedTextField(
                     value = budgetText,
                     onValueChange = { budgetText = it },
                     label = { Text("Monthly limit in PKR") },
+                    supportingText = if (budgetText.isNotBlank() && (budgetValue == null || !budgetValue.isFinite() || budgetValue <= 0.0)) {
+                        { Text("Enter a finite budget greater than zero.") }
+                    } else null,
+                    isError = budgetText.isNotBlank() && (budgetValue == null || !budgetValue.isFinite() || budgetValue <= 0.0),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    val v = budgetText.toDoubleOrNull() ?: 50000.0
-                    viewModel.setOverallMonthlyBudget(v)
-                    showBudgetDialog = false
-                }) { Text("Save") }
+                val budgetValue = budgetText.toDoubleOrNull()
+                Button(
+                    enabled = budgetValue != null && budgetValue.isFinite() && budgetValue > 0.0,
+                    onClick = {
+                        budgetValue?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                            viewModel.setOverallMonthlyBudget(it)
+                            showBudgetDialog = false
+                        }
+                    }
+                ) { Text("Save") }
             },
             dismissButton = {
                 TextButton(onClick = { showBudgetDialog = false }) { Text("Cancel") }
@@ -456,10 +486,16 @@ fun FinanceScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    val targetValue = target.toDoubleOrNull()
+                    val initialValue = initial.toDoubleOrNull()
                     OutlinedTextField(
                         value = target,
                         onValueChange = { target = it },
                         label = { Text("Target (PKR)") },
+                        supportingText = if (target.isNotBlank() && (targetValue == null || !targetValue.isFinite() || targetValue <= 0.0)) {
+                            { Text("Enter a finite target greater than zero.") }
+                        } else null,
+                        isError = target.isNotBlank() && (targetValue == null || !targetValue.isFinite() || targetValue <= 0.0),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -467,19 +503,30 @@ fun FinanceScreen(
                         value = initial,
                         onValueChange = { initial = it },
                         label = { Text("Initial saved (PKR)") },
+                        supportingText = if (initial.isNotBlank() && (initialValue == null || !initialValue.isFinite() || initialValue < 0.0)) {
+                            { Text("Enter zero or a positive finite amount.") }
+                        } else null,
+                        isError = initial.isNotBlank() && (initialValue == null || !initialValue.isFinite() || initialValue < 0.0),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
-                val targetVal = target.toDoubleOrNull() ?: 0.0
+                val targetVal = target.toDoubleOrNull()
+                val initialVal = initial.toDoubleOrNull()
                 Button(
                     onClick = {
-                        viewModel.createSavingsGoal(title, targetVal, initial.toDoubleOrNull() ?: 0.0)
-                        showSavingsDialog = false
+                        if (targetVal != null && initialVal != null &&
+                            targetVal.isFinite() && targetVal > 0.0 &&
+                            initialVal.isFinite() && initialVal >= 0.0
+                        ) {
+                            viewModel.createSavingsGoal(title.trim(), targetVal, initialVal)
+                            showSavingsDialog = false
+                        }
                     },
-                    enabled = title.isNotBlank() && targetVal > 0.0
+                    enabled = title.isNotBlank() && targetVal != null && targetVal.isFinite() &&
+                        targetVal > 0.0 && initialVal != null && initialVal.isFinite() && initialVal >= 0.0
                 ) { Text("Create") }
             },
             dismissButton = {
