@@ -115,7 +115,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | Task | Owner | Current status | Branch / PR | Next action |
 |---|---|---|---|---|
 | DOC-001 — Three-agent blueprint and workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | Verify docs CI/review; do not merge without owner approval |
-| LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | REVIEW | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Import collision fix submitted; Unit/Robolectric and APK checks passed on current head; Android Lint pending |
+| LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | REVIEW | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Import collision fix submitted; Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on current head |
 | SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | REVIEW | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 | Audit identified raw agent-tool audit parameters; redaction fix and regression tests submitted; CI/review pending |
 | QA-001 — Test/lint audit | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and creates unique branch |
 | DOC-002 — README feature verification | ChatGPT 2 | OPEN (queued) | Not started | Start after QA-001 is handed to review |
@@ -165,7 +165,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [x] Defined isolated branches, PR-based handoffs, no-merge-without-owner-approval, and evidence-based reporting.
 
 ### In progress
-- [ ] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 in review; current-head Unit/Robolectric and APK checks passed; Android Lint pending. Latest change prevents same-name SAF imports from overwriting installed model files; regression test added. Current head CI is still unverified.
+- [ ] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 in review; current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Latest change prevents same-name SAF imports from overwriting installed model files; regression test added. Current head CI passed.
 - [ ] ChatGPT 1: review and coordinate PR #23 documentation.
 - [ ] ChatGPT 2: QA-001.
 - [ ] Gemini: VOICE-001.
