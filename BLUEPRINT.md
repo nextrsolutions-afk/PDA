@@ -194,3 +194,6 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - No task is marked blocked at the time this blueprint revision was prepared.
 - Agent work not yet performed in a session remains unverified.
 - Physical-device validation, live OAuth, and real offline wake-word inference remain unverified; no such claims are made.
+
+
+QA-002 latest evidence (2026-12-30): PR #41 head `9f222c5802c426a02ce415cabe7c15d3fd02bf84`. Run #394's emulator booted successfully after ~926 seconds; job failed before instrumentation because the diagnostic EXIT trap had shell quoting syntax error. Fixed by collecting diagnostics sequentially after Gradle exits, preserving Gradle's exit status. Awaiting CI execution on the corrected head; QA-002 remains REVIEW, not DONE.
