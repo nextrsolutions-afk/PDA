@@ -1056,6 +1056,29 @@ class LocalLlmAndGeminiRepairTest {
     }
 
     @Test
+    fun importedModelFilename_neverOverwritesAnExistingModel() {
+        val original = "sample.litertlm"
+        val hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+        assertEquals(
+            original,
+            LocalLlmManager.resolveUniqueImportFileName(original, hash, emptySet())
+        )
+        assertEquals(
+            "sample-0123456789ab.litertlm",
+            LocalLlmManager.resolveUniqueImportFileName(original, hash, setOf(original))
+        )
+        assertEquals(
+            "sample-0123456789ab-2.litertlm",
+            LocalLlmManager.resolveUniqueImportFileName(
+                original,
+                hash,
+                setOf(original, "sample-0123456789ab.litertlm")
+            )
+        )
+    }
+
+    @Test
     fun localDownloadShutdown_mapsSocketCancellationToPauseOrDelete() {
         val ioFailure = IOException("Canceled")
 
