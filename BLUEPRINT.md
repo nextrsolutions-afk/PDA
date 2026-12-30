@@ -88,18 +88,20 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 **Current task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
 
-- **Status:** REVIEW — draft PR #41 is open; emulator boot timeout is being addressed; no instrumentation pass is claimed.
+- **Status:** REVIEW — draft PR #41 is open; the emulator boots but the runner's post-boot ADB setup fails before Gradle starts; a leaner Google ATD image is under validation. No instrumentation pass is claimed.
 - **Branch:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci-clean`.
 - **Base SHA:** `d71df996a00082bd5bf36da414cc12a61921c999` (latest observed `main` at branch creation).
 - **Latest branch / PR head:** `be6d9f5d31a2972b068dc638e08624618c2bc3b1` (based on main `d71df996a00082bd5bf36da414cc12a61921c999`).
-- Added a separate API 35 Google APIs x86_64 emulator job invoking `:app:connectedDebugAndroidTest`, with a 40-minute job timeout, 1,200-second emulator boot timeout, job-level TCG opt-in, and instrumentation report upload.
+- Added a separate API 35 x86_64 emulator job invoking `:app:connectedDebugAndroidTest`, with a 40-minute job timeout, 1,200-second emulator boot timeout, job-level TCG opt-in, and instrumentation report upload. Current strategy uses the supported `google_atd` image with 4 emulator cores.
 - Replaced the generated package-name-only instrumentation template with a deterministic launcher Activity/window attachment smoke test.
 - Added `docs/QA-002-ci-and-instrumentation-audit.md` covering CI architecture, 15-file test inventory, app-startup dependency audit, launcher test review, cross-layer regression matrix, emulator diagnostics, and reproducibility/security boundaries.
 - Inspected the actual `reactivecircus/android-emulator-runner@v2` implementation and found it kills the AVD immediately after its script exits. Moved ADB inventory, bounded logcat, API level and build fingerprint capture into an EXIT trap inside the action script, preserving the Gradle exit code; diagnostics and connected-test reports are uploaded together for 14 days.
 - Validated the EXIT-trap failure path locally: diagnostics were written and a deliberately failing command retained exit status 1. This is shell-level validation, not emulator test evidence.
 - This branch starts from latest observed main and changes only QA workflow/test/audit plus the task-tracking docs. It does not modify voice or Drive source.
-- Run #384 (`52782978775`) on exact PR head `be6d9f5d31a2972b068dc638e08624618c2bc3b1` completed: Debug APK and Unit/Robolectric/Lint passed; emulator failed before the action script with `Timeout waiting for emulator to boot`. Inspection of `reactivecircus/android-emulator-runner@v2/action.yml` confirmed the default boot timeout is 600 seconds. The workflow now sets `emulator-boot-timeout: 1200` and job `timeout-minutes: 40` in commit `6335098605dacff737514cb10de00a0ca7fb4787`. The resulting exact-head CI run is pending. No emulator test pass or instrumentation report is claimed.
-- Next: inspect the new workflow commit's emulator job and logs; if software-TCG boot still fails after 1,200 seconds, evaluate an alternative supported runner/image strategy based on logs. Do not merge or mark DONE.
+- Run #384 (`52782978775`) initially timed out before boot at the default 600-second action limit. Commit `6335098605dacff737514cb10de00a0ca7fb4787` raised boot timeout to 1,200 seconds and job timeout to 40 minutes. Run #388 (`52789486083`) then reached `sys.boot_completed=1` after 566,951ms, but the action failed during its own unconditional `adb shell input keyevent 82` post-boot setup with exit 224 / broken-pipe errors; Gradle's script never started. This proves boot timeout alone is insufficient.
+- Follow-up strategy commit `dfae583a026de2df81be1128edf3799c1f49340d` switches API 35 from `google_apis` to the supported lean `google_atd` image and sets 4 emulator cores. Its CI result must be inspected before claiming the runner is stable.
+- Separate current-main issue: main SHA `94dab9b0a69f00c7ae5b253a1b93415eee7a02d4` fails APK and unit compilation due to duplicate Gemini-owned `clearForTesting()` and `isVoiceConversationActiveForTesting()` methods in `AssistantViewModel.kt`. Exact evidence was posted on PR #41; ChatGPT 2 did not edit voice source.
+- Next: inspect the google_atd run, check whether current main compile blocker has been fixed by the voice owner/coordinator, and rerun evidence only as naturally triggered by PR updates. Do not merge or mark DONE.
 
 ### Gemini — Voice Specialist
 
@@ -178,7 +180,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### In progress
 - [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
-- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; clean PR #41 is in REVIEW. Exact-head run #384 confirmed APK and unit/lint success but emulator boot timed out before tests; workflow boot timeout increased to 1,200 seconds and job limit to 40 minutes in commit `6335098605dacff737514cb10de00a0ca7fb4787`. Run #388 on that workflow commit is currently testing.
+- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; PR #41 remains in REVIEW. Run #388 booted after 566,951ms but runner ADB post-boot setup failed before Gradle. Follow-up commit `dfae583a026de2df81be1128edf3799c1f49340d` switches to API 35 `google_atd` with 4 cores; CI pending. Main compile blocker from duplicate Gemini-owned test helpers was documented on PR #41.
 - [~] Gemini: VOICE-001 — complete locally (`docs/VOICE-001-architecture-and-audit.md`, `VoiceDiagnostics`, FIFO wake queue, null-intent recreation guard, `wakePhraseMode` error propagation, TTS guards, Sherpa-ONNX adapter, `137/137` tests, lint exit 0, `81M` debug APK); awaiting GitHub push/PR, `AGENT_SHARED_LOG.md` sync, & ChatGPT 1 review.
 
 ### Remaining / queued
