@@ -88,8 +88,8 @@ fun EditDashboardScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("edit_dashboard_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "intro") {
             PdaCard {
@@ -100,8 +100,8 @@ fun EditDashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Customize Your Home Dashboard",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Customize Home Dashboard",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))

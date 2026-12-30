@@ -128,8 +128,8 @@ fun FocusModeScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("focus_mode_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "focus_status") {
             PdaCard {
@@ -469,8 +469,8 @@ fun DynamicPagesScreen(
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "dynamic_header") {
                 PdaCard {
@@ -766,8 +766,8 @@ fun DynamicPageDetailScreen(
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "detail_header") {
                 PdaCard {

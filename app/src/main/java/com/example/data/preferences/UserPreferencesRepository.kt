@@ -185,7 +185,7 @@ data class PendingLocalDownloadSpec(
 data class UserPreferences(
     val userName: String = "Alex",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentPalette: AccentPalette = AccentPalette.CYAN_FOCUS,
+    val accentPalette: AccentPalette = AccentPalette.INDIGO_NEURAL,
     val useDynamicColor: Boolean = false,
     val language: AssistantLanguage = AssistantLanguage.ENGLISH,
     val ttsEnabled: Boolean = true,
@@ -363,7 +363,7 @@ class UserPreferencesRepository(
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
             }.getOrDefault(ThemeMode.SYSTEM),
-            accentPalette = AccentPalette.fromId(prefs[Keys.ACCENT_PALETTE] ?: AccentPalette.CYAN_FOCUS.id),
+            accentPalette = AccentPalette.fromId(prefs[Keys.ACCENT_PALETTE] ?: AccentPalette.INDIGO_NEURAL.id),
             useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             language = AssistantLanguage.fromName(prefs[Keys.LANGUAGE] ?: AssistantLanguage.ENGLISH.name),
             ttsEnabled = prefs[Keys.TTS_ENABLED] ?: true,

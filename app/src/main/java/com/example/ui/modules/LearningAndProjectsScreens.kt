@@ -90,13 +90,13 @@ fun LearningScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "learning_header") {
                 Column {
                     if (showTitle) {
-                        Text("Learning & Knowledge", style = MaterialTheme.typography.headlineMedium)
+                        Text("Learning & Knowledge", style = MaterialTheme.typography.headlineSmall)
                     }
                     Text(
                         text = "${state.subjects.size} subjects • ${state.learningChapters.size} chapters • $totalMinutes min studied",

@@ -106,12 +106,12 @@ fun FinanceScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "finance_header") {
                 Column {
-                    Text("Personal Finance (PKR)", style = MaterialTheme.typography.headlineMedium)
+                    Text("Personal Finance (PKR)", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         text = "Local ledger in Pakistani Rupees. No external bank connections.",
                         style = MaterialTheme.typography.bodySmall,

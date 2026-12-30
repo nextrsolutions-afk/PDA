@@ -103,8 +103,8 @@ fun ImageStudioScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("image_studio_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "image_studio_header") {
             PdaCard {
@@ -247,7 +247,7 @@ fun ImageStudioScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(190.dp)
+                            .height(160.dp)
                             .clip(MaterialTheme.shapes.small)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
