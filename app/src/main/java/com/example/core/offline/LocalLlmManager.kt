@@ -54,6 +54,7 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class LocalLlmRuntimeState(val label: String) {
     DISABLED("Disabled"),
@@ -197,6 +198,7 @@ class LocalLlmManager(
     // Only one model download may own the shared activeDownloadCall and .part-file state.
     private val downloadMutex = Mutex()
     private val stateMutex = Mutex()
+    private val shutdownRequested = AtomicBoolean(false)
     private val json = Json { ignoreUnknownKeys = true }
 
     private val rawBaseHttpClient = customHttpClient ?: OkHttpClient.Builder()
@@ -248,22 +250,42 @@ class LocalLlmManager(
     }
 
     fun shutdown() {
-        // OkHttp execute() is blocking; cancelling the manager scope alone does not reliably
-        // interrupt the active socket. Cancel the call before shutting down the scope.
+        if (!shutdownRequested.compareAndSet(false, true)) return
+
+        // OkHttp execute() is blocking; cancel its socket before beginning runtime cleanup.
         downloadCancelRequested = true
         downloadDeleteRequested = false
         runCatching { activeDownloadCall?.cancel() }
         activeDownloadCall = null
+
+        // Request native inference cancellation, but never close a Conversation or Engine
+        // concurrently with streamGenerate(). The runtime mutex serializes final cleanup.
         runCatching { activeConversation?.cancelProcess() }
-        runCatching { activeConversation?.close() }
-        runCatching { activeEngine?.close() }
-        activeConversation = null
-        activeEngine = null
-        loadedModelPath = null
-        loadedMaxTokens = 0
-        @Suppress("OPT_IN_USAGE")
-        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-        runCatching { inferenceExecutor.shutdownNow() }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val runtimeReleased = kotlinx.coroutines.withTimeoutOrNull(SHUTDOWN_RUNTIME_TIMEOUT_MS) {
+                runtimeMutex.withLock {
+                    withContext(inferenceDispatcher) {
+                        runCatching { activeConversation?.close() }
+                        activeConversation = null
+                        runCatching { activeEngine?.close() }
+                        activeEngine = null
+                        loadedModelPath = null
+                        loadedMaxTokens = 0
+                    }
+                }
+                true
+            } == true
+
+            if (runtimeReleased) {
+                inferenceDispatcher.close()
+            } else {
+                // Native inference did not release the runtime lock in time. Do not race it
+                // by closing native objects from this thread; interrupt queued executor work.
+                runCatching { inferenceExecutor.shutdownNow() }
+            }
+            @Suppress("OPT_IN_USAGE")
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
     }
 
     private suspend fun getSelectedModelOrFirst(): LocalModelEntity? {
@@ -608,6 +630,9 @@ class LocalLlmManager(
         modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String {
+        if (shutdownRequested.get()) {
+            throw CancellationException("Local LLM manager has been shut down.")
+        }
         val prefs = preferencesRepo.preferencesFlow.first()
         if (!prefs.localAiEnabled) {
             throw IllegalStateException("${LocalLlmAvailabilityReason.LOCAL_AI_DISABLED.label}: Local AI is OFF. Enable Local AI in Offline System first.")
@@ -668,6 +693,9 @@ class LocalLlmManager(
             runtimeMutex.withLock {
                 var conversation: Conversation? = null
                 try {
+                    if (shutdownRequested.get()) {
+                        throw CancellationException("Local LLM manager has been shut down.")
+                    }
                     if (!preferencesRepo.preferencesFlow.first().localAiEnabled) {
                         throw CancellationException("Local AI was disabled before inference started.")
                     }
@@ -1677,6 +1705,7 @@ class LocalLlmManager(
     companion object {
         const val STORAGE_SAFETY_MARGIN_BYTES = 64L * 1024L * 1024L
         private const val MAX_REDIRECTS = 10
+        private const val SHUTDOWN_RUNTIME_TIMEOUT_MS = 15_000L
         private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 
         /**
