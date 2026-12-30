@@ -77,6 +77,12 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Added audit-only sanitization for secret fields, free-text payload fields, inline bearer/API-key tokens, credential URLs, and PII; original tool execution parameters remain unchanged.
 - Added regression coverage and reviewed/merged PR #25 after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `d0625bb478e828e29c65cab8fdd85dfcc460bc81`. Merge commit: `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
 
+**Next task: DRIVE-001 — Google Drive cache integrity and PR #21 review**
+- Review the current open PR #21 (`fix/drive-cache-promotion`) against the latest `main`; do not push to or force-update its branch.
+- Verify cancellation propagation, unique staging-file behavior, previous-cache preservation, remote-size validation, post-promotion checks, metadata consistency, and resumable upload boundary handling.
+- Identify only concrete defects supported by source and tests. Implement any necessary follow-up on a separate `chatgpt/drive-001-cache-integrity-review` branch, with focused regression tests. If PR #21 already covers a behavior, do not duplicate it.
+- Run relevant unit/Robolectric tests and lint; report exact commit/CI evidence. Keep Drive OAuth/live-account and physical-device validation explicitly unverified unless performed.
+
 **Coordinator duties**
 - Review ChatGPT 2 and Gemini branches/PRs when they appear.
 - Check changed files, behavior, tests, privacy, lifecycle, migration safety, and exact-SHA CI.
@@ -102,6 +108,11 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Corrected unsupported `.gguf` claims to `.litertlm`, documented Room schema v7 and migrations 1→2 through 6→7, switched build commands to `./gradlew`, and clarified that SDK 36/Robolectric CI is not physical-device certification.
 - Evidence report: `docs/DOC-002-readme-feature-claim-audit.md`. Merge commit: `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
 
+**Next task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
+- ChatGPT 2 must inspect the CI workflow, instrumentation test source, runner/dependencies, emulator API compatibility, GitHub-hosted runner limits, and existing PRs.
+- Add a separate emulator-backed `connectedDebugAndroidTest` job only if a meaningful deterministic instrumentation test and a reliable, bounded CI setup can be validated. Otherwise submit a documented implementation plan with exact blockers; do not change unrelated Gradle/plugin versions.
+- Do not overlap Gemini voice tests or ChatGPT 1 Drive/local-LLM work.
+
 ### Gemini — Voice Specialist
 
 **Primary task: VOICE-001 — Voice, wake-word, and device lifecycle hardening**
@@ -123,6 +134,8 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | QA-001 — Test/lint audit | ChatGPT 2 | DONE | `docs/qa-001-audit-integration` / PR #28 | Audit report reviewed and integrated; emulator-backed instrumentation CI is a separate follow-up, not an unverified change in QA-001 |
 | DOC-002 — README feature verification | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | README corrections and evidence report integrated; exact-head CI passed; merge `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff` |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
+| QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and evaluates the smallest reliable emulator job |
+| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | IN_PROGRESS | `chatgpt/drive-001-cache-integrity-review` (planned) | Review PR #21 against current main; implement only verified gaps on a separate branch |
 
 ## 6. Required progress updates
 
@@ -172,12 +185,14 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
 - [x] ChatGPT 2: QA-001 evidence audit reviewed and integrated in PR #28; no source/config change made because the emulator job needs separate runtime/cost validation.
 - [ ] Gemini: VOICE-001.
+- [ ] ChatGPT 2: QA-002 emulator-backed instrumentation CI.
+- [ ] ChatGPT 1: DRIVE-001 review of Drive cache integrity and PR #21.
 
 ### Remaining / queued
 - [x] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Audit-only redaction preserves original parameters for tool execution. Merge commit `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
 - [x] ChatGPT 2: DOC-002 README feature-claim verification — PR #26 merged after exact-head CI success; `.litertlm`, Room v7, wrapper build commands, and device-validation wording corrected.
 - [ ] Review and integrate agent PRs only after owner authorization.
-- [ ] Consider a separately scoped emulator-backed instrumentation CI task; QA-001 identified that existing instrumentation sources are not executed by current CI.
+- [ ] ChatGPT 2: QA-002 — evaluate and, if reliable, implement a separate emulator-backed instrumentation CI job.
 - [ ] Run final regression checks on the integrated default branch.
 - [ ] Keep feature-status claims aligned with source and CI evidence.
 
