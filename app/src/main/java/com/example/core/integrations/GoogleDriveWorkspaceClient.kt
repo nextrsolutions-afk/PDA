@@ -381,6 +381,7 @@ class GoogleDriveWorkspaceClient(
                 var backupFile: File? = null
                 var previousFileMoved = false
                 var newFilePromoted = false
+                var metadataCommitted = false
                 try {
                     val downloadedBytes = FileOutputStream(tempFile).use { fos ->
                         val bytes = streamDownloadToOutput(
@@ -413,39 +414,50 @@ class GoogleDriveWorkspaceClient(
 
                     val policy = preferencesRepo.preferencesFlow.first().cloudStoragePolicy
                     val existingMeta = aiMemoryRepo.getCloudFileByDriveId(accountKey, file.id)
-                    aiMemoryRepo.upsertCloudFile(
-                        CloudFileMetadataEntity(
-                            id = existingMeta?.id ?: 0L,
-                            accountKey = accountKey,
-                            driveFileId = file.id,
-                            parentFolderId = file.parents.firstOrNull() ?: "root",
-                            fileName = file.name,
-                            mimeType = file.mimeType,
-                            sizeBytes = destFile.length().coerceAtLeast(file.sizeBytes),
-                            modifiedTime = file.modifiedTime,
-                            localCachePath = destFile.absolutePath,
-                            storagePolicy = policy.name,
-                            syncStatus = "CACHED",
-                            isEncrypted = file.name.endsWith(".pdaenc", ignoreCase = true) ||
-                                (existingMeta?.isEncrypted ?: false),
-                            localOriginalDeleted = false
+                    // Keep the metadata commit marker with the Room write. If cancellation
+                    // arrives immediately after the DAO commits, the promoted file must remain
+                    // in place because the database now points to it.
+                    withContext(NonCancellable) {
+                        aiMemoryRepo.upsertCloudFile(
+                            CloudFileMetadataEntity(
+                                id = existingMeta?.id ?: 0L,
+                                accountKey = accountKey,
+                                driveFileId = file.id,
+                                parentFolderId = file.parents.firstOrNull() ?: "root",
+                                fileName = file.name,
+                                mimeType = file.mimeType,
+                                sizeBytes = destFile.length().coerceAtLeast(file.sizeBytes),
+                                modifiedTime = file.modifiedTime,
+                                localCachePath = destFile.absolutePath,
+                                storagePolicy = policy.name,
+                                syncStatus = "CACHED",
+                                isEncrypted = file.name.endsWith(".pdaenc", ignoreCase = true) ||
+                                    (existingMeta?.isEncrypted ?: false),
+                                localOriginalDeleted = false
+                            )
                         )
-                    )
-
-                    // The previous cache copy is no longer needed after metadata commits.
-                    backupFile?.delete()
+                        metadataCommitted = true
+                        // The previous cache copy is no longer needed after metadata commits.
+                        backupFile?.delete()
+                    }
                     destFile
                 } catch (failure: Exception) {
-                    if (newFilePromoted && destFile.exists() && !destFile.delete()) {
-                        failure.addSuppressed(IOException("Unable to remove the uncommitted Drive cache file."))
-                    }
                     val backupToRestore = backupFile
-                    if (previousFileMoved && backupToRestore != null &&
-                        backupToRestore.exists() && !backupToRestore.renameTo(destFile)
-                    ) {
-                        failure.addSuppressed(
-                            IOException("Unable to restore the previous Drive cache file; backup retained at ${backupToRestore.absolutePath}.")
-                        )
+                    if (metadataCommitted) {
+                        // Cancellation may be delivered when leaving NonCancellable. Preserve
+                        // the promoted file because committed metadata now references it.
+                        backupToRestore?.takeIf { it.exists() }?.delete()
+                    } else {
+                        if (newFilePromoted && destFile.exists() && !destFile.delete()) {
+                            failure.addSuppressed(IOException("Unable to remove the uncommitted Drive cache file."))
+                        }
+                        if (previousFileMoved && backupToRestore != null &&
+                            backupToRestore.exists() && !backupToRestore.renameTo(destFile)
+                        ) {
+                            failure.addSuppressed(
+                                IOException("Unable to restore the previous Drive cache file; backup retained at ${backupToRestore.absolutePath}.")
+                            )
+                        }
                     }
                     throw failure
                 } finally {
