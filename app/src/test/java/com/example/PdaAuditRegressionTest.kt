@@ -8,6 +8,8 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.ai.AgentToolRegistry
+import com.example.core.ai.sanitizeToolAuditParameters
+import com.example.core.ai.sanitizeToolAuditText
 import com.example.core.ai.SearchOutcome
 import com.example.core.ai.SearchProvider
 import com.example.core.ai.ToolProposal
@@ -51,6 +53,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -109,6 +112,33 @@ class PdaAuditRegressionTest {
         db.close()
         dataStoreScope.cancel()
         prefsFile.delete()
+    }
+
+    @Test
+    fun agentAuditSanitizer_redactsCredentialsPiiAndFreeTextPayloads() {
+        val params = sanitizeToolAuditParameters(
+            mapOf(
+                "apiKey" to "secret-api-key-value",
+                "refresh_token" to "oauth-refresh-token-value",
+                "messageBody" to "Private email user@example.com and account details",
+                "query" to "Search for my personal information",
+                "title" to "Call 03001234567"
+            )
+        )
+        val json = JSONObject(params)
+        assertEquals("[REDACTED_SECRET]", json.getString("apiKey"))
+        assertEquals("[REDACTED_SECRET]", json.getString("refresh_token"))
+        assertEquals("[REDACTED_CONTENT]", json.getString("messageBody"))
+        assertEquals("[REDACTED_CONTENT]", json.getString("query"))
+        assertEquals("Call [REDACTED_PHONE]", json.getString("title"))
+
+        val safeSummary = sanitizeToolAuditText(
+            "Request to user@example.com using Bearer opaque-access-token"
+        )
+        assertFalse(safeSummary.contains("user@example.com"))
+        assertFalse(safeSummary.contains("opaque-access-token"))
+        assertTrue(safeSummary.contains("[REDACTED_EMAIL]"))
+        assertTrue(safeSummary.contains("[REDACTED_SECRET]"))
     }
 
     @Test
