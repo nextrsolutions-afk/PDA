@@ -159,8 +159,8 @@ fun DeviceIntegrationsScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("integrations_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "int_summary") {
             PdaCard {
