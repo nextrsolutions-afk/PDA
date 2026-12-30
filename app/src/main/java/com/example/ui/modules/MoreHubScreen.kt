@@ -61,7 +61,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.components.PdaHeroBannerCard
 import com.example.ui.components.PdaSectionHeader
 import com.example.ui.navigation.PdaRoute
 import com.example.ui.theme.LocalPdaColors
@@ -132,23 +131,16 @@ fun MoreHubScreen(
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "more_header") {
-            PdaHeroBannerCard(
-                bannerDrawableRes = R.drawable.img_workspace_banner_1796478202368,
-                title = "PDA Modules Hub",
-                subtitle = "Organized tools for daily productivity, smart workspaces, and security governance.",
-                badgeLabel = "Command Center",
-                badgeIcon = Icons.Rounded.AutoAwesome,
-                bannerHeightDp = 108
-            ) {
-                Text(
-                    text = "${productivityModules.size + workspaceAndAiModules.size + controlAndSystemModules.size} streamlined modules • Zero duplicate shortcuts",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
+            com.example.ui.components.PdaHeaderSummaryCard(
+                title = "Modules Hub",
+                subtitle = "Tools for productivity, connected workspaces, local AI, and security.",
+                icon = Icons.Rounded.AutoAwesome,
+                badgeLabel = "${productivityModules.size + workspaceAndAiModules.size + controlAndSystemModules.size} modules"
+            )
         }
 
         item(key = "sec_prod") {
+            Spacer(modifier = Modifier.height(4.dp))
             PdaSectionHeader(
                 title = "Productivity & Daily Life",
                 subtitle = "Planning, tasks, finance, notes, and learning"
@@ -163,6 +155,7 @@ fun MoreHubScreen(
         }
 
         item(key = "sec_workspace") {
+            Spacer(modifier = Modifier.height(4.dp))
             PdaSectionHeader(
                 title = "Workspace, AI & Creation",
                 subtitle = "Google Workspace, offline models, focus, and studios"
@@ -177,6 +170,7 @@ fun MoreHubScreen(
         }
 
         item(key = "sec_control") {
+            Spacer(modifier = Modifier.height(4.dp))
             PdaSectionHeader(
                 title = "Control, Privacy & System",
                 subtitle = "API routing, owner codes, permissions, and backups"
@@ -204,7 +198,7 @@ private fun ModuleBentoRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
     ) {
         items.forEach { item ->
             ModuleBentoTile(
@@ -227,14 +221,15 @@ private fun ModuleBentoTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pdaColors = LocalPdaColors.current
     Surface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(com.example.ui.theme.PdaRadii.card),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, pdaColors.glassBorder),
-        tonalElevation = 1.dp,
-        shadowElevation = if (pdaColors.isDark) 3.dp else 1.dp,
+        border = BorderStroke(
+            PdaSpacing.cardBorderWidth,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f)
+        ),
+        tonalElevation = 0.dp,
         modifier = modifier
             .heightIn(min = 104.dp)
             .minimumInteractiveComponentSize()
@@ -244,23 +239,15 @@ private fun ModuleBentoTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(PdaSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = accentTint.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, accentTint.copy(alpha = 0.28f)),
-                modifier = Modifier.size(38.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
-                        tint = accentTint,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+            com.example.ui.components.PdaIconBadge(
+                icon = item.icon,
+                containerColor = accentTint.copy(alpha = 0.13f),
+                contentColor = accentTint,
+                size = 38.dp,
+                iconSize = 19.dp
+            )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = item.title,
@@ -280,3 +267,4 @@ private fun ModuleBentoTile(
         }
     }
 }
+

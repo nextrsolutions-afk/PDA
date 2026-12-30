@@ -76,7 +76,6 @@ import com.example.R
 import com.example.ui.components.PdaCard
 import com.example.ui.components.PdaDestructiveButton
 import com.example.ui.components.PdaEmptyState
-import com.example.ui.components.PdaHeroBannerCard
 import com.example.ui.components.PdaPrimaryButton
 import com.example.ui.components.PdaSecondaryButton
 import com.example.ui.components.PdaSectionHeader
@@ -347,8 +346,21 @@ fun GoogleAccountsHubScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
                     ) {
+                        com.example.ui.components.PdaIconBadge(
+                            icon = Icons.Rounded.CloudDone,
+                            containerColor = if (rec.status == "COMPLETED") {
+                                LocalPdaColors.current.successContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (rec.status == "COMPLETED") {
+                                LocalPdaColors.current.success
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(rec.fileName, style = MaterialTheme.typography.titleSmall)
                             Text(

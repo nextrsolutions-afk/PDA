@@ -383,12 +383,11 @@ fun PdaTonalIconButton(
 fun PdaCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f),
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f),
     contentPadding: PaddingValues = PaddingValues(PdaSpacing.md),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val pdaColors = LocalPdaColors.current
     val cardModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()
@@ -402,8 +401,8 @@ fun PdaCard(
         shape = MaterialTheme.shapes.medium,
         color = containerColor,
         border = BorderStroke(PdaSpacing.cardBorderWidth, borderColor),
-        tonalElevation = if (pdaColors.isDark) 2.dp else 1.dp,
-        shadowElevation = if (pdaColors.isDark) 2.dp else 1.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),

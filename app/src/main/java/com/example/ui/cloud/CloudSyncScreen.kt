@@ -187,11 +187,11 @@ private fun FirebaseAuthGateContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CloudSync,
-                    contentDescription = "Firebase Cloud Sync",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(48.dp)
+                com.example.ui.components.PdaIconBadge(
+                    icon = Icons.Rounded.CloudSync,
+                    size = 56.dp,
+                    iconSize = 28.dp,
+                    cornerRadius = 18.dp
                 )
                 Text(
                     text = "Optional Firebase Cloud Sync",
@@ -265,11 +265,12 @@ private fun CloudSyncAuthenticatedContent(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudDone,
-                                contentDescription = "Connected",
-                                tint = LocalPdaColors.current.success,
-                                modifier = Modifier.size(28.dp)
+                            com.example.ui.components.PdaIconBadge(
+                                icon = Icons.Rounded.CloudDone,
+                                containerColor = LocalPdaColors.current.successContainer,
+                                contentColor = LocalPdaColors.current.success,
+                                size = 42.dp,
+                                iconSize = 20.dp
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {

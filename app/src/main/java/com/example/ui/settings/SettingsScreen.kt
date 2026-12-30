@@ -276,6 +276,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = prefs.language == lang,
                                 onClick = { viewModel.updateLanguage(lang) },
+                                shape = CircleShape,
                                 label = { Text(lang.label) },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             )
@@ -300,6 +301,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = prefs.themeMode == mode,
                                 onClick = { viewModel.updateThemeMode(mode) },
+                                shape = CircleShape,
                                 label = { Text(mode.label) },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             )
@@ -380,6 +382,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = prefs.searchProvider == p,
                                 onClick = { viewModel.updateSearchProvider(p) },
+                                shape = CircleShape,
                                 label = { Text(p.label) },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             )

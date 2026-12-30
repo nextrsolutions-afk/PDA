@@ -91,46 +91,40 @@ fun SecurityCenterScreen(
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
     ) {
         item(key = "sec_center_overview") {
-            PdaCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)) {
+                com.example.ui.components.PdaHeaderSummaryCard(
+                    title = "Owner Security Center",
+                    subtitle = "Salted PBKDF2-HMAC-SHA256 in Android Keystore. Never shared with AI prompts or backups.",
+                    icon = Icons.Rounded.Shield,
+                    badgeLabel = if (state.codeAConfigured && state.codeBConfigured) "Protected" else "Setup"
                 ) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    PdaSectionHeader(
-                        title = "Owner Authority & Security Center",
-                        subtitle = "Zero-exposure salted PBKDF2-HMAC-SHA256 storage inside Android Keystore. Never shared with AI prompts, tools, logs, or backups.",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PdaStatusChip(
-                        label = if (state.codeAConfigured) "Code A Set" else "Code A Not Set",
-                        containerColor = if (state.codeAConfigured) LocalPdaColors.current.successContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (state.codeAConfigured) LocalPdaColors.current.success else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    PdaStatusChip(
-                        label = if (state.codeBConfigured) "Code B Set" else "Code B Not Set",
-                        containerColor = if (state.codeBConfigured) LocalPdaColors.current.successContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (state.codeBConfigured) LocalPdaColors.current.success else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    PdaStatusChip(
-                        label = if (state.recoveryCodeConfigured) "Offline Recovery Ready" else "No Recovery Code",
-                        containerColor = if (state.recoveryCodeConfigured) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (state.recoveryCodeConfigured) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                statusMessage?.let { msg ->
-                    Spacer(modifier = Modifier.height(8.dp))
-                    PdaStatusChip(
-                        label = msg,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PdaStatusChip(
+                            label = if (state.codeAConfigured) "Code A Set" else "Code A Not Set",
+                            containerColor = if (state.codeAConfigured) LocalPdaColors.current.successContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (state.codeAConfigured) LocalPdaColors.current.success else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        PdaStatusChip(
+                            label = if (state.codeBConfigured) "Code B Set" else "Code B Not Set",
+                            containerColor = if (state.codeBConfigured) LocalPdaColors.current.successContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (state.codeBConfigured) LocalPdaColors.current.success else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        PdaStatusChip(
+                            label = if (state.recoveryCodeConfigured) "Recovery Ready" else "No Recovery Code",
+                            containerColor = if (state.recoveryCodeConfigured) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (state.recoveryCodeConfigured) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    statusMessage?.let { msg ->
+                        PdaStatusChip(
+                            label = msg,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
             }
         }

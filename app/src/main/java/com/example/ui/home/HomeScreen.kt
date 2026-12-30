@@ -348,7 +348,6 @@ private fun HomeGreetingHeader(
             onClick = onPrivacyClick,
             shape = RoundedCornerShape(50),
             color = chipColors.first,
-            border = BorderStroke(1.dp, chipColors.second.copy(alpha = 0.18f)),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .testTag("home_privacy_badge")
@@ -388,111 +387,86 @@ private fun HeroAssistantWidget(
 
     PdaCard(
         modifier = Modifier.testTag("widget_hero_assistant"),
-        borderColor = pdaColors.glassBorder,
-        contentPadding = PaddingValues(0.dp)
+        contentPadding = PaddingValues(PdaSpacing.md)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(if (isCompact) 78.dp else 108.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_hero_banner),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+            com.example.ui.components.PdaIconBadge(
+                icon = Icons.Rounded.AutoAwesome,
+                size = 42.dp,
+                iconSize = 20.dp
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0x77080E1A),
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            )
-                        )
-                    )
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    PdaStatusChip(
-                        label = if (state.preferences.inAppWakePhraseEnabled) {
-                            "\"Hello PDA\" Active"
-                        } else {
-                            "\"Hello PDA\" Assistant"
-                        },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        icon = Icons.Rounded.AutoAwesome
-                    )
-                    if (showSubtitle && !isCompact) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = state.activeProviderLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                FilledTonalIconButton(
-                    onClick = { onAsk("", true) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
-                        .testTag("home_voice_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = "Start Hello PDA voice input"
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (state.preferences.inAppWakePhraseEnabled) {
+                        "\"Hello PDA\" Active"
+                    } else {
+                        "Ask PDA"
+                    },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (showSubtitle && !isCompact) {
+                    Text(
+                        text = state.activeProviderLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+            FilledTonalIconButton(
+                onClick = { onAsk("", true) },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("home_voice_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "Start Hello PDA voice input"
+                )
+            }
         }
 
-        Column(
-            modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
-        ) {
-            OutlinedTextField(
-                value = quickInput,
-                onValueChange = { quickInput = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_quick_ask_input"),
-                placeholder = { Text("Ask PDA anything or issue a command...") },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                ),
-                shape = RoundedCornerShape(18.dp),
-                trailingIcon = {
-                    IconButton(
-                        onClick = {
-                            if (quickInput.isNotBlank()) {
-                                val prompt = quickInput
-                                quickInput = ""
-                                onAsk(prompt, false)
-                            } else {
-                                onOpenAssistant()
-                            }
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("home_quick_ask_send")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
+        Spacer(modifier = Modifier.height(PdaSpacing.sm))
+
+        OutlinedTextField(
+            value = quickInput,
+            onValueChange = { quickInput = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("home_quick_ask_input"),
+            placeholder = { Text("Ask PDA anything or issue a command...") },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            ),
+            shape = RoundedCornerShape(24.dp),
+            trailingIcon = {
+                IconButton(
+                    onClick = {
+                        if (quickInput.isNotBlank()) {
+                            val prompt = quickInput
+                            quickInput = ""
+                            onAsk(prompt, false)
+                        } else {
+                            onOpenAssistant()
+                        }
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("home_quick_ask_send")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Send to PDA",
                             tint = MaterialTheme.colorScheme.primary
                         )
@@ -501,6 +475,7 @@ private fun HeroAssistantWidget(
             )
 
             state.recentConversation?.let { recent ->
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -527,7 +502,6 @@ private fun HeroAssistantWidget(
                     )
                 }
             }
-        }
     }
 }
 

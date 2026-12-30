@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
@@ -163,49 +164,69 @@ fun DeviceIntegrationsScreen(
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
     ) {
         item(key = "int_summary") {
-            PdaCard {
-                PdaSectionHeader(
-                    title = "Integrations Center",
-                    subtitle = "$connectedCount cloud connectors • $grantedPermCount/${permissionItems.size} device permissions granted"
-                )
-                Spacer(modifier = Modifier.height(PdaSpacing.xs))
+            Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)) {
+                com.example.ui.components.PdaHeaderSummaryCard(
+                    title = "Integrations",
+                    subtitle = "Connect cloud services, Google Workspace, and local Android capabilities.",
+                    icon = Icons.Rounded.Hub,
+                    badgeLabel = "$connectedCount active"
+                ) {
+                    if (onNavigate != null) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PdaPrimaryButton(
+                                label = "Google Workspace",
+                                onClick = { onNavigate(PdaRoute.GoogleAccountsHub) },
+                                modifier = Modifier.testTag("integrations_open_google_workspace")
+                            )
+                            PdaSecondaryButton(
+                                label = "Gmail",
+                                onClick = { onNavigate(PdaRoute.GmailWorkspace()) },
+                                modifier = Modifier.testTag("integrations_open_gmail_workspace")
+                            )
+                            PdaSecondaryButton(
+                                label = "Drive",
+                                onClick = { onNavigate(PdaRoute.DriveWorkspace()) },
+                                modifier = Modifier.testTag("integrations_open_drive_workspace")
+                            )
+                            PdaSecondaryButton(
+                                label = "Message Queue",
+                                onClick = { onNavigate(PdaRoute.OfflineMessageQueue) }
+                            )
+                            PdaSecondaryButton(
+                                label = "Phone Control",
+                                onClick = { onNavigate(PdaRoute.PhoneControl) }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
+                ) {
+                    com.example.ui.components.PdaMetricTile(
+                        label = "Connectors",
+                        value = connectedCount.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    com.example.ui.components.PdaMetricTile(
+                        label = "Permissions",
+                        value = "$grantedPermCount/${permissionItems.size}",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(IntegrationCategoryFilter.entries) { filter ->
                         FilterChip(
                             selected = categoryFilter == filter,
                             onClick = { categoryFilter = filter },
+                            shape = androidx.compose.foundation.shape.CircleShape,
                             label = { Text(filter.label) },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("integration_filter_${filter.name.lowercase()}")
-                        )
-                    }
-                }
-                if (onNavigate != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PdaPrimaryButton(
-                            label = "Google Workspace Hub",
-                            onClick = { onNavigate(PdaRoute.GoogleAccountsHub) },
-                            modifier = Modifier.testTag("integrations_open_google_workspace")
-                        )
-                        PdaSecondaryButton(
-                            label = "Gmail Reader",
-                            onClick = { onNavigate(PdaRoute.GmailWorkspace()) },
-                            modifier = Modifier.testTag("integrations_open_gmail_workspace")
-                        )
-                        PdaSecondaryButton(
-                            label = "Drive Storage",
-                            onClick = { onNavigate(PdaRoute.DriveWorkspace()) },
-                            modifier = Modifier.testTag("integrations_open_drive_workspace")
-                        )
-                        PdaSecondaryButton(
-                            label = "Offline Message Queue",
-                            onClick = { onNavigate(PdaRoute.OfflineMessageQueue) }
-                        )
-                        PdaSecondaryButton(
-                            label = "Phone Control Services",
-                            onClick = { onNavigate(PdaRoute.PhoneControl) }
                         )
                     }
                 }
