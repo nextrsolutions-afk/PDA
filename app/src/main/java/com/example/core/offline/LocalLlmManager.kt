@@ -989,6 +989,9 @@ class LocalLlmManager(
         expectedSizeBytes: Long = 0L,
         allowMeteredOverride: Boolean = false
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+        if (shutdownRequested.get()) {
+            return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
         // Reject overlap and cleanup windows rather than replacing the active OkHttp call,
         // resetting cancellation flags, or writing while a delete operation is pending.
         if (downloadDeletePending || !downloadMutex.tryLock()) {
@@ -1484,6 +1487,9 @@ class LocalLlmManager(
         uri: Uri,
         expectedSha256: String = ""
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+        if (shutdownRequested.get()) {
+            return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
         val originalName = resolveDisplayName(uri) ?: "imported_model.litertlm"
         validateModelFormat(originalName).onFailure { err ->
             return@withContext Result.failure(err)
