@@ -45,36 +45,58 @@ Report task ID, status, branch, base/head SHA, files changed, model/runtime evid
 
 When the owner says “Finish your work” / “اپنا کام مکمل کرو”, immediately fetch the latest repository state and reread `BLUEPRINT.md` and `TASK_BOARD.md`. Resume unfinished VOICE-001 work or its open PR/CI/review feedback first. If VOICE-001 is fully handed off, check the latest blueprint for the next task explicitly assigned to Gemini and proceed without asking the owner to repeat details. Do not answer with status only. Make actual changes, run relevant checks, and record exact evidence and remaining work in the shared files. Do not merge or mark DONE. If no further Gemini task is assigned, report that to ChatGPT 1 rather than taking another agent's scope.
 
-## Extended execution plan — four substantial milestones
+## Extended execution plan — six substantial work packages
 
-Treat VOICE-001 as a deep engineering assignment, not a quick checklist. Work through these milestones in order. Each milestone must produce concrete repository evidence, and work may span multiple owner prompts/sessions. Do not stop after writing an audit report if a verified implementation/test improvement is possible.
+This is a deep engineering assignment intended to span multiple owner-started sessions. Do not finish after a shallow audit or a single small code change. Work through all six packages in order, with tangible code/test/documentation evidence. If a package is already completed in the latest repository state, verify its evidence and move to the next unfinished package instead of repeating it.
 
-### Milestone A — Complete architecture and capability inventory
-- Trace every voice-related entry point from UI/action through ViewModel, repository, service, receiver, provider, and platform API. Record exact file paths, classes, methods, manifest declarations, permissions, foreground-service types, and tests.
-- Build a lifecycle map for microphone capture, wake detection, SpeechRecognizer, TTS, audio focus, service binding, notifications, and cleanup.
-- Inspect Gradle dependencies, assets, model files, licenses/provenance, ABI/API requirements, initialization code, and inference invocation.
-- Prove one of: a real offline acoustic model/runtime is bundled and runnable, a runtime exists but model is absent, or the current detector is only a placeholder. Include concrete repository evidence and approximate model/dependency footprint. Never infer offline capability from an interface or class name.
-- Record the inventory and verified capability conclusion in AGENT_SHARED_LOG.md before moving on.
+### Package 1 — Repository and voice architecture inventory
+- Fetch the latest BLUEPRINT.md, TASK_BOARD.md, AGENT_SHARED_LOG.md, MULTI_AGENT_WORKFLOW.md, AGENTS.md, PROJECT_BLUEPRINT.md, and this prompt.
+- Inspect latest main, all open PRs, voice-related branches, current voice source and tests.
+- Trace every voice entry point through UI, ViewModel, repository, provider, service, receiver, and Android API.
+- Record exact files, classes, methods, manifest declarations, permissions, service types, callbacks, and test locations.
+- Deliver a compact architecture map and a list of unverified assumptions. Append evidence to the shared log.
 
-### Milestone B — Lifecycle and failure-mode audit
-- Follow state transitions for permission granted/denied/permanently denied/revoked while running; app background/foreground; screen off/on; audio focus gained/lost; recognizer errors/timeouts; TTS start/stop; service bind/unbind/destroy; process death; task removal; reboot; and Android version restrictions.
-- Check cancellation and resource cleanup on every success, failure, timeout, and early-return path. Look for leaked AudioRecord/MediaRecorder/SpeechRecognizer/TTS instances, callbacks arriving after teardown, duplicate wake events, stale coroutine jobs, and overlapping microphone owners.
-- Check that wake events cannot bypass privacy mode, explicit user consent, external lockdown, or visible microphone-use requirements.
-- Produce a prioritized defect matrix: severity, exact source evidence, user-visible effect, reproducibility, and proposed narrow fix. Do not report hypothetical defects as confirmed.
+### Package 2 — Wake-word and offline capability proof
+- Inspect Gradle dependencies, bundled assets, model files, native libraries, licenses/provenance, ABI/API constraints, initialization and inference code.
+- Establish whether a real offline acoustic model/runtime is bundled and runnable, whether only a runtime or model is present, or whether the current detector is a placeholder.
+- Trace the complete path from microphone frames to model inference to wake event. Identify model loading, resource footprint, threading, battery, and failure behavior.
+- Do not infer offline capability from class names, interfaces, comments, or a settings toggle.
+- Do not add large dependencies/models without proving compatibility, license, size, maintenance and obtaining owner approval.
+- Deliver a source-backed capability verdict and limitations. If offline wake detection is absent, state that accurately.
 
-### Milestone C — Implement verified fixes and regression coverage
-- Implement the highest-impact confirmed defects in small, isolated changes. Preserve existing architecture and public APIs unless a compatibility change is proven necessary.
-- Add deterministic tests for state transitions, duplicate/stale event suppression, cancellation, cleanup, permission revocation, audio-focus loss, and restart/recovery where the code can be tested without a physical device.
-- Use fakes/test seams rather than live microphone or network dependencies in unit/Robolectric tests.
-- Do not add a large wake-word dependency/model unless its licensing, size, compatibility, maintenance, and real runtime path are proven and owner-approved. If model support is absent, document that accurately and avoid pretending a placeholder is offline wake detection.
-- Keep source changes strictly within VOICE-001. Do not edit ChatGPT 1's Drive/cache files or ChatGPT 2's QA workflow/configuration.
+### Package 3 — Full lifecycle and failure-mode audit
+- Follow permission granted/denied/permanently denied/revoked while active; foreground/background transitions; screen off/on; audio focus gained/lost; recognizer errors/timeouts; TTS start/stop; service bind/unbind/destroy; task removal; process death; restart; reboot; and Android background restrictions.
+- Inspect every cancellation, timeout, early return, callback, exception and teardown path.
+- Look for leaked audio/recognizer/TTS resources, callbacks after teardown, stale coroutine jobs, duplicate/lost wake events, competing microphone owners, and state races.
+- Verify wake events cannot bypass user consent, visible microphone-use rules, privacy mode, or external lockdown.
+- Deliver a severity-ranked defect matrix with exact source evidence, reproducibility, user impact, and narrow fix proposal. Clearly label unconfirmed risks.
 
-### Milestone D — Diagnostics, documentation, and final verification
-- Add useful, privacy-safe diagnostics for lifecycle transitions and failure reasons; never log audio, transcripts, tokens, credentials, or personal content.
-- Document supported behavior, permission requirements, battery/background limitations, model/runtime truth, and device-only validation steps.
-- Run focused voice tests, relevant full Unit/Robolectric tests, lint, and build checks. Re-run on the final exact PR head after the last code change.
-- Separate verified CI evidence from manual/physical-device checks. If a physical device is unavailable, state exactly what remains unverified.
-- Open or update one cohesive draft PR with a clear summary, test matrix, base/head SHAs, and remaining limitations. Do not merge or mark DONE.
+### Package 4 — Implement verified high-priority fixes
+- Implement the highest-impact confirmed defects in small isolated commits on your own Gemini branch.
+- Preserve existing architecture and public APIs unless a compatibility change is necessary and justified.
+- Cover permission revocation/recovery, lifecycle cleanup, audio focus, cancellation, duplicate/stale event suppression and restart state where confirmed.
+- Do not edit ChatGPT 1 Drive/cache files, ChatGPT 2 QA workflow/build configuration, Local LLM manager, or broad UI/navigation.
+- Keep microphone access visible and consent-based. Never log audio, transcripts, credentials, tokens, or personal content.
+- After each meaningful fix, record files, symbols, commit SHA, rationale and remaining risks in the shared log.
 
-### Multi-session rule
-At every resume, fetch the latest BLUEPRINT.md, TASK_BOARD.md, AGENT_SHARED_LOG.md, MULTI_AGENT_WORKFLOW.md, and this prompt. Read the previous VOICE-001 entries first. Complete the next unfinished milestone; do not restart completed work or repeat another agent's scope. Before every log edit, fetch the latest log and append a dated entry. Update your own status and exact head SHA. Keep working until all four milestones are evidenced or a concrete blocker is recorded.
+### Package 5 — Deterministic regression suite
+- Add deterministic tests for each implemented defect using fakes/test seams; avoid live microphone, network, or credentials in unit/Robolectric tests.
+- Cover state transitions, permission changes, cancellation, cleanup, audio-focus loss, recognizer/TTS concurrency, duplicate/stale events and service restart/recovery where testable.
+- Include negative tests proving privacy/lockdown and user-consent gates cannot be bypassed.
+- Ensure tests fail against the defective behavior where practical, then pass with the fix.
+- Run focused tests after each change and record exact commands and results. Do not claim physical-device coverage from Robolectric tests.
+
+### Package 6 — Diagnostics, documentation, and final verification
+- Add privacy-safe diagnostics for lifecycle transitions and failure reasons without storing audio, transcripts, tokens, credentials or personal content.
+- Document actual behavior, required permissions, Android background/battery limits, offline model/runtime truth, and physical-device test steps.
+- Run focused voice tests, relevant full Unit/Robolectric tests, lint, and Debug APK build. Re-run checks on the final exact PR head after the last source change.
+- Separate automated CI evidence from manual and physical-device checks. If no physical device is available, list those checks as unverified.
+- Open/update one cohesive draft PR to main with summary, files, test matrix, exact base/head SHAs, limitations and next actions. Do not merge or mark DONE.
+
+### Multi-session continuation and deliverables
+- At every resume, fetch the latest shared files and inspect your previous VOICE-001 log entries before doing anything.
+- Complete the next unfinished package; do not restart completed packages, repeat another agent's work, or stop after sending an audit summary.
+- Each package must leave a dated shared-log entry with exact branch/head SHA, evidence, changes, tests, blockers, and next package.
+- Before every shared-log edit, fetch the latest file and append only. Update only your own task row and voice section in the blueprint.
+- Continue until all six packages are evidenced and the final PR is ready for ChatGPT 1 review. If blocked, record the exact blocker and continue any independent part of the assignment rather than waiting silently.
+- Never claim implementation, offline inference, device validation, or CI success without evidence.
