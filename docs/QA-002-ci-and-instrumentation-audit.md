@@ -1,0 +1,104 @@
+# QA-002 — CI/Test Architecture and Instrumentation Audit
+
+**Date:** 2026-12-30  
+**Owner:** ChatGPT 2  
+**Task:** QA-002, packages 1–3  
+**Repository baseline inspected:** `main` at `d71df996a00082bd5bf36da414cc12a61921c999`  
+**QA branch:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci-clean` (based on latest observed `main` SHA `d71df996a00082bd5bf36da414cc12a61921c999`)
+
+## 1. CI architecture map
+
+Source: `.github/workflows/android-ci.yml`.
+
+| Job | Runner / timeout | Gradle task or action | Outputs | Evidence boundary |
+|---|---|---|---|---|
+| `test` — Unit, Robolectric Tests & Lint | `ubuntu-latest`; no job-level timeout declared | `:app:testDebugUnitTest` with Robolectric offline cache properties, then `:app:lintDebug` | Unit/Robolectric HTML report and lint HTML report, each retained 14 days when generated | JVM and Robolectric only; not an emulator or physical-device run |
+| `build-apk` — Build Debug APK | `ubuntu-latest`; no job-level timeout declared | `:app:assembleDebug`, then `unzip -tq` verification | Debug APK artifact, retained 30 days | Proves assembly and archive integrity, not app runtime behavior |
+| `instrumentation` — Emulator Instrumentation Tests | `ubuntu-latest`; 30-minute job timeout | `reactivecircus/android-emulator-runner@v2`, API 35 / Google APIs / x86_64 / Pixel 2; invokes `:app:connectedDebugAndroidTest` | Connected Android test reports/results, retained 14 days if present | Only this job can prove emulator instrumentation; a green unit or APK job cannot substitute |
+
+Workflow triggers are `push` to `main`/`master`, pull requests targeting `main`/`master`, and `workflow_dispatch`. Workflow permissions are restricted to `contents: read`. The emulator job has a job-level `ANDROID_I_WANT_MY_TCG: "yes"` setting and a preflight assertion. Gradle setup is shared by all jobs but the jobs run independently, so APK/unit/lint success does not imply emulator success.
+
+### Build/test configuration
+
+- `app/build.gradle.kts`: Android namespace `com.example`, application ID `com.nextr.pda`, `minSdk = 24`, `targetSdk = 36`, compile SDK 36 minor API 1.
+- Instrumentation runner: `androidx.test.runner.AndroidJUnitRunner`.
+- Instrumentation dependencies: Compose UI test JUnit4, Espresso core, AndroidX JUnit and AndroidX test runner.
+- Unit test options enable Android resources for Robolectric and forward supported Robolectric system properties.
+- Workflow emulator image is API 35, while app compile/target SDK is 36. This is a compatibility choice to validate and not a claim of API 36 emulator coverage.
+- The test and APK jobs currently have no explicit job-level timeout. This is a bounded reliability improvement candidate, but changing global limits is deferred until observed duration evidence is available.
+- The emulator artifact upload uses `if: always()` and `if-no-files-found: ignore`; the earlier boot failure produced no report files, so the upload step succeeded while uploading no artifact. A separate emulator boot/logcat diagnostic artifact is not currently configured.
+
+## 2. Test source inventory
+
+At inspected main SHA `84d7795...`, the repository tree contains one instrumentation source and fourteen JVM/Robolectric test sources:
+
+- Instrumentation: `app/src/androidTest/java/com/example/ExampleInstrumentedTest.kt`.
+- JVM/Robolectric: `CloudSyncModelsAndUiTest.kt`, `ExampleRobolectricTest.kt`, `ExampleUnitTest.kt`, `GoogleWorkspaceSuiteTest.kt`, `LocalLlmAndGeminiRepairTest.kt`, `PdaAuditRegressionTest.kt`, `PdaCoreLogicTest.kt`, `PdaDatabaseAndToolTest.kt`, `PdaDomainAndMathTest.kt`, `PdaMasterUpgradeTest.kt`, `PdaUpgradeHardeningTest.kt`, `PdaUpgradePureJvmTest.kt`, `PdaUpgradeV2Test.kt`, and `VoiceWakeDeviceAuditTest.kt`.
+
+This is a source-file inventory, not a claim that every file is exercised by the current CI command or that every named feature has complete coverage. The workflow invokes the aggregate `:app:testDebugUnitTest` task; no per-class selection or coverage instrumentation is configured in this workflow.
+
+## 3. Instrumentation quality audit
+
+The only `androidTest` source at the inspected baseline was a generated context/package-name assertion. The QA branch replaces that template with `launchesMainActivityAndAttachesItsWindow()`:
+
+1. Uses the instrumentation target context to create an explicit intent for `MainActivity`.
+2. Calls `startActivitySync` and waits for the main looper to become idle.
+3. Asserts that the Activity has a window, the decor view is attached, and the Activity is not finishing.
+4. Finishes the Activity in a `finally` block and waits for idle again.
+
+**What it can catch:** failure to instantiate the real launcher Activity, failure to attach its window, or immediate Activity finishing during this test's launch path.
+
+**What it does not prove:** successful user interaction, correct navigation destinations, stable state after process death, configuration recreation, offline AI behavior, Firebase/Google sign-in, permission flows, voice/wake behavior, Drive behavior, physical-device/OEM behavior, or API 36 runtime compatibility.
+
+### Risk and gap matrix
+
+| Area | Current evidence | Gap / risk | Safe next test or action |
+|---|---|---|---|
+| Launcher startup | One real Activity/window smoke test in `ExampleInstrumentedTest.kt` | Full startup may still depend on app initialization outside the assertion; no emulator result has passed yet | First obtain a booted emulator and inspect actual startup/logcat before expanding assertions |
+| Test cleanup | Activity is finished in `finally` and instrumentation waits for idle | No explicit process reset or test rule; static/application state may persist between future tests | Keep the initial suite to one isolated startup test; add reset only if a reproducible leak is observed |
+| Permissions | Test does not request or grant sensitive permissions | No permission-denial contract is currently covered by instrumentation | Add only a non-sensitive permission-state test if a stable production contract exists |
+| Locale/UI text | Assertions use window attachment and Activity state, not localized labels | No semantic Compose node/root-content assertion | Add a stable semantics assertion only after identifying a locale-independent public UI contract |
+| Async waits | Uses `startActivitySync` and `waitForIdleSync` | Startup may schedule work that outlives idle or waits on services | Inspect emulator logcat and app startup dependencies on first successful boot; avoid arbitrary sleeps |
+| Network/live accounts | Test itself makes no explicit network/OAuth call | Application startup can initialize external SDKs/services | Package 3 will inspect startup dependencies before adding more UI assertions |
+| Emulator CI | Isolated API 35 job calls `:app:connectedDebugAndroidTest` | No successful AVD boot or Gradle instrumentation execution is evidenced | Fix/verify runner launch, then require exact-head run and uploaded result artifact |
+
+## 4. CI failure evidence and current status
+
+- Earlier workflow run `52770677656` (run #278) completed with the Debug APK job successful and Unit/Robolectric/Lint job successful; the emulator job failed.
+- Emulator job ID: `163334345677`. Its log reports: `Software CPU emulation (-accel off) is not supported ... set ANDROID_I_WANT_MY_TCG=yes`, followed by repeated `adb: device 'emulator-5554' not found` and `Timeout waiting for emulator to boot.`
+- The failing run's head was `bc34d7168c9ce08e8b1a9adb63eb379ceaa7cc4d`, before the later job-level TCG environment change. Therefore that run does not test the current job-level fix.
+- Exact-head pull-request workflow lookup for prior head `ae0bbdc6f01c6f07bcc0252232475cced1b2acdf` returned no runs.
+- The earlier PR #31 branch accumulated voice-owned files and a stale base. To keep agent ownership isolated, this clean QA branch was created directly from the latest observed `main` and contains only the QA workflow, instrumentation test, and audit documentation changes (plus the two task-tracking docs). No voice source is modified in this branch.
+- No successful emulator boot, Gradle `:app:connectedDebugAndroidTest` execution, test count, or instrumentation report artifact is claimed in this checkpoint. At the latest live check of the earlier branch, run #364 (`41e4509f93952007e328335dcab48073da5a1a7f`) and earlier run #363 (`da8351f2fd8c1aa55e792daff3571e165eaf6df0`) were both still in progress at the connected instrumentation step; their unit/Robolectric/lint and Debug APK jobs had completed successfully. This evidence is not attributed to the clean branch; the clean branch requires its own exact-head CI run.
+
+## 5. Package 3 — app startup and external dependency audit
+
+Inspected `MainActivity.kt`, `PdaApplication.kt`, `PdaAppContainer` (in `PdaApplication.kt`), `AppCheckInitializer.kt`, `AndroidManifest.xml`, and `app/build.gradle.kts` at baseline `main` SHA `84d7795fa86264a1cc7f2534b52bba9ad5dff142`.
+
+### Verified startup sequence
+
+1. `PdaApplication.onCreate()` creates `PdaAppContainer`, ensures the reminder notification channel, and launches an IO coroutine under `SupervisorJob`.
+2. That coroutine accesses the AI/memory repository to ensure default provider and permission policies, repairs legacy defaults, migrates legacy Google Workspace integrations, recovers expired focus state, and recovers stale offline-message queue work.
+3. `PdaApplication` registers a default-network callback. On connectivity restoration it asks the offline message queue manager to process queued work.
+4. `MainActivity.onCreate()` calls `configureAppCheck(this, intent)` before Compose content. `AppCheckInitializer` attempts to obtain or initialize the default Firebase app and installs the App Check provider; missing Firebase configuration is logged and skipped, and exceptions are caught/logged.
+5. `MainActivity` then handles incoming intents, enables edge-to-edge, obtains the application container, and renders `PdaApp`.
+
+### Test-safety boundaries
+
+- The launcher test does not intentionally request runtime permissions, start OAuth, send messages, or call Drive/Gmail APIs.
+- App startup does initialize/inspect Firebase App Check and starts local repository/recovery work. A successful Activity launch therefore tests more than a bare Activity constructor, but does not prove Firebase network attestation or external account access.
+- `PdaAppContainer` services are predominantly Kotlin `by lazy`; their construction is demand-driven. The startup coroutine nevertheless eagerly touches several repositories/managers listed above.
+- The manifest declares a non-exported microphone foreground service and other device services/receivers, but `PdaApplication.onCreate()` explicitly states opt-in voice listening must only start manually from UI. No automatic microphone start was found in the inspected startup path.
+- The test should remain a minimal startup smoke test. Do not grant microphone, SMS, contacts, calendar, accessibility, notification-listener, or screen-capture permissions merely to make the launcher assertion pass.
+
+### Scope and recommendation
+
+No production startup code change is justified by this read-only audit. Keep the existing deterministic Activity/window assertion as the first emulator gate. If it fails, use exact-head instrumentation output and emulator logcat to identify the concrete startup failure before adding test hooks or changing app initialization. Do not add network mocks or disable Firebase/App Check in production startup solely to make CI green.
+
+## 6. Next packages
+
+1. Package 4: validate the real launcher smoke test on a successfully booted emulator; add another assertion only if it targets a stable user-visible contract and requires no sensitive permission or live account.
+2. Packages 6–7: obtain exact-head emulator CI, inspect preflight/AVD/ADB/Gradle logs, and make a root-cause fix. Do not use retries or skipped tests to conceal boot failure.
+3. Continue packages 5, 8, 9 and 10 with separate evidence and exact-head checks.
+
+No task is marked DONE. PR #31 remains open for ChatGPT 1 review.
