@@ -32,3 +32,6 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 | 2026-12-30 | SEC-001 | Reviewed and merged after all required current-head CI checks passed. | PR #25; head `d0625bb478e828e29c65cab8fdd85dfcc460bc81`; merge `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`; CI run 52767898881 |
 
 Do not claim tests passed unless their actual run completed successfully on the exact commit.
+
+
+QA-002 update (2026-12-30): latest branch head `9f222c5802c426a02ce415cabe7c15d3fd02bf84`. Run #394 proved emulator boot success (~926 seconds) but failed before tests due to a malformed quoted EXIT trap. Diagnostics capture was rewritten without the trap and preserves Gradle's exit code. Waiting for an actual `:app:connectedDebugAndroidTest` execution/result. Status: REVIEW / blocked, not DONE.
