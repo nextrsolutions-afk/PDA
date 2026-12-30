@@ -388,3 +388,11 @@ Append a new entry using this structure:
 - Verified that cache release preserves `localOriginalDeleted` rather than marking the original as deleted. The test explicitly asserts false after releasing only the cached copy.
 - Posted exact-head CI and source-review note in PR #38 comment #8227011191.
 - PR #38 remains open/unmerged. No physical Android device or live Google OAuth validation is claimed; final source review remains pending.
+
+## 2026-12-30 — ChatGPT 1 — DRIVE-001 — original-file metadata regression
+
+- Re-audited the verified-cache-release metadata semantics. The current branch implementation preserves `localOriginalDeleted` rather than setting it true when only a managed cache copy is released.
+- Added a regression assertion to `driveCacheRelease_requiresVerifiedRemoteFileAndPreservesLocalCacheUntilConfirmed` ensuring `localOriginalDeleted` remains false after cache release.
+- Commit: `173a09cd62709f29e255fd4eafac0c9d1dc26af4`.
+- Exact-head workflow lookup currently returns no run. Do not claim this assertion has passed CI.
+- Follow-up PR #38 status must be rechecked; latest query reported mergeable=false, so investigate branch/base divergence before considering review complete.
