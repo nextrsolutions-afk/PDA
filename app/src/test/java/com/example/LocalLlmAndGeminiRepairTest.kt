@@ -24,6 +24,7 @@ import com.example.core.offline.LocalLlmManager
 import com.example.core.offline.LocalLlmRuntimeState
 import com.example.core.offline.WifiRequiredDownloadException
 import com.example.core.offline.runCatchingCancellable
+import com.example.core.offline.downloadCancellationFor
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AiAuthMethod
@@ -38,6 +39,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -980,6 +982,23 @@ class LocalLlmAndGeminiRepairTest {
         val successful = runCatchingCancellable { 42 }
         assertTrue(successful.isSuccess)
         assertEquals(42, successful.getOrNull())
+    }
+
+    @Test
+    fun localDownloadShutdown_mapsSocketCancellationToPauseOrDelete() {
+        val ioFailure = IOException("Canceled")
+
+        assertEquals(null, downloadCancellationFor(ioFailure, cancelRequested = false, deleteRequested = false))
+
+        val paused = downloadCancellationFor(ioFailure, cancelRequested = true, deleteRequested = false)
+        assertNotNull(paused)
+        assertEquals("Download paused by user.", paused?.message)
+        assertEquals(ioFailure, paused?.cause)
+
+        val deleted = downloadCancellationFor(ioFailure, cancelRequested = true, deleteRequested = true)
+        assertNotNull(deleted)
+        assertEquals("Download cancelled and deleted by user.", deleted?.message)
+        assertEquals(ioFailure, deleted?.cause)
     }
 
 }
