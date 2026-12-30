@@ -373,8 +373,7 @@ internal fun ProviderEditorDialog(
     var enabled by remember(initial) { mutableStateOf(initial?.enabled ?: true) }
     var isDefault by remember(initial) { mutableStateOf(initial?.isDefault ?: false) }
 
-    val urlValid = kind == AiProviderKind.FIREBASE_GEMINI ||
-        kind == AiProviderKind.LOCAL_LLM ||
+    val urlValid = kind == AiProviderKind.LOCAL_LLM ||
         baseUrl.startsWith("https://", ignoreCase = true) ||
         baseUrl.startsWith("http://localhost", ignoreCase = true) ||
         baseUrl.startsWith("http://127.0.0.1", ignoreCase = true)
@@ -394,7 +393,7 @@ internal fun ProviderEditorDialog(
             ) {
                 Text("Provider Type", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AiProviderKind.entries.forEach { k ->
+                    AiProviderKind.entries.filterNot { it == AiProviderKind.FIREBASE_GEMINI }.forEach { k ->
                         FilterChip(
                             selected = kind == k,
                             onClick = {
@@ -479,13 +478,9 @@ internal fun ProviderEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("provider_model_input")
                 )
-                if (kind == AiProviderKind.GEMINI_REST || kind == AiProviderKind.FIREBASE_GEMINI) {
+                if (kind == AiProviderKind.GEMINI_REST) {
                     Text(
-                        text = if (kind == AiProviderKind.FIREBASE_GEMINI) {
-                            "Firebase AI Logic uses App Check (no REST key)"
-                        } else {
-                            "Gemini REST uses your Google AI Studio API key"
-                        },
+                        text = "Gemini REST uses your Google AI Studio API key",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -501,7 +496,7 @@ internal fun ProviderEditorDialog(
                     }
                 }
 
-                if (kind != AiProviderKind.FIREBASE_GEMINI && kind != AiProviderKind.LOCAL_LLM) {
+                if (kind != AiProviderKind.LOCAL_LLM) {
                     OutlinedTextField(
                         value = baseUrl,
                         onValueChange = { baseUrl = it },
