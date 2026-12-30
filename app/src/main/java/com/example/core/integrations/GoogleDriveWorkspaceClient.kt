@@ -83,7 +83,7 @@ class GoogleDriveWorkspaceClient(
         foldersOnly: Boolean = false,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveListPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_BROWSE,
@@ -155,7 +155,7 @@ class GoogleDriveWorkspaceClient(
         fileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_BROWSE,
@@ -189,7 +189,7 @@ class GoogleDriveWorkspaceClient(
         parentFolderId: String = "root",
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val cleanName = folderName.trim()
             require(cleanName.isNotEmpty()) { "Folder name cannot be empty." }
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
@@ -239,7 +239,7 @@ class GoogleDriveWorkspaceClient(
         file: DriveWorkspaceFile,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val out = ByteArrayOutputStream()
             streamDownloadToOutput(
                 accountKey = accountKey,
@@ -258,7 +258,7 @@ class GoogleDriveWorkspaceClient(
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL,
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             targetDir.mkdirs()
             val safeAcct = accountKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(24)
             val safeName = file.name.ifBlank { file.id }.replace(Regex("[^a-zA-Z0-9._ -]"), "_")
@@ -319,7 +319,7 @@ class GoogleDriveWorkspaceClient(
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<Long> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_DOWNLOAD,
@@ -375,7 +375,11 @@ class GoogleDriveWorkspaceClient(
                 val refreshed = authManager.getValidAccessToken(accountKey, forceRefresh = true).getOrThrow()
                 accessToken = refreshed.accessToken
                 val retry = attemptStream(accessToken)
+                code = retry.first
                 bytes = retry.second
+            }
+            if (code !in 200..299) {
+                error("Drive download authorization retry failed (HTTP $code).")
             }
             aiMemoryRepo.logPrivacyAccess(
                 category = "GOOGLE_WORKSPACE_DRIVE",
@@ -470,7 +474,7 @@ class GoogleDriveWorkspaceClient(
         onProgress: (Long, Long) -> Unit = { _, _ -> },
         resumableThresholdBytes: Long = RESUMABLE_THRESHOLD_BYTES
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_UPLOAD,
@@ -560,7 +564,7 @@ class GoogleDriveWorkspaceClient(
         driveFileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val meta = aiMemoryRepo.getCloudFileByDriveId(accountKey, driveFileId)
                 ?: error("No tracked cloud record for Drive file $driveFileId.")
             val remote = getFileMetadata(accountKey, driveFileId, driveBaseUrl).getOrThrow()
@@ -588,7 +592,7 @@ class GoogleDriveWorkspaceClient(
         fileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_UPLOAD,
@@ -741,17 +745,33 @@ class GoogleDriveWorkspaceClient(
         var lastBody = ""
 
         openStream().use { input ->
+            // One-byte lookahead lets unknown-length streams identify the final chunk even
+            // when their length is an exact multiple of RESUMABLE_CHUNK_BYTES.
+            var pendingByte: Int? = null
             while (true) {
                 currentCoroutineContext().ensureActive()
                 var filled = 0
+                pendingByte?.let { first ->
+                    chunkBuffer[filled++] = first.toByte()
+                    pendingByte = null
+                }
                 while (filled < chunkBuffer.size) {
                     val read = input.read(chunkBuffer, filled, chunkBuffer.size - filled)
                     if (read <= 0) break
                     filled += read
                 }
-                if (filled == 0 && offset > 0L) break
 
-                val isLast = filled < chunkBuffer.size || (totalBytes > 0L && offset + filled >= totalBytes)
+                var isLast = filled < chunkBuffer.size ||
+                    (totalBytes > 0L && offset + filled >= totalBytes)
+                if (totalBytes <= 0L && filled == chunkBuffer.size) {
+                    val lookahead = input.read()
+                    if (lookahead < 0) {
+                        isLast = true
+                    } else {
+                        pendingByte = lookahead
+                    }
+                }
+
                 val finalTotal = if (totalBytes > 0L) totalBytes else if (isLast) (offset + filled) else -1L
                 val rangeTotalStr = if (finalTotal >= 0L) finalTotal.toString() else "*"
                 val rangeHeader = if (filled == 0) {
@@ -885,6 +905,19 @@ class GoogleDriveWorkspaceClient(
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * Preserve structured-concurrency cancellation while converting ordinary failures to Result.
+     * Kotlin's standard runCatching catches CancellationException, which can otherwise make a
+     * cancelled Drive transfer continue into later work as an ordinary failure.
+     */
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
     }
 
     companion object {
