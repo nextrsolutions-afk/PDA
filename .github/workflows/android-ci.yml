@@ -178,7 +178,16 @@ jobs:
             chmod +x gradlew
             ./gradlew :app:connectedDebugAndroidTest --stacktrace
 
-      - name: Upload Instrumentation Test Reports
+      - name: Capture emulator diagnostics
+        if: always()
+        run: |
+          mkdir -p artifacts/emulator-diagnostics
+          adb devices -l > artifacts/emulator-diagnostics/adb-devices.txt 2>&1 || true
+          adb logcat -d -v threadtime -t 5000 > artifacts/emulator-diagnostics/logcat.txt 2>&1 || true
+          adb shell getprop ro.build.version.sdk > artifacts/emulator-diagnostics/android-api.txt 2>&1 || true
+          adb shell getprop ro.build.fingerprint > artifacts/emulator-diagnostics/build-fingerprint.txt 2>&1 || true
+
+      - name: Upload Instrumentation Test Reports and Emulator Diagnostics
         if: always()
         uses: actions/upload-artifact@v6
         with:
@@ -186,5 +195,6 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/
             app/build/outputs/androidTest-results/connected/
+            artifacts/emulator-diagnostics/
           retention-days: 14
           if-no-files-found: ignore
