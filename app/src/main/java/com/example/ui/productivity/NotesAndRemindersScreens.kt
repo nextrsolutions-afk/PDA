@@ -400,6 +400,7 @@ fun RemindersScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showCreate by remember { mutableStateOf(openCreateOnStart) }
+    var deleteReminderTarget by remember { mutableStateOf<ReminderEntity?>(null) }
     LaunchedEffect(openCreateOnStart) {
         if (openCreateOnStart) {
             showCreate = true
@@ -502,7 +503,7 @@ fun RemindersScreen(
                                 }
                             }
                             IconButton(
-                                onClick = { viewModel.deleteReminder(rem.id) },
+                                onClick = { deleteReminderTarget = rem },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete reminder")
@@ -512,6 +513,19 @@ fun RemindersScreen(
                 }
             }
         }
+    }
+
+    deleteReminderTarget?.let { target ->
+        PdaConfirmDialog(
+            title = "Delete Reminder?",
+            message = "Permanently delete \"${target.title}\"? This cannot be undone.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.deleteReminder(target.id)
+                deleteReminderTarget = null
+            },
+            onDismiss = { deleteReminderTarget = null }
+        )
     }
 
     if (showCreate) {
