@@ -669,6 +669,7 @@ class GoogleDriveWorkspaceClient(
                         onProgress(sent, totalBytes.coerceAtLeast(sent))
                     }
                 }
+                requireUploadLengthMatches(totalBytes, sent, "multipart")
                 out.write("\r\n--$boundary--".toByteArray(Charsets.UTF_8))
                 out.flush()
             }
@@ -741,23 +742,56 @@ class GoogleDriveWorkspaceClient(
         var lastBody = ""
 
         openStream().use { input ->
+            // One-byte lookahead identifies the final chunk at an exact chunk boundary
+            // and verifies that a caller-supplied positive length is not stale.
+            var pendingByte: Int? = null
             while (true) {
                 currentCoroutineContext().ensureActive()
                 var filled = 0
+                pendingByte?.let { first ->
+                    chunkBuffer[filled++] = first.toByte()
+                    pendingByte = null
+                }
                 while (filled < chunkBuffer.size) {
                     val read = input.read(chunkBuffer, filled, chunkBuffer.size - filled)
                     if (read <= 0) break
                     filled += read
                 }
-                if (filled == 0 && offset > 0L) break
 
-                val isLast = filled < chunkBuffer.size || (totalBytes > 0L && offset + filled >= totalBytes)
-                val finalTotal = if (totalBytes > 0L) totalBytes else if (isLast) (offset + filled) else -1L
+                val actualEnd = offset + filled
+                val isLast = if (totalBytes > 0L) {
+                    if (actualEnd > totalBytes) {
+                        throw IOException("Drive upload source is longer than the declared $totalBytes bytes.")
+                    }
+                    if (actualEnd == totalBytes) {
+                        if (filled == chunkBuffer.size && input.read() >= 0) {
+                            throw IOException("Drive upload source is longer than the declared $totalBytes bytes.")
+                        }
+                        true
+                    } else {
+                        if (filled < chunkBuffer.size) {
+                            throw IOException("Drive upload source ended at $actualEnd bytes; expected $totalBytes bytes.")
+                        }
+                        false
+                    }
+                } else if (filled < chunkBuffer.size) {
+                    true
+                } else {
+                    val lookahead = input.read()
+                    if (lookahead < 0) {
+                        true
+                    } else {
+                        pendingByte = lookahead
+                        false
+                    }
+                }
+
+                val finalTotal = if (totalBytes > 0L) totalBytes else if (isLast) actualEnd else -1L
                 val rangeTotalStr = if (finalTotal >= 0L) finalTotal.toString() else "*"
                 val rangeHeader = if (filled == 0) {
                     "bytes */0"
                 } else {
-                    "bytes $offset-${offset + filled - 1}/$rangeTotalStr"
+                    "bytes $offset-${actualEnd - 1}/$rangeTotalStr"
                 }
 
                 val chunkConn = (URL(validSessionUri).openConnection() as HttpURLConnection).apply {
@@ -782,7 +816,7 @@ class GoogleDriveWorkspaceClient(
                     chunkConn.disconnect()
                 }
 
-                offset += filled
+                offset = actualEnd
                 onProgress(offset, totalBytes.coerceAtLeast(offset))
 
                 if (lastCode in 200..299) {
@@ -790,10 +824,20 @@ class GoogleDriveWorkspaceClient(
                 } else if (lastCode != 308) {
                     return lastCode to lastBody
                 }
-                if (filled == 0) break
+                // A 308 after the final byte means the server has not completed the upload.
+                // Do not send an invalid empty follow-up chunk.
+                if (isLast) return lastCode to lastBody
             }
         }
         return lastCode to lastBody
+    }
+
+    private fun requireUploadLengthMatches(expectedBytes: Long, actualBytes: Long, transferType: String) {
+        if (expectedBytes > 0L && expectedBytes != actualBytes) {
+            throw IOException(
+                "Drive $transferType upload source length mismatch: expected $expectedBytes bytes, read $actualBytes bytes."
+            )
+        }
     }
 
     private fun resolveUploadEndpoint(base: String): String =
