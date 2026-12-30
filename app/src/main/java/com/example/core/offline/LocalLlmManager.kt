@@ -1049,6 +1049,9 @@ class LocalLlmManager(
         expectedSizeBytes: Long,
         allowMeteredOverride: Boolean
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+        if (shutdownRequested.get()) {
+            return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
         val trimmedUrl = url.trim()
         validateModelDownloadUrl(trimmedUrl).onFailure { return@withContext Result.failure(it) }
         val lowerPath = trimmedUrl.substringBefore('?').lowercase()
@@ -1088,6 +1091,9 @@ class LocalLlmManager(
             }
         }
 
+        if (shutdownRequested.get()) {
+            return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
         downloadCancelRequested = false
         downloadDeleteRequested = false
         persistPendingSpec(
@@ -1425,12 +1431,14 @@ class LocalLlmManager(
             }
             val call = redirectSafeClient.newCall(reqBuilder.build())
             activeDownloadCall = call
+            // Shutdown may race with call creation after it has already inspected the active call.
+            if (shutdownRequested.get()) call.cancel()
             val response = try {
                 call.execute()
             } catch (failure: IOException) {
                 throw downloadCancellationFor(
                     failure = failure,
-                    cancelRequested = downloadCancelRequested,
+                    cancelRequested = downloadCancelRequested || shutdownRequested.get(),
                     deleteRequested = downloadDeleteRequested
                 ) ?: failure
             }
