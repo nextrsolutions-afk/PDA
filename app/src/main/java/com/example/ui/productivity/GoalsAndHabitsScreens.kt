@@ -157,23 +157,6 @@ fun GoalsScreen(
         )
     }
 
-    deleteHabitAction?.let { action ->
-        PdaConfirmDialog(
-            title = "Delete Habit?",
-            message = "Permanently delete \"${deleteHabitTitle}\" and its completion history?",
-            confirmLabel = "Delete",
-            onConfirm = {
-                action()
-                deleteHabitAction = null
-                deleteHabitTitle = ""
-            },
-            onDismiss = {
-                deleteHabitAction = null
-                deleteHabitTitle = ""
-            }
-        )
-    }
-
     if (showCreate) {
         var title by remember { mutableStateOf("") }
         var description by remember { mutableStateOf("") }
@@ -515,6 +498,23 @@ fun HabitsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCreate = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    deleteHabitAction?.let { action ->
+        PdaConfirmDialog(
+            title = "Delete Habit?",
+            message = "Permanently delete \"${deleteHabitTitle}\" and its completion history?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                action()
+                deleteHabitAction = null
+                deleteHabitTitle = ""
+            },
+            onDismiss = {
+                deleteHabitAction = null
+                deleteHabitTitle = ""
             }
         )
     }
