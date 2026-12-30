@@ -251,11 +251,14 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         // Retire legacy Firebase AI rows without deleting user history or provider records.
         if (legacyFirebaseProviders.isNotEmpty()) {
             val legacyWasDefault = legacyFirebaseProviders.any { it.isDefault }
+            val shouldPromoteGeminiRest = legacyWasDefault || existing.none {
+                it.isDefault && it.providerType != AiProviderKind.FIREBASE_GEMINI.name
+            }
             legacyFirebaseProviders.filter { it.isDefault || it.enabled }.forEach { legacy ->
                 dao.updateAiProvider(legacy.copy(isDefault = false, enabled = false))
             }
             if (!hasGeminiRest) {
-                dao.insertAiProvider(createGeminiRestPreset(isDefault = legacyWasDefault))
+                dao.insertAiProvider(createGeminiRestPreset(isDefault = shouldPromoteGeminiRest))
             } else if (legacyWasDefault) {
                 val replacement = existing.firstOrNull {
                     it.providerType == AiProviderKind.GEMINI_REST.name && it.enabled
