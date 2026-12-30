@@ -10,6 +10,7 @@ import com.example.core.dynamic.DynamicPageSchemaEngine
 import com.example.core.finance.FinanceInputRules
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.offline.OfflineCommandProcessor
+import com.example.core.ai.sanitizeDiagnosticMessage
 import com.example.data.local.entity.PermissionTier
 import com.example.data.local.entity.QueuedMessageChannel
 import com.example.data.local.entity.QueuedMessageEntity
@@ -20,6 +21,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.URLEncoder
 
 class PdaCoreLogicTest {
 
@@ -338,6 +340,19 @@ class PdaCoreLogicTest {
         assertEquals(1, PermissionTier.LEVEL_1_LOCAL_ROUTINE.level)
     }
 
+    @Test
+    fun sanitizeDiagnosticMessage_redactsBearerAndEncodedApiKeys() {
+        val secret = "AIzaSyPlan+Leak/Test=12345"
+        val encodedSecret = URLEncoder.encode(secret, "UTF-8")
+        val sanitized = sanitizeDiagnosticMessage(
+            "Authorization: Bearer token123456; key=$encodedSecret; raw=$secret",
+            secret
+        )
+        assertFalse(sanitized.contains(secret))
+        assertFalse(sanitized.contains(encodedSecret))
+        assertTrue(sanitized.contains("Bearer [REDACTED]"))
+        assertTrue(sanitized.contains("key=[REDACTED]"))
+    }
     @Test
     fun financeInputRules_rejectNonFiniteAndOutOfRangeValues() {
         assertTrue(FinanceInputRules.isValidTransaction("Internet bill", 2500.0))
