@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.KeyboardType
@@ -253,7 +254,12 @@ private fun GoalCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(goal.title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = goal.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
                 val targetText = goal.targetDateEpochDay?.let {
                     "Target: ${LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"
                 } ?: "No target date"
@@ -302,7 +308,12 @@ private fun GoalCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                Text(m.title, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = m.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Row(
@@ -391,7 +402,12 @@ fun HabitsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(habit.title, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = habit.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = "${habit.category} • Streak: $streak d • This week: $weekCompletions/${habit.targetPerWeek}",
                                     style = MaterialTheme.typography.bodySmall,
