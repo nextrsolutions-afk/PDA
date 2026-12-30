@@ -1068,6 +1068,21 @@ class GoogleWorkspaceSuiteTest {
                 outsideCache.absolutePath,
                 aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.localCachePath
             )
+
+            // A file elsewhere under filesDir is private, but it is not a managed Drive cache.
+            // Cache metadata must not be able to turn release into deletion of unrelated app data.
+            val unmanagedPrivateFile = File(context.filesDir, "pda_unmanaged_private_test.bin").apply {
+                writeBytes(payload)
+            }
+            aiRepo.upsertCloudFile(metadata.copy(localCachePath = unmanagedPrivateFile.absolutePath))
+            val rejectedPrivatePath = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(rejectedPrivatePath.isFailure)
+            assertTrue(unmanagedPrivateFile.exists())
+            assertArrayEquals(payload, unmanagedPrivateFile.readBytes())
+            assertEquals(
+                unmanagedPrivateFile.absolutePath,
+                aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.localCachePath
+            )
         } finally {
             server.stop(0)
         }
