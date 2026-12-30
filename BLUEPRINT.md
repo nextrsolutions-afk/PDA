@@ -103,7 +103,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 |---|---|---|---|---|
 | DOC-001 — Three-agent blueprint and workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | Verify docs CI/review; do not merge without owner approval |
 | LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | IN_PROGRESS | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Added safe same-name import handling and collision regression test; validate current head CI |
-| SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | OPEN (queued) | Not started | Start after LLM-LOCAL-001 is handed to review |
+| SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | IN_PROGRESS | `chatgpt/sec-001-privacy-enforcement-audit` | Audit privacy/permission gates and add focused regression coverage where evidence supports it |
 | QA-001 — Test/lint audit | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and creates unique branch |
 | DOC-002 — README feature verification | ChatGPT 2 | OPEN (queued) | Not started | Start after QA-001 is handed to review |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
@@ -158,7 +158,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [ ] Gemini: VOICE-001.
 
 ### Remaining / queued
-- [ ] ChatGPT 1: SEC-001 privacy and permission enforcement audit.
+- [ ] ChatGPT 1: SEC-001 privacy and permission enforcement audit (active branch `chatgpt/sec-001-privacy-enforcement-audit`, based on `d4dbc9c810bf0812341eb995f351ba14253e1a31`).
 - [ ] ChatGPT 2: DOC-002 README feature-claim verification.
 - [ ] Review and integrate agent PRs only after owner authorization.
 - [ ] Run final regression checks on the integrated default branch.
