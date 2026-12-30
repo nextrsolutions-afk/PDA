@@ -281,6 +281,9 @@ class GoogleDriveWorkspaceClient(
             try {
                 val downloadedBytes = FileOutputStream(tempFile).use { fos ->
                     val bytes = streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
+                    check(file.sizeBytes <= 0L || bytes == file.sizeBytes) {
+                        "Downloaded Drive file size does not match remote metadata."
+                    }
                     fos.flush()
                     fos.fd.sync()
                     bytes
@@ -597,13 +600,21 @@ class GoogleDriveWorkspaceClient(
             val meta = aiMemoryRepo.getCloudFileByDriveId(accountKey, driveFileId)
                 ?: error("No tracked cloud record for Drive file $driveFileId.")
             val remote = getFileMetadata(accountKey, driveFileId, driveBaseUrl).getOrThrow()
-            require(remote.id == driveFileId && (remote.sizeBytes > 0L || meta.sizeBytes == 0L)) {
+            val remoteSizeVerified = remote.isGoogleDocFamily || remote.sizeBytes == meta.sizeBytes
+            require(remote.id == driveFileId && remoteSizeVerified) {
                 "Remote Drive verification failed; local file was preserved."
             }
             val path = meta.localCachePath
             if (path.isNotBlank()) {
                 val f = File(path)
-                if (f.exists()) f.delete()
+                if (f.exists()) {
+                    require(f.isFile && f.length() == meta.sizeBytes) {
+                        "Local cache verification failed; the file was preserved."
+                    }
+                    check(f.delete() || !f.exists()) {
+                        "Unable to delete the verified local cache file."
+                    }
+                }
             }
             aiMemoryRepo.upsertCloudFile(
                 meta.copy(
