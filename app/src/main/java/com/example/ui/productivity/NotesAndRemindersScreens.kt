@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -225,7 +226,10 @@ fun NotesScreen(
                                     onClick = { viewModel.toggleNotePin(note) },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Icon(Icons.Rounded.PushPin, contentDescription = "Pin note")
+                                    Icon(
+                                        Icons.Rounded.PushPin,
+                                        contentDescription = if (note.isPinned) "Unpin note" else "Pin note"
+                                    )
                                 }
                                 IconButton(
                                     onClick = { editingNote = note },
@@ -239,7 +243,7 @@ fun NotesScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (note.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                        contentDescription = "Archive note"
+                                        contentDescription = if (note.isArchived) "Restore note from archive" else "Archive note"
                                     )
                                 }
                                 IconButton(
@@ -255,6 +259,8 @@ fun NotesScreen(
                                 text = note.content,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = PdaSpacing.xs)
                             )
                         }
