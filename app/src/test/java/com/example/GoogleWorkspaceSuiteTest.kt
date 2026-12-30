@@ -52,6 +52,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -750,6 +751,89 @@ class GoogleWorkspaceSuiteTest {
             val remainingLocks = lockField.get(driveClient) as Map<String, *>
             assertTrue("Per-file lock entries should be removed after all callers finish", remainingLocks.isEmpty())
         } finally {
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun cancelledSameFileWaiter_releasesLockReferenceAndDoesNotCancelOwner() = runTest {
+        val payload = "owner-download-remains-valid".toByteArray()
+        val requestStarted = CountDownLatch(1)
+        val allowResponse = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-cancel-lock") { exchange ->
+                requestStarted.countDown()
+                try {
+                    allowResponse.await(5, TimeUnit.SECONDS)
+                    exchange.sendResponseHeaders(200, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-cancel-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-cancel-lock",
+                name = "cancel-lock.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_cancel_lock_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val owner = async(Dispatchers.IO) {
+                driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base)
+            }
+            assertTrue(requestStarted.await(5, TimeUnit.SECONDS))
+
+            val waiter = async(Dispatchers.IO) {
+                driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base)
+            }
+            val lockField = GoogleDriveWorkspaceClient::class.java
+                .getDeclaredField("cachePromotionLocks")
+                .apply { isAccessible = true }
+            fun registeredUsers(): Int {
+                @Suppress("UNCHECKED_CAST")
+                val registry = lockField.get(driveClient) as Map<String, Any>
+                val entry = registry.values.firstOrNull() ?: return 0
+                val usersField = entry.javaClass.getDeclaredField("users").apply { isAccessible = true }
+                return usersField.getInt(entry)
+            }
+
+            withContext(Dispatchers.IO) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (registeredUsers() < 2 && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+            }
+            assertEquals(2, registeredUsers())
+
+            waiter.cancel()
+            waiter.join()
+            assertTrue(waiter.isCancelled)
+            assertEquals(1, registeredUsers())
+
+            allowResponse.countDown()
+            val cached = owner.await().getOrThrow()
+            assertArrayEquals(payload, cached.readBytes())
+            assertTrue(registeredUsers() == 0)
+        } finally {
+            allowResponse.countDown()
             server.stop(0)
             executor.shutdownNow()
         }
