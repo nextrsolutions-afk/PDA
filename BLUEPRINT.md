@@ -109,8 +109,8 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Evidence report: `docs/DOC-002-readme-feature-claim-audit.md`. Merge commit: `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
 
 **Current task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
-- ChatGPT 2 owns five substantial work packages across multiple sessions, detailed in `agent-prompts/CHATGPT-2.md`: (1) CI/instrumentation architecture audit; (2) meaningful deterministic emulator smoke-test design; (3) isolated emulator CI implementation; (4) failure diagnosis, reliability and regression hardening; (5) documentation, handoff and exact-head final verification.
-- Resume the next unfinished package on every owner continuation command. Do not stop after the initial audit or after opening a PR. Each package must leave exact evidence in `AGENT_SHARED_LOG.md`.
+- ChatGPT 2 owns ten substantial engineering work packages across multiple sessions, detailed in `agent-prompts/CHATGPT-2.md`: (1) full CI/test architecture inventory; (2) instrumentation quality audit; (3) testability/dependency-boundary assessment; (4) launcher/startup smoke test; (5) additional core instrumentation coverage; (6) isolated emulator CI implementation; (7) CI reliability/performance/failure diagnosis; (8) test matrix and regression hardening; (9) documentation/developer reproducibility/CI security; (10) final integration, PR readiness and exact-head evidence audit.
+- Every continuation prompt means execute the next unfinished package, not merely provide a status report. Do not stop after an audit, small change, PR creation or a CI run starting. Each package must leave tangible deliverables and exact evidence in `AGENT_SHARED_LOG.md`.
 - Resolve PR #31 conflicts against current main without touching other agents' branches. Keep emulator instrumentation separate from unit/Robolectric/lint/APK jobs, upload reports, and verify the final exact PR head.
 - Do not overlap Gemini voice tests or ChatGPT 1 Drive/cache/local-LLM work.
 
