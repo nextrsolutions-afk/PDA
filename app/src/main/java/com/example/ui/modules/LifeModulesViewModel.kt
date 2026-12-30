@@ -23,6 +23,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.FinanceSummary
 import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -298,6 +299,8 @@ class LifeModulesViewModel(
                     onPartialText = { _aiText.value = it }
                 )
                 _aiText.value = reply
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _aiError.value = e.localizedMessage ?: "Unable to generate AI explanation."
             } finally {
