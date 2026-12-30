@@ -385,9 +385,12 @@ class GoogleDriveWorkspaceClient(
                     if (newFilePromoted && destFile.exists() && !destFile.delete()) {
                         failure.addSuppressed(IOException("Unable to remove the uncommitted Drive cache file."))
                     }
-                    if (previousFileMoved && backupFile?.exists() == true && !backupFile.renameTo(destFile)) {
+                    val backupToRestore = backupFile
+                    if (previousFileMoved && backupToRestore != null &&
+                        backupToRestore.exists() && !backupToRestore.renameTo(destFile)
+                    ) {
                         failure.addSuppressed(
-                            IOException("Unable to restore the previous Drive cache file; backup retained at ${backupFile.absolutePath}.")
+                            IOException("Unable to restore the previous Drive cache file; backup retained at ${backupToRestore.absolutePath}.")
                         )
                     }
                     throw failure
@@ -405,7 +408,7 @@ class GoogleDriveWorkspaceClient(
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<Long> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_DOWNLOAD,
@@ -461,7 +464,11 @@ class GoogleDriveWorkspaceClient(
                 val refreshed = authManager.getValidAccessToken(accountKey, forceRefresh = true).getOrThrow()
                 accessToken = refreshed.accessToken
                 val retry = attemptStream(accessToken)
+                code = retry.first
                 bytes = retry.second
+                if (code !in 200..299) {
+                    error("Google Drive download retry failed with HTTP $code.")
+                }
             }
             aiMemoryRepo.logPrivacyAccess(
                 category = "GOOGLE_WORKSPACE_DRIVE",
