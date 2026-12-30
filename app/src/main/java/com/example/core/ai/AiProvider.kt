@@ -1,7 +1,5 @@
 package com.example.core.ai
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import android.content.Context
 import android.util.Log
 import com.example.core.offline.OfflineCapabilityInspector
@@ -15,26 +13,9 @@ import com.example.data.preferences.AssistantLanguage
 import com.example.data.preferences.UserPreferences
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
-import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -200,108 +181,40 @@ object PrivacyRedactor {
     }
 }
 
-class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
-    override val providerName: String = "Gemini (Firebase AI Logic)"
+/**
+ * Compatibility shim for legacy [AiProviderKind.FIREBASE_GEMINI] rows stored in Room.
+ *
+ * Firebase AI Logic SDK has been removed in favor of Google AI Studio's Gemini REST API.
+ * If an API key is supplied, requests delegate directly to [GeminiRestAdapter]. Otherwise,
+ * a clear migration error directs the user to configure a Gemini REST API key in API Settings.
+ */
+class FirebaseGeminiAiProvider(
+    private val restAdapter: GeminiRestAdapter = GeminiRestAdapter(PdaHttpClients.sharedClient)
+) : AiProvider, AiProviderAdapter {
+    override val providerName: String = "Gemini (Legacy Firebase Migrated to REST)"
     override val supportedKinds: Set<AiProviderKind> = setOf(AiProviderKind.FIREBASE_GEMINI)
 
-    private fun ensureFirebaseInitialized() {
-        if (runCatching { FirebaseApp.getInstance() }.isFailure) {
+    private fun requireMigrationKey(config: AiProviderConfigEntity, apiKey: String?): String {
+        val trimmed = apiKey?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
             throw IllegalStateException(
-                "Firebase AI Logic is not configured (missing google-services.json). Configure Firebase or select OpenAI/Gemini REST in API Settings."
+                "Firebase AI Logic has been replaced by Google AI Studio Gemini REST. " +
+                    "Edit '${config.name}' or add a Gemini REST provider with your API key in API Settings."
             )
         }
+        return trimmed
     }
 
-    private fun createChatModel(
-        modelName: String,
-        level: ThinkingLevel,
-        maxTokens: Int,
-        systemInstructionText: String
-    ): GenerativeModel {
-        ensureFirebaseInitialized()
-        return Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-                maxOutputTokens = maxTokens.coerceIn(256, 8192)
-            },
-            systemInstruction = content { text(systemInstructionText) }
+    private fun toRestConfig(config: AiProviderConfigEntity): AiProviderConfigEntity =
+        config.copy(
+            providerType = AiProviderKind.GEMINI_REST.name,
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+            endpointPath = "",
+            authMethod = AiAuthMethod.API_KEY_HEADER.name,
+            authHeaderName = "x-goog-api-key",
+            requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name,
+            modelName = config.modelName.ifBlank { GeminiRestAdapter.DEFAULT_GEMINI_MODEL }
         )
-    }
-
-    private val weeklyPlanSchema = Schema.obj(
-        properties = mapOf(
-            "summary" to Schema.string(description = "Brief overview of the suggested plan"),
-            "items" to Schema.array(
-                description = "Scheduled planner blocks",
-                items = Schema.obj(
-                    properties = mapOf(
-                        "title" to Schema.string(description = "Actionable item title"),
-                        "dayOffset" to Schema.integer(description = "Days from today (0 to 6)"),
-                        "startHour" to Schema.integer(description = "Hour of day 0..23"),
-                        "durationMinutes" to Schema.integer(description = "Duration in minutes"),
-                        "category" to Schema.string(description = "Category like Work, Study, Health, Personal")
-                    )
-                )
-            )
-        )
-    )
-
-    private fun createPlanModel(
-        modelName: String,
-        level: ThinkingLevel,
-        systemContext: String
-    ): GenerativeModel {
-        ensureFirebaseInitialized()
-        return Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = weeklyPlanSchema
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            },
-            systemInstruction = content { text(systemContext) }
-        )
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(
-        primary: GenerativeModel,
-        fallback: GenerativeModel,
-        primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
-        fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        try {
-            return withTimeout(primaryTimeoutMs) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
-        }
-        return withTimeout(fallbackTimeoutMs) { block(fallback) }
-    }
 
     override suspend fun streamChat(
         config: AiProviderConfigEntity,
@@ -313,45 +226,17 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String {
-        val modelId = modelOverride?.takeIf { it.isNotBlank() } ?: config.modelName.ifBlank { "gemini-4-hydrogen" }
-        val level = if (modelId == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
-        val primary = createChatModel(modelId, level, config.maxTokens, systemInstructionText)
-        val timeoutMs = config.timeoutSeconds.coerceIn(10, 120) * 1000L
-
-        val chatHistory: List<Content> = history
-            .filter { it.role == "USER" || it.role == "ASSISTANT" }
-            .takeLast(16)
-            .map { msg ->
-                val role = if (msg.role == "USER") "user" else "model"
-                content(role) { text(msg.content) }
-            }
-
-        val effectivePrompt = buildPromptWithDocumentAttachments(userMessage, attachments)
-        val imagePayloads = collectImageBase64Payloads(attachments)
-        val bitmaps = imagePayloads.mapNotNull { (_, b64) ->
-            runCatching {
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }.getOrNull()
-        }
-
-        val messageContent = content("user") {
-            bitmaps.forEach { image(it) }
-            text(effectivePrompt)
-        }
-
-        return withTimeout(timeoutMs) {
-            val chat = primary.startChat(history = chatHistory)
-            val buffer = StringBuilder()
-            chat.sendMessageStream(messageContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    onPartialText(AssistantReplyParser.stripToolTagForDisplay(buffer.toString()))
-                }
-            }
-            buffer.toString()
-        }
+        val validKey = requireMigrationKey(config, apiKey)
+        return restAdapter.streamChat(
+            config = toRestConfig(config),
+            apiKey = validKey,
+            history = history,
+            userMessage = userMessage,
+            systemInstructionText = systemInstructionText,
+            attachments = attachments,
+            modelOverride = modelOverride,
+            onPartialText = onPartialText
+        )
     }
 
     override suspend fun testConnection(
@@ -359,36 +244,14 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         apiKey: String?
     ): ProviderConnectivityResult {
         val start = System.currentTimeMillis()
-        return runCatching {
-            val reply = streamChat(
-                config = config.copy(maxTokens = 64),
-                apiKey = null,
-                history = emptyList(),
-                userMessage = "Reply with OK.",
-                systemInstructionText = "Connectivity check.",
-                onPartialText = {}
-            )
-            val latency = System.currentTimeMillis() - start
-            ProviderConnectivityResult(
-                success = reply.isNotBlank(),
-                statusCode = 200,
-                latencyMs = latency,
-                message = "Firebase AI Logic responded in ${latency}ms",
-                sampleReply = reply.take(80)
-            )
-        }.getOrElse { e ->
-            val raw = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "connectivity error"
-            val formatted = if ("firebase" in raw.lowercase() || "google-services.json" in raw.lowercase()) {
-                raw
-            } else {
-                "Firebase AI Logic check failed: $raw"
-            }
-            ProviderConnectivityResult(
+        val validKey = runCatching { requireMigrationKey(config, apiKey) }.getOrElse { e ->
+            return ProviderConnectivityResult(
                 success = false,
                 latencyMs = System.currentTimeMillis() - start,
-                message = formatted
+                message = e.message ?: "Firebase AI Logic has been replaced by Gemini REST."
             )
         }
+        return restAdapter.testConnection(toRestConfig(config), validKey)
     }
 
     override suspend fun fetchAvailableModels(
@@ -401,24 +264,24 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         apiKey: String?
     ): List<DiscoveredModelInfo> = listOf(
         DiscoveredModelInfo(
-            id = "gemini-4-hydrogen",
-            displayName = "Gemini 4 Hydrogen (Firebase AI Logic)",
+            id = GeminiRestAdapter.DEFAULT_GEMINI_MODEL,
+            displayName = "Gemini 4 Hydrogen (AI Studio REST)",
             family = "Gemini",
             capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION, ModelCapability.REASONING),
             supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
             isVerifiedCatalog = true,
             isChatRecommended = true,
-            providerTag = "Firebase AI Logic"
+            providerTag = "Gemini REST"
         ),
         DiscoveredModelInfo(
-            id = "gemini-3.5-flash-lite",
-            displayName = "Gemini 3.5 Flash Lite (Firebase AI Logic)",
+            id = GeminiRestAdapter.FAST_LITE_GEMINI_MODEL,
+            displayName = "Gemini 3.5 Flash Lite (AI Studio REST)",
             family = "Gemini",
             capabilities = setOf(ModelCapability.CHAT, ModelCapability.VISION),
             supportedGenerationMethods = listOf("generateContent", "streamGenerateContent"),
             isVerifiedCatalog = true,
             isChatRecommended = true,
-            providerTag = "Firebase AI Logic"
+            providerTag = "Gemini REST"
         )
     )
 
@@ -431,7 +294,7 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
         config = AiProviderConfigEntity(
             name = providerName,
             providerType = AiProviderKind.FIREBASE_GEMINI.name,
-            modelName = "gemini-4-hydrogen",
+            modelName = GeminiRestAdapter.DEFAULT_GEMINI_MODEL,
             maxTokens = 4096
         ),
         apiKey = null,
@@ -447,37 +310,37 @@ class FirebaseGeminiAiProvider : AiProvider, AiProviderAdapter {
     ): StructuredPlanSuggestion = generateWeeklyPlan(
         userPrompt = userPrompt,
         systemContext = systemContext,
-        modelName = "gemini-4-hydrogen"
+        modelName = GeminiRestAdapter.DEFAULT_GEMINI_MODEL,
+        apiKey = null
     )
 
     suspend fun generateWeeklyPlan(
         userPrompt: String,
         systemContext: String,
-        modelName: String = "gemini-4-hydrogen"
+        modelName: String = GeminiRestAdapter.DEFAULT_GEMINI_MODEL,
+        apiKey: String? = null
     ): StructuredPlanSuggestion {
-        val resolvedModel = modelName.ifBlank { "gemini-4-hydrogen" }
-        val primaryLevel = if (resolvedModel == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
-        val primary = createPlanModel(resolvedModel, primaryLevel, systemContext)
-        val jsonText = withTimeout(FALLBACK_TIMEOUT_MS) {
-            val buffer = StringBuilder()
-            primary.generateContentStream(userPrompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
-            }
-            buffer.toString()
-        }
-        return parsePlanSuggestion(jsonText)
+        val cfg = AiProviderConfigEntity(
+            name = providerName,
+            providerType = AiProviderKind.FIREBASE_GEMINI.name,
+            modelName = modelName.ifBlank { GeminiRestAdapter.DEFAULT_GEMINI_MODEL },
+            maxTokens = 4096
+        )
+        val validKey = requireMigrationKey(cfg, apiKey)
+        val jsonInstruction = "$systemContext\nReturn ONLY raw JSON matching: {\"summary\":\"...\",\"items\":[{\"title\":\"...\",\"dayOffset\":0,\"startHour\":9,\"durationMinutes\":60,\"category\":\"Study\"}]}"
+        val reply = restAdapter.streamChat(
+            config = toRestConfig(cfg),
+            apiKey = validKey,
+            history = emptyList(),
+            userMessage = userPrompt,
+            systemInstructionText = jsonInstruction,
+            onPartialText = {}
+        )
+        return parsePlanSuggestion(reply)
     }
 
     companion object {
-        private const val TAG = "FirebaseGeminiAi"
-        private const val PRIMARY_TIMEOUT_MS = 25_000L
-        private const val FALLBACK_TIMEOUT_MS = 35_000L
-        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-        private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-        private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-            "unavailable", "overloaded", "high demand", "resource exhausted",
-            "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
-        )
+        private const val TAG = "GeminiRestCompat"
 
         fun parsePlanSuggestion(jsonText: String): StructuredPlanSuggestion {
             val root = AssistantReplyParser.extractFirstJsonObject(jsonText)
@@ -610,7 +473,7 @@ class AiRouter(
     override val providerName: String = "PDA Multi-AI Router"
 
     private fun adapterFor(kindName: String): AiProviderAdapter {
-        val kind = runCatching { AiProviderKind.valueOf(kindName) }.getOrDefault(AiProviderKind.FIREBASE_GEMINI)
+        val kind = runCatching { AiProviderKind.valueOf(kindName) }.getOrDefault(AiProviderKind.GEMINI_REST)
         return adapters.firstOrNull { kind in it.supportedKinds }
             ?: throw IllegalStateException("No adapter registered for provider type $kindName")
     }
@@ -1020,7 +883,8 @@ class AiRouter(
                     firebaseAdapter.generateWeeklyPlan(
                         userPrompt = effectivePrompt,
                         systemContext = effectiveSystem,
-                        modelName = provider.modelName
+                        modelName = provider.modelName,
+                        apiKey = apiKey
                     )
                 } else {
                     val reply = adapter.streamChat(
@@ -1080,12 +944,12 @@ class AiRouter(
         val match = RETRY_AFTER_REGEX.find(error.message.orEmpty())
         val seconds = match?.groupValues?.getOrNull(1)?.toLongOrNull()
         return if (seconds != null && seconds > 0L) {
-            val boundedSeconds = seconds.coerceAtMost(MAX_RETRY_BACKOFF_MS / 1000L)
-            (boundedSeconds * 1000L).coerceIn(RETRY_BACKOFF_MS, MAX_RETRY_BACKOFF_MS)
+            (seconds * 1000L).coerceIn(RETRY_BACKOFF_MS, MAX_RETRY_BACKOFF_MS)
         } else {
             RETRY_BACKOFF_MS
         }
     }
+
     private suspend fun enforcePrivacyGate(
         prefs: UserPreferences,
         taskKind: AiTaskKind,
