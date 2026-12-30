@@ -866,34 +866,39 @@ class LocalLlmManager(
     }
 
     suspend fun cancelAndDeleteDownload() = withContext(Dispatchers.IO) {
+        // Signal/cancel first, then wait for the download owner to leave its critical section.
+        // Deleting the .part file before the owner closes its stream can race with active writes.
         downloadCancelRequested = true
         downloadDeleteRequested = true
         runCatching { activeDownloadCall?.cancel() }
         activeDownloadCall = null
-        val prefs = preferencesRepo.preferencesFlow.first()
-        val pending = parsePendingDownloadSpec(prefs.pendingLocalDownloadJson)
-        val activeId = _snapshot.value.downloadState.activeModelId ?: pending?.modelId
-        if (pending != null) {
-            val partFile = File(modelsDir, "${resolveSafeModelFileName(pending.modelId, pending.url)}.part")
-            runCatching { partFile.delete() }
-        }
-        if (activeId != null) {
-            curatedModels.firstOrNull { it.id == activeId }?.let { spec ->
-                val partFile = File(modelsDir, "${resolveSafeModelFileName(spec.id, spec.downloadUrl)}.part")
+
+        downloadMutex.withLock {
+            val prefs = preferencesRepo.preferencesFlow.first()
+            val pending = parsePendingDownloadSpec(prefs.pendingLocalDownloadJson)
+            val activeId = _snapshot.value.downloadState.activeModelId ?: pending?.modelId
+            if (pending != null) {
+                val partFile = File(modelsDir, "${resolveSafeModelFileName(pending.modelId, pending.url)}.part")
                 runCatching { partFile.delete() }
             }
-        }
-        modelsDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { file ->
-            if (activeId == null || file.name.contains(activeId, ignoreCase = true) || pending?.url?.contains(file.name.removeSuffix(".part"), ignoreCase = true) == true) {
-                runCatching { file.delete() }
+            if (activeId != null) {
+                curatedModels.firstOrNull { it.id == activeId }?.let { spec ->
+                    val partFile = File(modelsDir, "${resolveSafeModelFileName(spec.id, spec.downloadUrl)}.part")
+                    runCatching { partFile.delete() }
+                }
             }
-        }
-        preferencesRepo.updatePendingLocalDownloadJson("")
-        _snapshot.update {
-            it.copy(
-                downloadState = LocalModelDownloadState(statusMessage = "Download cancelled and partial file deleted."),
-                pendingDownload = null
-            )
+            modelsDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { file ->
+                if (activeId == null || file.name.contains(activeId, ignoreCase = true) || pending?.url?.contains(file.name.removeSuffix(".part"), ignoreCase = true) == true) {
+                    runCatching { file.delete() }
+                }
+            }
+            preferencesRepo.updatePendingLocalDownloadJson("")
+            _snapshot.update {
+                it.copy(
+                    downloadState = LocalModelDownloadState(statusMessage = "Download cancelled and partial file deleted."),
+                    pendingDownload = null
+                )
+            }
         }
         refreshStateFromDisk()
     }
