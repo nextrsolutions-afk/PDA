@@ -9,6 +9,7 @@ This is a human-started workflow. The owner starts each session and tells it to 
 ## 2. Required shared documents
 
 - `BLUEPRINT.md`: master plan, assignments, progress, completed/remaining/blocked work.
+- `AGENT_SHARED_LOG.md`: mandatory append-only shared memory for discoveries, decisions, failed attempts, blockers, evidence, and handoffs. Every agent reads and appends to it.
 - `AGENTS.md`: mandatory repository rules and reading order.
 - `PROJECT_BLUEPRINT.md`: detailed product and technical specification.
 - `TASK_BOARD.md`: concise task ownership/status ledger.
@@ -48,9 +49,9 @@ Every task has one owner and one branch. Never share branches, force-push over a
 
 ## 5. Claim, progress, and handoff
 
-Before editing, verify task availability, claim it in `TASK_BOARD.md`, and update your own task section in `BLUEPRINT.md`. Fetch the latest versions immediately before editing; do not overwrite other agents' progress. Status transitions are OPEN → IN_PROGRESS → REVIEW → DONE, or BLOCKED with evidence. Only ChatGPT 1 marks DONE after review.
+Before editing, verify task availability, claim it in `TASK_BOARD.md`, and update your own task section in `BLUEPRINT.md`. Read `AGENT_SHARED_LOG.md` first and append important findings there during the same session. Fetch the latest versions immediately before editing; do not overwrite other agents' progress. Status transitions are OPEN → IN_PROGRESS → REVIEW → DONE, or BLOCKED with evidence. Only ChatGPT 1 marks DONE after review.
 
-Each handoff must state task ID, status, branch, base/head SHA, files changed, behavior changed, exact commands/results, risks, unverified behavior, PR URL, and next action. Keep `BLUEPRINT.md` concise; detailed evidence belongs in the PR.
+Each handoff must state task ID, status, branch, base/head SHA, files changed, behavior changed, exact commands/results, risks, unverified behavior, PR URL, and next action. Keep `BLUEPRINT.md` concise; detailed evidence belongs in the PR and `AGENT_SHARED_LOG.md`. The shared log is append-only: fetch latest before writing, add a new dated entry, and never overwrite another agent's entry.
 
 ## 6. Integration review
 
@@ -65,6 +66,6 @@ Never store credentials or secrets in the repository. A Gmail account is not an 
 
 The owner may use only this instruction: “Finish your PDA work. If any work remains, continue it; otherwise read the latest blueprint and do the next task assigned to you.”
 
-Treat this as an execution command, not a request for a progress-only message. On every such instruction, fetch the latest repository state and reread `BLUEPRINT.md`, `TASK_BOARD.md`, and your role-specific prompt. Resume your own unfinished task or unresolved PR/CI feedback first. Only after it is handed off should you take the next task assigned to your agent. Never take another agent's scope, invent a task, or wait for the owner to restate details. Update the shared progress files with actual changes, exact commit SHAs, test results, PR links, blockers, and remaining work. If no next task is assigned, tell ChatGPT 1 so the coordinator can assign one.
+Treat this as an execution command, not a request for a progress-only message. On every such instruction, fetch the latest repository state and reread `BLUEPRINT.md`, `TASK_BOARD.md`, `AGENT_SHARED_LOG.md`, and your role-specific prompt. Resume your own unfinished task or unresolved PR/CI feedback first. Only after it is handed off should you take the next task assigned to your agent. Never take another agent's scope, invent a task, or wait for the owner to restate details. Append discoveries and handoffs to `AGENT_SHARED_LOG.md`, and update the shared progress files with actual changes, exact commit SHAs, test results, PR links, blockers, and remaining work. If no next task is assigned, tell ChatGPT 1 so the coordinator can assign one.
 
 **Refresh limitation:** a repository update does not notify or refresh an already-open AI session. The next time the owner gives the short command, the agent must fetch the latest files before acting. The owner starts each session; the repository cannot autonomously wake an agent.

@@ -5,11 +5,11 @@
 **Coordination model:** exactly three human-started AI sessions — ChatGPT 1 (Project Lead), ChatGPT 2 (Independent Developer), and Gemini (Voice Specialist).  
 **Status:** Living document. Update the assigned agent's progress and evidence here; never mark work complete without verification.
 
-> This file is the central project plan. Read it first, then read `AGENTS.md`, `PROJECT_BLUEPRINT.md`, `MULTI_AGENT_WORKFLOW.md`, and `TASK_BOARD.md`. Source code and CI are the evidence of implementation; this document is not proof that a feature works.
+> This file is the central project plan. Read it first, then read `AGENT_SHARED_LOG.md`, `AGENTS.md`, `PROJECT_BLUEPRINT.md`, `MULTI_AGENT_WORKFLOW.md`, `TASK_BOARD.md`, and your role file in `agent-prompts/`. Source code and CI are the evidence of implementation; this document is not proof that a feature works.
 
 ## 1. How the three-agent system operates
 
-The repository is the shared source of truth. The owner starts each AI session and gives it the relevant one-line instruction to fetch and follow its named file. The sessions are not remotely launched or controlled by this repository.
+The repository is the shared source of truth. `AGENT_SHARED_LOG.md` is the mandatory append-only cross-agent notebook for discoveries, decisions, failed attempts, blockers, evidence, and handoffs. All three agents must fetch and read it at every start/resume and append important findings during the same session. The owner starts each AI session and gives it the relevant one-line instruction to fetch and follow its named file. The sessions are not remotely launched or controlled by this repository.
 
 - **ChatGPT 1 — Project Lead / Integrator:** independently inspects the repository, selects and performs its own assigned work, coordinates task ownership, reviews both agents' PRs, checks conflicts and CI, and updates this blueprint.
 - **ChatGPT 2 — Independent Developer / QA:** independently fetches its instructions, inspects the real code, completes its assigned task on a separate branch, adds tests, and opens a PR.
@@ -21,14 +21,14 @@ The owner can simply tell an agent: “Open the PDA repository, read `BLUEPRINT.
 
 When the owner says only “Finish your work” / “اپنا کام مکمل کرو”, treat it as a command to execute work, not as a request for a status-only reply. Apply this exact sequence:
 
-1. Fetch the latest repository state; reread this file, `TASK_BOARD.md`, your role file, and all relevant open PR/CI statuses.
+1. Fetch the latest repository state; reread this file, `AGENT_SHARED_LOG.md`, `TASK_BOARD.md`, your role file, and all relevant open PR/CI statuses.
 2. If your own task is `IN_PROGRESS` or has unresolved review/CI feedback, resume that work first. Do not abandon unfinished work to start something unrelated.
 3. If your current task is already handed off and no action remains on it, select the next task explicitly assigned to your agent in the latest blueprint/task board. Do not invent an unassigned task or take another agent's scope.
 4. If no next task is assigned, report that fact to ChatGPT 1 and inspect only for a coordinator-approved next assignment; do not wait silently or claim completion.
-5. Make real repository changes where justified, run relevant checks, and update `BLUEPRINT.md` and `TASK_BOARD.md` with evidence, exact SHAs, PR links, blockers, and remaining work.
+5. Make real repository changes where justified, run relevant checks, append discoveries and evidence to `AGENT_SHARED_LOG.md`, and update `BLUEPRINT.md` and `TASK_BOARD.md` with concise status, exact SHAs, PR links, blockers, and remaining work.
 6. Give a concise handoff only after taking the next useful action. Do not reply merely “done” or provide a status summary without doing available work.
 
-The owner should not need to repeat technical details. A new instruction is recognized only after the session fetches the latest repository version; an already-open AI chat does not receive GitHub file updates automatically.
+Before editing the shared log, fetch its latest version and append a new dated entry; never overwrite another agent's entry. The owner should not need to repeat technical details. A new instruction is recognized only after the session fetches the latest repository version; an already-open AI chat does not receive GitHub file updates automatically.
 
 ## 2. Non-negotiable rules
 
@@ -77,10 +77,10 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Added audit-only sanitization for secret fields, free-text payload fields, inline bearer/API-key tokens, credential URLs, and PII; original tool execution parameters remain unchanged.
 - Added regression coverage and reviewed/merged PR #25 after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `d0625bb478e828e29c65cab8fdd85dfcc460bc81`. Merge commit: `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
 
-**Next task: DRIVE-001 — Google Drive cache integrity and PR #21 review**
+**Current task: DRIVE-001 — Google Drive cache integrity and PR #21 review (PR #33 follow-up)**
 - Review the current open PR #21 (`fix/drive-cache-promotion`) against the latest `main`; do not push to or force-update its branch.
 - Verify cancellation propagation, unique staging-file behavior, previous-cache preservation, remote-size validation, post-promotion checks, metadata consistency, and resumable upload boundary handling.
-- Identify only concrete defects supported by source and tests. Implement any necessary follow-up on a separate `chatgpt/drive-001-cache-integrity-review` branch, with focused regression tests. If PR #21 already covers a behavior, do not duplicate it.
+- Identify only concrete defects supported by source and tests. PR #30 is closed/superseded. PR #33 (`fix/drive-cache-suspend-lock`) is open against main; latest inspected head `20f92e57c639dc6832bf304c94452c3b30ae1cdc`. The cache lock registry is reference-counted and removes idle entries; cache rollback covers metadata persistence; streaming cancellation is preserved; failed post-refresh HTTP responses are rejected. PR #21 overlap review identified additional safeguards; remote/local size checks before cache release, tombstone-based release rollback, app-private cache path containment, and unknown-length exact-chunk resumable upload lookahead have been ported into PR #33. Account cache namespaces use hash-only identifiers, avoiding readable account IDs in filenames. Cache release shares the same account/file lock as downloads to prevent release/refresh races. Tests cover same-file serialization, different-file parallelism + lock cleanup, queued-waiter cancellation, failed refresh preservation, path safety, release-size mismatches, outside-cache path rejection, account namespace isolation, exact chunk boundary, and release-vs-refresh serialization. Exact-head run `52774878444` is running on `20f92e57c639dc6832bf304c94452c3b30ae1cdc`; do not claim success until all jobs finish. PR #33 remains open and unmerged.
 - Run relevant unit/Robolectric tests and lint; report exact commit/CI evidence. Keep Drive OAuth/live-account and physical-device validation explicitly unverified unless performed.
 
 **Coordinator duties**
@@ -108,14 +108,17 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Corrected unsupported `.gguf` claims to `.litertlm`, documented Room schema v7 and migrations 1→2 through 6→7, switched build commands to `./gradlew`, and clarified that SDK 36/Robolectric CI is not physical-device certification.
 - Evidence report: `docs/DOC-002-readme-feature-claim-audit.md`. Merge commit: `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
 
-**Next task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
-- ChatGPT 2 must inspect the CI workflow, instrumentation test source, runner/dependencies, emulator API compatibility, GitHub-hosted runner limits, and existing PRs.
-- Add a separate emulator-backed `connectedDebugAndroidTest` job only if a meaningful deterministic instrumentation test and a reliable, bounded CI setup can be validated. Otherwise submit a documented implementation plan with exact blockers; do not change unrelated Gradle/plugin versions.
-- Do not overlap Gemini voice tests or ChatGPT 1 Drive/local-LLM work.
+**Current task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
+- ChatGPT 2 owns ten substantial engineering work packages across multiple sessions, detailed in `agent-prompts/CHATGPT-2.md`: (1) full CI/test architecture inventory; (2) instrumentation quality audit; (3) testability/dependency-boundary assessment; (4) launcher/startup smoke test; (5) additional core instrumentation coverage; (6) isolated emulator CI implementation; (7) CI reliability/performance/failure diagnosis; (8) test matrix and regression hardening; (9) documentation/developer reproducibility/CI security; (10) final integration, PR readiness and exact-head evidence audit.
+- Every continuation prompt means execute the next unfinished package, not merely provide a status report. Do not stop after an audit, small change, PR creation or a CI run starting. Each package must leave tangible deliverables and exact evidence in `AGENT_SHARED_LOG.md`.
+- Resolve PR #31 conflicts against current main without touching other agents' branches. Keep emulator instrumentation separate from unit/Robolectric/lint/APK jobs, upload reports, and verify the final exact PR head.
+- Do not overlap Gemini voice tests or ChatGPT 1 Drive/cache/local-LLM work.
 
 ### Gemini — Voice Specialist
 
-**Primary task: VOICE-001 — Voice, wake-word, and device lifecycle hardening**
+**Primary task: VOICE-001 — Deep voice, wake-word, and device lifecycle reliability audit + implementation**
+
+Gemini must complete four substantial milestones across multiple work sessions: (A) full architecture and capability inventory, including proof of whether an offline acoustic model/runtime is actually bundled and runnable; (B) lifecycle/failure-mode audit covering permissions, audio focus, recognizer/TTS concurrency, stale events, cancellation, screen-off, process death, restart, reboot, and Android restrictions; (C) verified isolated fixes plus deterministic regression tests; (D) privacy-safe diagnostics, documentation, focused/full checks, and exact-head CI. Each milestone requires source evidence and an append-only shared-log entry. Do not rush or claim offline capability without model/runtime proof.
 - Audit voice capture, SpeechRecognizer, TextToSpeech, microphone permission changes, audio focus, foreground service restrictions, wake event delivery, duplicate/stale events, screen-off, process death, service restart, and reboot behavior.
 - Verify whether a real offline wake-word acoustic model and runtime are present. A placeholder or interface is not a working offline wake-word detector.
 - Add deterministic tests for defects that can be tested without live credentials or a physical device.
@@ -133,9 +136,9 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | DONE | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 (merged) | Audit redaction and regression tests reviewed; all current-head CI checks passed on `d0625bb478e828e29c65cab8fdd85dfcc460bc81`; merge `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`; CI run 52767898881 |
 | QA-001 — Test/lint audit | ChatGPT 2 | DONE | `docs/qa-001-audit-integration` / PR #28 | Audit report reviewed and integrated; emulator-backed instrumentation CI is a separate follow-up, not an unverified change in QA-001 |
 | DOC-002 — README feature verification | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | README corrections and evidence report integrated; exact-head CI passed; merge `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff` |
-| VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
-| QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and evaluates the smallest reliable emulator job |
-| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Found same-file concurrent cache promotion race; added per-file mutex and Robolectric regression test. latest head `8c290a3afd4cd59a8b73b90cac01676c62ae8ac3`; CI not yet reported; no live OAuth/device validation claimed |
+| VOICE-001 — Voice/device lifecycle | Gemini | IN_PROGRESS | `agent/gemini/voice-001-device-lifecycle` planned; PR #32 docs expansion conflicted | Four substantial milestones: architecture/model proof; lifecycle audit; verified fixes + deterministic tests; diagnostics/docs + exact-head checks. Implementation remains unverified until Gemini records evidence. |
+| QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | REVIEW | PR #31 open/draft, mergeable false; head `bc34d7168c9ce08e8b1a9adb63eb379ceaa7cc4d` | Recheck run `52770677656`; resolve base conflicts and exact-head CI before review |
+| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | PR #33 open, branch `fix/drive-cache-suspend-lock`, head `20f92e57c639dc6832bf304c94452c3b30ae1cdc` | Five packages: baseline/overlap; bounded lock lifecycle + cancellation; cache promotion/metadata rollback; verified app-private cache release; resumable exact-boundary handling + regression matrix, account isolation, and release/refresh serialization. Exact-head run `52774878444` is running on this SHA; no pass claimed yet. |
 
 ## 6. Required progress updates
 
@@ -186,7 +189,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [x] ChatGPT 2: QA-001 evidence audit reviewed and integrated in PR #28; no source/config change made because the emulator job needs separate runtime/cost validation.
 - [ ] Gemini: VOICE-001.
 - [ ] ChatGPT 2: QA-002 emulator-backed instrumentation CI.
-- [ ] ChatGPT 1: DRIVE-001 — PR #30 submitted; verify exact-head Android CI and review concurrent cache promotion behavior.
+- [ ] ChatGPT 1: DRIVE-001 — PR #33 supersedes closed PR #30; inspect source and obtain exact-head Android CI.
 
 ### Remaining / queued
 - [x] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Audit-only redaction preserves original parameters for tool execution. Merge commit `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
@@ -194,7 +197,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [ ] Review and integrate agent PRs only after owner authorization.
 - [ ] ChatGPT 2: QA-002 — evaluate and, if reliable, implement a separate emulator-backed instrumentation CI job.
 - [ ] Run final regression checks on the integrated default branch.
-- [ ] Review PR #30 exact-head CI and resolve any failing tests before merge.
+- [ ] Review PR #33 exact-head CI and resolve any failing tests before merge.
 - [ ] Keep feature-status claims aligned with source and CI evidence.
 
 ### Blocked / unverified
