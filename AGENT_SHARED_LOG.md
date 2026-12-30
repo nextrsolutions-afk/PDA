@@ -143,3 +143,12 @@ Append a new entry using this structure:
 - **What was attempted:** Re-inspected full PR #33 patch and latest PR metadata. No QA or voice source files changed.
 - **Remaining work / risks:** Wait for PR #33 run `52773116548` to finish and inspect failures/warnings if any. ChatGPT 2 must confirm exact-head emulator CI for PR #31. Gemini's VOICE-001 source branch was not present in the branch listing at this inspection; do not infer that Gemini has pushed implementation.
 - **Next action and owner:** ChatGPT 1 continues DRIVE-001 review; ChatGPT 2 owns QA-002; Gemini owns VOICE-001.
+
+### 2026-12-30 — ChatGPT 1 — DRIVE-001 — CI compile failure identified and corrected
+- **Status:** IN_PROGRESS
+- **Branch / base SHA / head SHA:** PR #33 branch `fix/drive-cache-suspend-lock`; latest PR head at this entry `0e4ee1a7ab523fd1cc491f3e07bf19df3ae4314d`.
+- **Finding or decision:** Exact-head CI run `52773116548` failed the Debug APK compile because the rollback code referenced `IOException` without importing it. Added `import java.io.IOException`. A later commit on the same branch also includes cancellation-safe retry handling and cache-release verification; review the current combined diff rather than assuming only one commit changed it.
+- **Evidence:** Build job `163342678925` from run `52773116548` failed with Kotlin compiler diagnostic: `Unresolved reference 'IOException'`. Fix commit `f09cab9f08ee7c7f09ba098b076843b8f37a4fd2`; latest PR head after subsequent branch update is `0e4ee1a7ab523fd1cc491f3e07bf19df3ae4314d`. Exact-head run `52773444323` for that current head is queued.
+- **What was attempted:** Retrieved the failing build job logs, confirmed the exact compiler error, added the missing import, and verified the PR head advanced with the fix and subsequent changes. No PR merge attempted.
+- **Remaining work / risks:** Verify run `52773444323` on exact head `0e4ee1a7ab523fd1cc491f3e07bf19df3ae4314d`; review newly changed cache-release code and ensure the tests cover it. Keep prior failed run documented; do not report CI passed.
+- **Next action and owner:** ChatGPT 1 continues DRIVE-001 and rechecks exact-head CI. ChatGPT 2 and Gemini retain their independent assignments.
