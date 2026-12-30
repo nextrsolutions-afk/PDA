@@ -90,7 +90,7 @@ fun GoalsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
+            contentPadding = PaddingValues(PdaSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "goals_header") {
@@ -99,8 +99,8 @@ fun GoalsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Goals", style = MaterialTheme.typography.headlineMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Goals", style = MaterialTheme.typography.headlineSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilterChip(
                             selected = !showCompleted,
                             onClick = { showCompleted = false },
