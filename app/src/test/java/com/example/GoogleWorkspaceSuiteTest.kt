@@ -756,6 +756,63 @@ class GoogleWorkspaceSuiteTest {
     }
 
     @Test
+    fun failedDriveCacheRefresh_preservesPreviousVerifiedCopyAndMetadata() = runTest {
+        val originalPayload = "previous-verified-cache".toByteArray()
+        val requestCount = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-preserve") { exchange ->
+                try {
+                    if (requestCount.incrementAndGet() == 1) {
+                        exchange.sendResponseHeaders(200, originalPayload.size.toLong())
+                        exchange.responseBody.use { it.write(originalPayload) }
+                    } else {
+                        val errorBody = """{"error":{"message":"temporary failure"}}""".toByteArray()
+                        exchange.sendResponseHeaders(503, errorBody.size.toLong())
+                        exchange.responseBody.use { it.write(errorBody) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-preserve-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-preserve",
+                name = "preserve.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = originalPayload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_preserve_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val initial = driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base).getOrThrow()
+            val metadataBefore = aiRepo.getCloudFileByDriveId("sub_alice", file.id)
+            assertArrayEquals(originalPayload, initial.readBytes())
+
+            val refresh = driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base)
+            assertTrue(refresh.isFailure)
+            assertTrue(initial.exists())
+            assertArrayEquals(originalPayload, initial.readBytes())
+            assertEquals(metadataBefore?.localCachePath, aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.localCachePath)
+            assertEquals("CACHED", aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.syncStatus)
+            assertEquals(1, cacheDir.listFiles()?.size ?: 0)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun encryptedBackup_roundTripSelectiveRestoreRejectsWrongPassphraseAndTamper() = runTest {
         prodRepo.saveTask(TaskEntity(title = "Encrypted Task", priority = "HIGH"))
         prodRepo.saveNote(NoteEntity(title = "Encrypted Note", content = "Secret note content"))
