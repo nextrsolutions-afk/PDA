@@ -56,6 +56,7 @@ internal fun sanitizeToolAuditText(value: String): String =
     PrivacyRedactor.redact(value)
         .replace(Regex("(?i)(Bearer\\s+)[^\\s,;]+"), "$1[REDACTED_SECRET]")
         .replace(Regex("(?i)(api[_-]?key\\s*[:=]\\s*)[^\\s,;]+"), "$1[REDACTED_SECRET]")
+        .replace(Regex("(?i)([?&](?:key|api[_-]?key|access_token|refresh_token)=)[^&\\s]+"), "$1[REDACTED_SECRET]")
 
 internal fun sanitizeToolAuditParameters(params: Map<String, String>): String {
     val sanitized = JSONObject()
@@ -72,8 +73,8 @@ internal fun sanitizeToolAuditParameters(params: Map<String, String>): String {
     params.forEach { (key, value) ->
         val normalizedKey = key.lowercase().filter { it.isLetterOrDigit() }
         val safeValue = when {
-            normalizedKey in secretKeys || secretKeys.any { normalizedKey.endsWith(it) } -> "[REDACTED_SECRET]"
-            normalizedKey in contentKeys || contentKeys.any { normalizedKey.endsWith(it) } -> "[REDACTED_CONTENT]"
+            normalizedKey in secretKeys || secretKeys.any { normalizedKey.contains(it) } -> "[REDACTED_SECRET]"
+            normalizedKey in contentKeys || contentKeys.any { normalizedKey.contains(it) } -> "[REDACTED_CONTENT]"
             else -> sanitizeToolAuditText(value)
         }
         sanitized.put(key, safeValue)
@@ -501,7 +502,7 @@ class AgentToolRegistry(
                 plannedSummary = sanitizeToolAuditText(proposal.summary),
                 parametersJson = paramsJson,
                 status = finalStatus,
-                resultSummary = result.message
+                resultSummary = sanitizeToolAuditText(result.message)
             )
         } else {
             aiMemoryRepo.recordAuditEntry(
