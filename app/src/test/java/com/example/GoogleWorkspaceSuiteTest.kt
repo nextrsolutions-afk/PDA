@@ -67,6 +67,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -581,6 +582,8 @@ class GoogleWorkspaceSuiteTest {
         val activeDownloads = AtomicInteger(0)
         val maximumConcurrentDownloads = AtomicInteger(0)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
         val port = server.address.port
         try {
             server.createContext("/drive/v3/files/bin-lock") { exchange ->
@@ -627,6 +630,7 @@ class GoogleWorkspaceSuiteTest {
             assertEquals(1, cacheDir.listFiles()?.size ?: 0)
         } finally {
             server.stop(0)
+            executor.shutdownNow()
         }
     }
 
