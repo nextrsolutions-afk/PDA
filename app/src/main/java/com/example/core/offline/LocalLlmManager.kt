@@ -228,6 +228,9 @@ class LocalLlmManager(
     private var downloadCancelRequested = false
     @Volatile
     private var downloadDeleteRequested = false
+    // Blocks a new download from racing into the gap between cancellation and deletion-lock acquisition.
+    @Volatile
+    private var downloadDeletePending = false
     @Volatile
     private var lastRuntimeFailureReason: LocalLlmAvailabilityReason? = null
     @Volatile
@@ -867,38 +870,43 @@ class LocalLlmManager(
 
     suspend fun cancelAndDeleteDownload() = withContext(Dispatchers.IO) {
         // Signal/cancel first, then wait for the download owner to leave its critical section.
-        // Deleting the .part file before the owner closes its stream can race with active writes.
+        // The pending flag prevents a new download from acquiring the mutex ahead of cleanup.
+        downloadDeletePending = true
         downloadCancelRequested = true
         downloadDeleteRequested = true
         runCatching { activeDownloadCall?.cancel() }
         activeDownloadCall = null
 
-        downloadMutex.withLock {
-            val prefs = preferencesRepo.preferencesFlow.first()
-            val pending = parsePendingDownloadSpec(prefs.pendingLocalDownloadJson)
-            val activeId = _snapshot.value.downloadState.activeModelId ?: pending?.modelId
-            if (pending != null) {
-                val partFile = File(modelsDir, "${resolveSafeModelFileName(pending.modelId, pending.url)}.part")
-                runCatching { partFile.delete() }
-            }
-            if (activeId != null) {
-                curatedModels.firstOrNull { it.id == activeId }?.let { spec ->
-                    val partFile = File(modelsDir, "${resolveSafeModelFileName(spec.id, spec.downloadUrl)}.part")
+        try {
+            downloadMutex.withLock {
+                val prefs = preferencesRepo.preferencesFlow.first()
+                val pending = parsePendingDownloadSpec(prefs.pendingLocalDownloadJson)
+                val activeId = _snapshot.value.downloadState.activeModelId ?: pending?.modelId
+                if (pending != null) {
+                    val partFile = File(modelsDir, "${resolveSafeModelFileName(pending.modelId, pending.url)}.part")
                     runCatching { partFile.delete() }
                 }
-            }
-            modelsDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { file ->
-                if (activeId == null || file.name.contains(activeId, ignoreCase = true) || pending?.url?.contains(file.name.removeSuffix(".part"), ignoreCase = true) == true) {
-                    runCatching { file.delete() }
+                if (activeId != null) {
+                    curatedModels.firstOrNull { it.id == activeId }?.let { spec ->
+                        val partFile = File(modelsDir, "${resolveSafeModelFileName(spec.id, spec.downloadUrl)}.part")
+                        runCatching { partFile.delete() }
+                    }
+                }
+                modelsDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { file ->
+                    if (activeId == null || file.name.contains(activeId, ignoreCase = true) || pending?.url?.contains(file.name.removeSuffix(".part"), ignoreCase = true) == true) {
+                        runCatching { file.delete() }
+                    }
+                }
+                preferencesRepo.updatePendingLocalDownloadJson("")
+                _snapshot.update {
+                    it.copy(
+                        downloadState = LocalModelDownloadState(statusMessage = "Download cancelled and partial file deleted."),
+                        pendingDownload = null
+                    )
                 }
             }
-            preferencesRepo.updatePendingLocalDownloadJson("")
-            _snapshot.update {
-                it.copy(
-                    downloadState = LocalModelDownloadState(statusMessage = "Download cancelled and partial file deleted."),
-                    pendingDownload = null
-                )
-            }
+        } finally {
+            downloadDeletePending = false
         }
         refreshStateFromDisk()
     }
@@ -948,14 +956,19 @@ class LocalLlmManager(
         expectedSizeBytes: Long = 0L,
         allowMeteredOverride: Boolean = false
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
-        // Reject overlap rather than letting a second request replace the active OkHttp call,
-        // reset cancellation flags, or write a different model into shared download state.
-        if (!downloadMutex.tryLock()) {
+        // Reject overlap and cleanup windows rather than replacing the active OkHttp call,
+        // resetting cancellation flags, or writing while a delete operation is pending.
+        if (downloadDeletePending || !downloadMutex.tryLock()) {
             return@withContext Result.failure(
-                IllegalStateException("Another local model download is already active. Wait for it to finish or pause it first.")
+                IllegalStateException("Another local model download or cleanup operation is already active. Wait for it to finish first.")
             )
         }
         try {
+            if (downloadDeletePending) {
+                return@withContext Result.failure(
+                    IllegalStateException("Local model download cleanup is in progress. Try again when it finishes.")
+                )
+            }
             downloadModelManuallyLocked(
                 modelId = modelId,
                 displayName = displayName,
