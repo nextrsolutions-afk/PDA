@@ -164,8 +164,8 @@ class LifeModulesViewModel(
     }
 
     fun upsertCategoryBudget(category: String, limitPkr: Double) {
-        if (category.isBlank()) return
-        viewModelScope.launch { lifeRepo.upsertBudget(category, limitPkr) }
+        if (!FinanceInputRules.isValidCategoryBudget(category, limitPkr)) return
+        viewModelScope.launch { lifeRepo.upsertBudget(category.trim(), limitPkr) }
     }
 
     fun createSavingsGoal(title: String, targetAmountPkr: Double, initialSavedPkr: Double) {
