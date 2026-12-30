@@ -435,6 +435,7 @@ class GoogleWorkspaceSuiteTest {
         val uploadedChunkRanges = mutableListOf<String>()
         var remoteFileExists = true
         var failBinaryDownload = false
+        var remoteSizeOverride: Long? = null
 
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port
@@ -471,7 +472,8 @@ class GoogleWorkspaceSuiteTest {
                             ex.sendResponseHeaders(404, err.size.toLong())
                             ex.responseBody.use { it.write(err) }
                         } else {
-                            val resp = """{"id":"bin-1","name":"report.bin","mimeType":"application/octet-stream","size":"${largeBytes.size}"}""".toByteArray()
+                            val reportedSize = remoteSizeOverride ?: largeBytes.size.toLong()
+                            val resp = """{"id":"bin-1","name":"report.bin","mimeType":"application/octet-stream","size":"$reportedSize"}""".toByteArray()
                             ex.sendResponseHeaders(200, resp.size.toLong())
                             ex.responseBody.use { it.write(resp) }
                         }
@@ -569,7 +571,14 @@ class GoogleWorkspaceSuiteTest {
             assertEquals(previousCache.absolutePath, cached.absolutePath)
             assertArrayEquals(largeBytes, cached.readBytes())
 
+            // A remote size mismatch must not release the local cache.
+            remoteSizeOverride = largeBytes.size.toLong() - 1L
+            val mismatchedRelease = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", resFile.id, driveBaseUrl = driveBase)
+            assertTrue(mismatchedRelease.isFailure)
+            assertTrue(cached.exists())
+
             // When remote verification fails -> local file MUST stay intact!
+            remoteSizeOverride = null
             remoteFileExists = false
             val failedRelease = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", resFile.id, driveBaseUrl = driveBase)
             assertTrue(failedRelease.isFailure)
