@@ -109,9 +109,10 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Evidence report: `docs/DOC-002-readme-feature-claim-audit.md`. Merge commit: `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
 
 **Active task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
-- Status: `IN_PROGRESS` (2026-12-30). Branch: `agent/chatgpt-2/qa-002-emulator-instrumentation-ci`; base assignment branch head `facafa89cbf60e54be94b62207d2f133b714f830`.
-- Initial inspection: `.github/workflows/android-ci.yml` has separate unit/Robolectric/lint and APK jobs but no emulator setup or `connectedDebugAndroidTest` invocation. The only instrumentation source is the generated template package-name assertion. `app/build.gradle.kts` already configures `AndroidJUnitRunner` and includes AndroidX test runner/JUnit/Espresso dependencies.
-- Next: replace template-only coverage with a deterministic app-launch smoke assertion if it can run without live credentials or voice scope, then add a separate bounded emulator job and verify it through GitHub Actions. Do not change plugin versions or unrelated build configuration.
+- Status: `REVIEW` (2026-12-30). Branch: `agent/chatgpt-2/qa-002-emulator-instrumentation-ci`; base assignment branch head `facafa89cbf60e54be94b62207d2f133b714f830`; PR #31: https://github.com/nextrsolutions-afk/PDA/pull/31.
+- Replaced the generated package-name-only test with a real launcher Activity smoke test that waits for the UI thread and checks the Activity window is attached and the Activity remains active.
+- Added a separate API 35 Google APIs x86_64 emulator job using `reactivecircus/android-emulator-runner@v2`, a 30-minute timeout, and instrumentation report artifacts. Existing unit/Robolectric/lint and APK jobs remain separate and unchanged.
+- CI evidence is pending on PR #31. Required emulator command: `./gradlew :app:connectedDebugAndroidTest --stacktrace`. No local emulator or physical-device execution is claimed; no Gradle/plugin versions or production/voice/Drive files were changed.
 
 ### Gemini — Voice Specialist
 
