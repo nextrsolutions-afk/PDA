@@ -745,17 +745,33 @@ class GoogleDriveWorkspaceClient(
         var lastBody = ""
 
         openStream().use { input ->
+            // One-byte lookahead lets unknown-length streams identify the final chunk even
+            // when their length is an exact multiple of RESUMABLE_CHUNK_BYTES.
+            var pendingByte: Int? = null
             while (true) {
                 currentCoroutineContext().ensureActive()
                 var filled = 0
+                pendingByte?.let { first ->
+                    chunkBuffer[filled++] = first.toByte()
+                    pendingByte = null
+                }
                 while (filled < chunkBuffer.size) {
                     val read = input.read(chunkBuffer, filled, chunkBuffer.size - filled)
                     if (read <= 0) break
                     filled += read
                 }
-                if (filled == 0 && offset > 0L) break
 
-                val isLast = filled < chunkBuffer.size || (totalBytes > 0L && offset + filled >= totalBytes)
+                var isLast = filled < chunkBuffer.size ||
+                    (totalBytes > 0L && offset + filled >= totalBytes)
+                if (totalBytes <= 0L && filled == chunkBuffer.size) {
+                    val lookahead = input.read()
+                    if (lookahead < 0) {
+                        isLast = true
+                    } else {
+                        pendingByte = lookahead
+                    }
+                }
+
                 val finalTotal = if (totalBytes > 0L) totalBytes else if (isLast) (offset + filled) else -1L
                 val rangeTotalStr = if (finalTotal >= 0L) finalTotal.toString() else "*"
                 val rangeHeader = if (filled == 0) {
