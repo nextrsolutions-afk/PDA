@@ -971,6 +971,16 @@ private fun DynamicFieldInput(
                 value = value,
                 onValueChange = onValueChange,
                 label = { Text(if (field.required) "${field.label} *" else field.label) },
+                placeholder = if (field.type == DynamicFieldType.DATE) {
+                    { Text("YYYY-MM-DD") }
+                } else {
+                    null
+                },
+                supportingText = if (field.type == DynamicFieldType.DATE) {
+                    { Text("Use year-month-day format.") }
+                } else {
+                    null
+                },
                 minLines = if (field.type == DynamicFieldType.NOTE) 2 else 1,
                 singleLine = field.type != DynamicFieldType.NOTE,
                 modifier = Modifier.fillMaxWidth()
