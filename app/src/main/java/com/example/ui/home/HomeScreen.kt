@@ -387,17 +387,17 @@ private fun HeroAssistantWidget(
 
     PdaCard(
         modifier = Modifier.testTag("widget_hero_assistant"),
-        contentPadding = PaddingValues(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
         ) {
             com.example.ui.components.PdaIconBadge(
                 icon = Icons.Rounded.AutoAwesome,
-                size = 42.dp,
-                iconSize = 20.dp
+                size = 38.dp,
+                iconSize = 19.dp
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -434,7 +434,7 @@ private fun HeroAssistantWidget(
             }
         }
 
-        Spacer(modifier = Modifier.height(PdaSpacing.sm))
+        Spacer(modifier = Modifier.height(PdaSpacing.xs))
 
         OutlinedTextField(
             value = quickInput,
