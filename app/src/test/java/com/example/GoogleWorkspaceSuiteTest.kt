@@ -956,6 +956,7 @@ class GoogleWorkspaceSuiteTest {
             assertTrue(released.isSuccess)
             assertFalse(cached.exists())
             assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.syncStatus)
+            assertEquals(false, aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.localOriginalDeleted)
         } finally {
             server.stop(0)
         }
