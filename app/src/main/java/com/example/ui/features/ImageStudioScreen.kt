@@ -348,6 +348,12 @@ fun ImageStudioScreen(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it },
                         label = { Text(if (hasKey) "Replace API Key (leave blank to keep)" else "Image API Key") },
+                        supportingText = if (!hasKey) {
+                            { Text("An API key is required before Image Studio can generate or analyze images.") }
+                        } else {
+                            null
+                        },
+                        isError = !hasKey && apiKeyInput.isBlank(),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("image_studio_api_key_input")
@@ -357,6 +363,7 @@ fun ImageStudioScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = hasKey || apiKeyInput.isNotBlank(),
                     onClick = {
                         scope.launch {
                             val res = studio.saveConfig(selectedKind, baseUrl, modelName)
