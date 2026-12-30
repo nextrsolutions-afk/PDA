@@ -139,6 +139,9 @@ class PdaAuditRegressionTest {
         assertFalse(safeSummary.contains("opaque-access-token"))
         assertTrue(safeSummary.contains("[REDACTED_EMAIL]"))
         assertTrue(safeSummary.contains("[REDACTED_SECRET]"))
+        val safeUrl = sanitizeToolAuditText("https://example.test/call?api_key=inline-secret&mode=test")
+        assertFalse(safeUrl.contains("inline-secret"))
+        assertTrue(safeUrl.contains("[REDACTED_SECRET]"))
     }
 
     @Test
