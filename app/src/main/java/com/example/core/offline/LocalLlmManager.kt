@@ -252,6 +252,10 @@ class LocalLlmManager(
     fun shutdown() {
         if (!shutdownRequested.compareAndSet(false, true)) return
 
+        // Stop manager-owned background refresh/smoke-check jobs immediately. Runtime cleanup
+        // below uses an independent scope so it can still wait for active inference safely.
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+
         // OkHttp execute() is blocking; cancel its socket before beginning runtime cleanup.
         downloadCancelRequested = true
         downloadDeleteRequested = false
@@ -283,8 +287,6 @@ class LocalLlmManager(
                 // by closing native objects from this thread; interrupt queued executor work.
                 runCatching { inferenceExecutor.shutdownNow() }
             }
-            @Suppress("OPT_IN_USAGE")
-            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }
 
