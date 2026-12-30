@@ -80,3 +80,11 @@ Droy's current build guide uses a newer toolchain and SDK 37. Do not blindly cop
 - No Android build or tests were run in this audit.
 - No screenshots were captured from the installed PDA or Droy apps on a physical device.
 - No APK was generated.
+
+
+## Follow-up backend correction (2026-12-30)
+
+- Updated `GoogleDriveWorkspaceClient.kt` so its nine Result-wrapping Drive operations preserve coroutine cancellation instead of converting `CancellationException` into an ordinary failed `Result`.
+- This matters for user-cancelled uploads/downloads and lifecycle cancellation: cancellation now propagates to the caller and prevents subsequent success-path work from running.
+- The change is isolated to the ChatGPT branch and does not alter OAuth scopes, Drive API endpoints, database schema, or UI files.
+- Validation limitation: source change committed; Android compilation, unit tests, and live Drive transfer tests have not yet been run in this environment.
