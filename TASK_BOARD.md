@@ -8,7 +8,7 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 |---|---|---|---|---|---|
 | DOC-001 | Master blueprint and three-agent workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | `BLUEPRINT.md`, `AGENTS.md`, workflow, task board, prompts |
 | LLM-LOCAL-001 | Local LLM cancellation and shutdown hardening | ChatGPT 1 | IN_PROGRESS | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Local LLM manager and regression tests |
-| SEC-001 | Privacy/permission enforcement audit | ChatGPT 1 | OPEN (queued) | Not started | Permission tiers, external lockdown, provider routing, sensitive-action approvals |
+| SEC-001 | Privacy/permission enforcement audit | ChatGPT 1 | IN_PROGRESS | `chatgpt/sec-001-privacy-enforcement-audit` | Permission tiers, external lockdown, provider routing, sensitive-action approvals |
 | QA-001 | Android test and lint coverage audit | ChatGPT 2 | OPEN | Not yet claimed | Test/lint audit and one isolated high-value fix |
 | DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | OPEN (queued) | Not started | Evidence-based documentation corrections |
 | VOICE-001 | Voice wake/device lifecycle hardening | Gemini | OPEN | Not yet claimed | Voice service, wake detection, audio focus, lifecycle, tests |
