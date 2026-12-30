@@ -1019,6 +1019,40 @@ class LocalLlmAndGeminiRepairTest {
             download.isFailure
         )
         assertTrue(download.exceptionOrNull()?.message.orEmpty().contains("shut down", ignoreCase = true))
+
+        // All other public lifecycle controls must also become inert after shutdown.
+        manager.pauseActiveDownload()
+        manager.cancelActiveDownload()
+        manager.cancelAndDeleteDownload()
+        manager.refreshStateFromDisk()
+        manager.setLocalAiEnabled(false)
+        manager.setAllowUnverifiedLocalAi(true)
+        manager.setLocalAiWifiOnlyDownload(false)
+        manager.unloadModel()
+        assertFalse(manager.saveHuggingFaceToken("test-token"))
+
+        val resume = manager.resumePendingDownload()
+        assertTrue(resume.isFailure)
+        assertTrue(resume.exceptionOrNull()?.message.orEmpty().contains("shut down", ignoreCase = true))
+
+        val verify = manager.verifyInstalledModel(
+            LocalModelEntity(
+                id = "shutdown-model",
+                displayName = "Shutdown model",
+                fileName = "shutdown-model.litertlm",
+                format = "LITERTLM",
+                sha256Expected = "",
+                sha256Actual = "",
+                sizeBytes = 1L,
+                minRamGb = 4,
+                localFilePath = File(context.filesDir, "missing-shutdown-model.litertlm").absolutePath,
+                status = "LOCAL_HASH_ONLY",
+                isSelected = false,
+                installedAtMillis = 1L
+            )
+        )
+        assertTrue(verify.isFailure)
+        assertTrue(verify.exceptionOrNull()?.message.orEmpty().contains("shut down", ignoreCase = true))
     }
 
     @Test
