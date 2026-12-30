@@ -549,8 +549,12 @@ class GoogleWorkspaceSuiteTest {
 
             // Download binary to local cache, then enforce verified remote check before deleting local cache
             val cacheDir = File(context.cacheDir, "test_drive_cache").apply { deleteRecursively(); mkdirs() }
+            // Replacing an existing cache entry must not expose a partially written file.
+            val previousCache = File(cacheDir, "sub_alice_${resFile.id}_${resFile.name}")
+            previousCache.writeText("stale cached content")
             val cached = driveClient.downloadFileToLocalCache("sub_alice", resFile, targetDir = cacheDir, driveBaseUrl = driveBase).getOrThrow()
             assertTrue(cached.exists())
+            assertEquals(previousCache.absolutePath, cached.absolutePath)
             assertArrayEquals(largeBytes, cached.readBytes())
 
             // When remote verification fails -> local file MUST stay intact!
