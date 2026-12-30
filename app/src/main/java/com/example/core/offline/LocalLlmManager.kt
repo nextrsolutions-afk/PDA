@@ -1432,7 +1432,7 @@ class LocalLlmManager(
             val call = redirectSafeClient.newCall(reqBuilder.build())
             activeDownloadCall = call
             // Shutdown may race with call creation after it has already inspected the active call.
-            if (shutdownRequested.get()) call.cancel()
+            if (shutdownRequested.get() || downloadCancelRequested) call.cancel()
             val response = try {
                 call.execute()
             } catch (failure: IOException) {
