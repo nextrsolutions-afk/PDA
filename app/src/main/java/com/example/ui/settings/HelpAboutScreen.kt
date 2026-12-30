@@ -55,8 +55,8 @@ fun HelpAboutScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("help_about_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "about_identity") {
             PdaCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
@@ -64,10 +64,10 @@ fun HelpAboutScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PdaEmblem(size = 44.dp)
+                    PdaEmblem(size = 40.dp)
                     Spacer(modifier = Modifier.width(PdaSpacing.sm))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("PDA — Personal Digital Assistant", style = MaterialTheme.typography.titleLarge)
+                        Text("PDA — Personal Digital Assistant", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "Version $versionInfo • ${context.packageName}",
                             style = MaterialTheme.typography.bodySmall,
