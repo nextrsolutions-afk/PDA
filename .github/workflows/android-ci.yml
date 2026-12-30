@@ -177,11 +177,18 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            # The action shuts the emulator down immediately after this script.
-            # Capture diagnostics on EXIT while ADB can still reach the device.
-            trap 'test_status=$?; mkdir -p artifacts/emulator-diagnostics; adb devices -l > artifacts/emulator-diagnostics/adb-devices.txt 2>&1 || true; adb logcat -d -v threadtime -t 5000 > artifacts/emulator-diagnostics/logcat.txt 2>&1 || true; adb shell getprop ro.build.version.sdk > artifacts/emulator-diagnostics/android-api.txt 2>&1 || true; adb shell getprop ro.build.fingerprint > artifacts/emulator-diagnostics/build-fingerprint.txt 2>&1 || true; exit "$test_status"' EXIT
+            # Capture diagnostics after Gradle exits but before this script returns
+            # and the emulator runner tears the device down.
+            set +e
             chmod +x gradlew
             ./gradlew :app:connectedDebugAndroidTest --stacktrace
+            test_status=$?
+            mkdir -p artifacts/emulator-diagnostics
+            adb devices -l > artifacts/emulator-diagnostics/adb-devices.txt 2>&1 || true
+            adb logcat -d -v threadtime -t 5000 > artifacts/emulator-diagnostics/logcat.txt 2>&1 || true
+            adb shell getprop ro.build.version.sdk > artifacts/emulator-diagnostics/android-api.txt 2>&1 || true
+            adb shell getprop ro.build.fingerprint > artifacts/emulator-diagnostics/build-fingerprint.txt 2>&1 || true
+            exit "$test_status"
 
       - name: Upload Instrumentation Test Reports and Emulator Diagnostics
         if: always()
