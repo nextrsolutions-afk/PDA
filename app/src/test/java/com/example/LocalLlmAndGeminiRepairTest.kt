@@ -985,6 +985,30 @@ class LocalLlmAndGeminiRepairTest {
     }
 
     @Test
+    fun localLlmShutdown_isIdempotentAndRejectsNewInference() = runTest {
+        val manager = LocalLlmManager(context, aiRepo, prefsRepo, keystoreCrypto = keystore)
+        manager.shutdown()
+        manager.shutdown()
+
+        val failure = runCatching {
+            manager.streamGenerate(
+                history = emptyList(),
+                userMessage = "Ping",
+                systemInstructionText = "Reply OK.",
+                maxTokens = 64,
+                temperature = 0.2f,
+                modelOverride = null,
+                onPartialText = {}
+            )
+        }.exceptionOrNull()
+
+        assertTrue(
+            "A shut down manager must reject inference before touching model/runtime state.",
+            failure is CancellationException
+        )
+    }
+
+    @Test
     fun localDownloadShutdown_mapsSocketCancellationToPauseOrDelete() {
         val ioFailure = IOException("Canceled")
 
