@@ -593,7 +593,7 @@ class UserPreferencesRepository(
     suspend fun resetUiPreferences() {
         dataStore.edit {
             it[Keys.THEME_MODE] = ThemeMode.SYSTEM.name
-            it[Keys.ACCENT_PALETTE] = AccentPalette.CYAN_FOCUS.id
+            it[Keys.ACCENT_PALETTE] = AccentPalette.INDIGO_NEURAL.id
             it[Keys.USE_DYNAMIC_COLOR] = false
             it[Keys.TTS_ENABLED] = true
             it[Keys.TTS_SPEECH_RATE] = 1.0f
