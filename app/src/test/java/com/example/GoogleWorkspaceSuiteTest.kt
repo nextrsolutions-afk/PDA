@@ -67,7 +67,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -628,6 +630,81 @@ class GoogleWorkspaceSuiteTest {
             assertTrue(results.all { it.getOrThrow().isFile })
             assertArrayEquals(payload, results.last().getOrThrow().readBytes())
             assertEquals(1, cacheDir.listFiles()?.size ?: 0)
+        } finally {
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun concurrentDriveCacheDownloadsForDifferentFiles_canProceedInParallelAndReleaseLocks() = runTest {
+        val payloadA = ByteArray(64 * 1024) { index -> (index % 239).toByte() }
+        val payloadB = ByteArray(64 * 1024) { index -> (index % 233).toByte() }
+        val bothRequestsStarted = CountDownLatch(2)
+        val bothRequestsOverlapped = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        val port = server.address.port
+        try {
+            fun register(path: String, payload: ByteArray) {
+                server.createContext(path) { exchange ->
+                    bothRequestsStarted.countDown()
+                    try {
+                        if (bothRequestsStarted.await(2, TimeUnit.SECONDS)) {
+                            bothRequestsOverlapped.set(1)
+                        }
+                        exchange.sendResponseHeaders(200, payload.size.toLong())
+                        exchange.responseBody.use { it.write(payload) }
+                    } finally {
+                        exchange.close()
+                    }
+                }
+            }
+            register("/drive/v3/files/bin-a", payloadA)
+            register("/drive/v3/files/bin-b", payloadB)
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-parallel-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val fileA = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-a",
+                name = "parallel-a.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payloadA.size.toLong()
+            )
+            val fileB = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-b",
+                name = "parallel-b.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payloadB.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_different_file_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+
+            val results = listOf(
+                async(Dispatchers.IO) { driveClient.downloadFileToLocalCache("sub_alice", fileA, cacheDir, base) },
+                async(Dispatchers.IO) { driveClient.downloadFileToLocalCache("sub_alice", fileB, cacheDir, base) }
+            ).awaitAll()
+
+            assertTrue(results.all { it.isSuccess })
+            assertEquals(1, bothRequestsOverlapped.get())
+            assertArrayEquals(payloadA, results[0].getOrThrow().readBytes())
+            assertArrayEquals(payloadB, results[1].getOrThrow().readBytes())
+
+            val lockField = GoogleDriveWorkspaceClient::class.java
+                .getDeclaredField("cachePromotionLocks")
+                .apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val remainingLocks = lockField.get(driveClient) as Map<String, *>
+            assertTrue("Per-file lock entries should be removed after all callers finish", remainingLocks.isEmpty())
         } finally {
             server.stop(0)
             executor.shutdownNow()
