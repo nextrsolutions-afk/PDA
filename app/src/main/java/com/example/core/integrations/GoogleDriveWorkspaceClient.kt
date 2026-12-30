@@ -114,15 +114,12 @@ class GoogleDriveWorkspaceClient(
     /** Keep account cache namespaces distinct even when their readable prefixes truncate equally. */
     private fun safeCacheAccountKey(accountKey: String): String {
         require(accountKey.isNotBlank()) { "Drive account key cannot be blank." }
-        val readable = accountKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .trim('_')
-            .take(24)
-            .ifBlank { "account" }
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(accountKey.toByteArray(Charsets.UTF_8))
-            .take(8)
+            .take(16)
             .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-        return "${readable}_${digest}"
+        // Never persist a readable account identifier in the cache filename.
+        return "acct_${digest}"
     }
 
     /** Convert untrusted remote IDs into a stable, path-safe cache filename segment. */
