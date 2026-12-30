@@ -88,10 +88,10 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 **Current task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
 
-- **Status:** IN_PROGRESS — clean QA-only branch prepared; PR handoff and exact-head CI validation pending.
+- **Status:** REVIEW — draft PR #41 is open; exact-head CI validation is in progress.
 - **Branch:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci-clean`.
 - **Base SHA:** `d71df996a00082bd5bf36da414cc12a61921c999` (latest observed `main` at branch creation).
-- **Latest branch head:** recorded in GitHub; verify before reporting final CI evidence.
+- **PR head at handoff:** `b7b8518901217e7a4c0d49b03832463c73580fae` (subsequent docs-only status commit may advance it; verify live head before citing CI).
 - Added a separate API 35 Google APIs x86_64 emulator job invoking `:app:connectedDebugAndroidTest`, with a 30-minute timeout, job-level TCG opt-in, and instrumentation report upload.
 - Replaced the generated package-name-only instrumentation template with a deterministic launcher Activity/window attachment smoke test.
 - Added `docs/QA-002-ci-and-instrumentation-audit.md` covering CI architecture, test inventory, limitations, prior emulator boot failure, and app-startup dependency audit.
