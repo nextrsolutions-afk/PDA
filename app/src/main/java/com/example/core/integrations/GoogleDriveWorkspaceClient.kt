@@ -342,13 +342,13 @@ class GoogleDriveWorkspaceClient(
                     )
                 )
                 destFile
-            }
             } catch (ce: CancellationException) {
                 tempFile.delete()
                 throw ce
             } catch (e: Exception) {
                 tempFile.delete()
                 throw e
+            }
             }
         }
     }
