@@ -15,6 +15,7 @@ import com.example.core.ai.GeminiRestAdapter
 import com.example.core.ai.LocalGatewayStatus
 import com.example.core.ai.LocalInferenceGateway
 import com.example.core.ai.ProviderConnectivityResult
+import com.example.core.firebase.resolveWebClientId
 import com.example.core.offline.LocalLlmAvailabilityReason
 import com.example.core.offline.LocalLlmManager
 import com.example.core.offline.LocalLlmRuntimeState
@@ -597,6 +598,71 @@ class LocalLlmAndGeminiRepairTest {
             assertTrue(capturedRequestPath.get().contains("gemini-3.5-flash-lite"))
         } finally {
             server.stop(0)
+        }
+    }
+
+    @Test
+    fun geminiRestMigration_defaultsAndRateLimitAndClientIdLookupWorkSafely() = runTest {
+        // 1. Fresh DB seeds GEMINI_REST as default instead of FIREBASE_GEMINI
+        val defaults = aiRepo.ensureDefaultAiProvider()
+        assertEquals(1, defaults.size)
+        val defaultProvider = defaults.first()
+        assertEquals(AiProviderKind.GEMINI_REST.name, defaultProvider.providerType)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta", defaultProvider.baseUrl)
+        assertEquals(AiAuthMethod.API_KEY_HEADER.name, defaultProvider.authMethod)
+        assertEquals("x-goog-api-key", defaultProvider.authHeaderName)
+        assertEquals(AiRequestFormat.GEMINI_GENERATE_CONTENT.name, defaultProvider.requestFormat)
+
+        // 2. Legacy FIREBASE_GEMINI shim clearly instructs migration when no key is provided
+        val legacyNoKey = FirebaseGeminiAiProvider().testConnection(
+            config = AiProviderConfigEntity(
+                name = "Legacy Firebase",
+                providerType = AiProviderKind.FIREBASE_GEMINI.name,
+                modelName = GeminiRestAdapter.DEFAULT_GEMINI_MODEL
+            ),
+            apiKey = null
+        )
+        assertFalse(legacyNoKey.success)
+        assertTrue(legacyNoKey.message.contains("Gemini REST", ignoreCase = true))
+
+        // 3. GeminiRestAdapter surfaces HTTP 429 Retry-After without leaking secret API key
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        server.createContext("/v1beta/models/") { ex ->
+            val err = """{"error":{"code":429,"message":"Rate limit exceeded"}}""".toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.responseHeaders.add("Retry-After", "12")
+            ex.sendResponseHeaders(429, err.size.toLong())
+            ex.responseBody.use { it.write(err) }
+        }
+        server.start()
+        try {
+            val secretKey = "AIzaSyRateLimitSecretKey99999"
+            val result = GeminiRestAdapter().testConnection(
+                config = AiProviderConfigEntity(
+                    name = "Gemini 429 Test",
+                    providerType = AiProviderKind.GEMINI_REST.name,
+                    baseUrl = "http://127.0.0.1:$port/v1beta",
+                    authMethod = AiAuthMethod.API_KEY_HEADER.name,
+                    authHeaderName = "x-goog-api-key",
+                    modelName = GeminiRestAdapter.DEFAULT_GEMINI_MODEL,
+                    requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name
+                ),
+                apiKey = secretKey
+            )
+            assertFalse(result.success)
+            assertEquals(429, result.statusCode)
+            assertTrue(result.message.contains("retry after 12s", ignoreCase = true))
+            assertFalse(result.message.contains(secretKey))
+        } finally {
+            server.stop(0)
+        }
+
+        // 4. resolveWebClientId returns real generated resource or null (never a hardcoded fake)
+        val resolved = resolveWebClientId(context)
+        if (resolved != null) {
+            assertFalse(resolved.startsWith("YOUR_", ignoreCase = true))
+            assertTrue(resolved.endsWith(".apps.googleusercontent.com"))
         }
     }
 }

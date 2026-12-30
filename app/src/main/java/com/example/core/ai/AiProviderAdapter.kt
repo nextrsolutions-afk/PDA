@@ -481,8 +481,11 @@ class GeminiRestAdapter(
         executeCancellable(client.newCall(reqBuilder.build())) { resp ->
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(240)
+                val retryAfterHint = if (resp.code == 429) {
+                    resp.header("Retry-After")?.trim()?.takeIf { it.isNotBlank() }?.let { " (retry after ${it}s)" }.orEmpty()
+                } else ""
                 val safeMsg = sanitizeDiagnosticMessage(
-                    extractStructuredHttpError(resp.code, resp.message, errBody, "Gemini REST"),
+                    extractStructuredHttpError(resp.code, resp.message, errBody, "Gemini REST") + retryAfterHint,
                     apiKey
                 )
                 throw ProviderHttpException(resp.code, safeMsg)
@@ -640,7 +643,11 @@ class GeminiRestAdapter(
             applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
 
             var nextToken: String? = null
-            executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
+            val discoveryClient = baseClient.newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(config.timeoutSeconds.coerceIn(5, 180).toLong(), TimeUnit.SECONDS)
+                .build()
+            executeCancellable(discoveryClient.newCall(reqBuilder.build())) { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     throw IllegalStateException(
@@ -701,7 +708,8 @@ class GeminiRestAdapter(
                 STALE_MODEL_PATH_REGEX.find(trimmed)
             } else null
             val substituted = when {
-                trimmed.isBlank() -> "/models/$cleanModel:streamGenerateContent?alt=sse"
+                trimmed.isBlank() || trimmed.equals("/chat/completions", ignoreCase = true) ->
+                    "/models/$cleanModel:streamGenerateContent?alt=sse"
                 "{{model}}" in trimmed -> trimmed.replace("{{model}}", cleanModel)
                 match != null -> trimmed.replaceRange(
                     match.range,

@@ -356,7 +356,7 @@ fun ApiManagementScreen(
                                 }
                             }
                             val backendChannel = when (kind) {
-                                AiProviderKind.FIREBASE_GEMINI -> "Firebase AI Logic (App Check)"
+                                AiProviderKind.FIREBASE_GEMINI -> "Legacy Firebase AI (Requires Gemini REST Key)"
                                 AiProviderKind.GEMINI_REST -> "Google Gemini REST API (API Key)"
                                 AiProviderKind.LOCAL_LLM -> "On-Device LiteRT-LM"
                                 else -> kind.label
@@ -394,7 +394,7 @@ fun ApiManagementScreen(
                             }
                         )
                         Text(
-                            text = "${if (kind == AiProviderKind.FIREBASE_GEMINI) "Auth: App Check" else "Key: $maskedKey"} • $limitText" +
+                            text = "Key: $maskedKey • $limitText" +
                                 (if (provider.lastLatencyMs > 0) " • ${provider.lastLatencyMs}ms" else "") +
                                 (if (provider.errorCount > 0) " • ${provider.errorCount} err" else ""),
                             style = MaterialTheme.typography.labelSmall,
@@ -537,17 +537,15 @@ fun ApiManagementScreen(
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Edit ${provider.name}")
                         }
-                        if (provider.providerType != AiProviderKind.FIREBASE_GEMINI.name) {
-                            IconButton(
-                                onClick = { deleteTarget = provider },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Delete ${provider.name}",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            }
+                        IconButton(
+                            onClick = { deleteTarget = provider },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete ${provider.name}",
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }

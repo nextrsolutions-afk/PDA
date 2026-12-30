@@ -357,7 +357,7 @@ fun SettingsScreen(
             item(key = "sec_api") {
                 val activeCount = apiState?.providers?.count { it.enabled } ?: 1
                 val defaultName = apiState?.providers?.firstOrNull { it.isDefault }?.let { "${it.name} (${it.modelName})" }
-                    ?: "Firebase Gemini (Built-in)"
+                    ?: "Gemini (AI Studio REST)"
                 SettingsSectionCard(
                     title = "AI Models, Search & Keys",
                     subtitle = "$activeCount enabled • Default: $defaultName",
@@ -365,7 +365,7 @@ fun SettingsScreen(
                     testTag = "settings_section_api"
                 ) {
                     Text(
-                        text = "Built-in Gemini uses Firebase AI Logic with App Check. All API credentials are encrypted with Android Keystore AES-256-GCM.",
+                        text = "Gemini uses Google AI Studio REST with your own API key. All API credentials are encrypted with Android Keystore AES-256-GCM.",
                         style = MaterialTheme.typography.bodySmall,
                         color = LocalPdaColors.current.success
                     )

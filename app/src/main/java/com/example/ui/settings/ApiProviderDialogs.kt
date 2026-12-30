@@ -394,7 +394,9 @@ internal fun ProviderEditorDialog(
             ) {
                 Text("Provider Type", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AiProviderKind.entries.forEach { k ->
+                    AiProviderKind.entries
+                        .filter { it != AiProviderKind.FIREBASE_GEMINI || kind == AiProviderKind.FIREBASE_GEMINI }
+                        .forEach { k ->
                         FilterChip(
                             selected = kind == k,
                             onClick = {
@@ -482,7 +484,7 @@ internal fun ProviderEditorDialog(
                 if (kind == AiProviderKind.GEMINI_REST || kind == AiProviderKind.FIREBASE_GEMINI) {
                     Text(
                         text = if (kind == AiProviderKind.FIREBASE_GEMINI) {
-                            "Firebase AI Logic uses App Check (no REST key)"
+                            "Legacy Firebase AI rows now use Google AI Studio Gemini REST. Switch to Gemini REST or add an API key."
                         } else {
                             "Gemini REST uses your Google AI Studio API key"
                         },
@@ -499,6 +501,17 @@ internal fun ProviderEditorDialog(
                             )
                         }
                     }
+                }
+
+                if (kind == AiProviderKind.FIREBASE_GEMINI) {
+                    OutlinedTextField(
+                        value = secret,
+                        onValueChange = { secret = it },
+                        label = { Text("Gemini REST API Key (migrates auth to Keystore)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 if (kind != AiProviderKind.FIREBASE_GEMINI && kind != AiProviderKind.LOCAL_LLM) {

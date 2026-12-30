@@ -187,7 +187,7 @@ class PrivacyAndApiViewModel(
             }
             val existing = uiState.value.providers.firstOrNull { it.id == id }
             val provisionalSlot = existing?.apiKeySlot?.takeIf { it.isNotBlank() }
-                ?: if (kind == AiProviderKind.FIREBASE_GEMINI || kind == AiProviderKind.LOCAL_LLM) "" else KeystoreCryptoManager.providerSlot(
+                ?: if (kind == AiProviderKind.LOCAL_LLM) "" else KeystoreCryptoManager.providerSlot(
                     if (id > 0L) id else System.currentTimeMillis()
                 )
             val trimmedSecret = secretInput.trim()

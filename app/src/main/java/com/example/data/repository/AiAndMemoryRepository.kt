@@ -245,15 +245,15 @@ class AiAndMemoryRepository(private val dao: AiAndMemoryDao) {
         if (existing.isNotEmpty()) return existing
         dao.insertAiProvider(
             AiProviderConfigEntity(
-                name = "Firebase Gemini (Built-in)",
-                providerType = AiProviderKind.FIREBASE_GEMINI.name,
-                baseUrl = "https://firebase.google.com",
+                name = "Gemini (AI Studio REST)",
+                providerType = AiProviderKind.GEMINI_REST.name,
+                baseUrl = "https://generativelanguage.googleapis.com/v1beta",
                 endpointPath = "",
-                authMethod = AiAuthMethod.FIREBASE_APP_CHECK.name,
-                authHeaderName = "",
+                authMethod = AiAuthMethod.API_KEY_HEADER.name,
+                authHeaderName = "x-goog-api-key",
                 modelName = "gemini-4-hydrogen",
-                requestFormat = AiRequestFormat.FIREBASE_AI_LOGIC.name,
-                responseJsonPath = "",
+                requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name,
+                responseJsonPath = "candidates[0].content.parts[0].text",
                 timeoutSeconds = 30,
                 temperature = 0.7f,
                 maxTokens = 4096,
