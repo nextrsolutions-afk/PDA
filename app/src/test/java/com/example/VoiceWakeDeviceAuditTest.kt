@@ -1251,4 +1251,143 @@ class VoiceWakeDeviceAuditTest {
         )
         VoiceDiagnostics.resetForTesting()
     }
+
+    @Test
+    fun wakeService_nullIntentRecreationNeverAutoStartsMicrophone() {
+        VoiceDiagnostics.resetForTesting()
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val fake = FakeWakeWordDetector()
+        WakeWordDetectorProvider.factory = { fake }
+        val controller = Robolectric.buildService(HelloPdaWakeService::class.java).create()
+        val service = controller.get()
+        try {
+            val result = service.onStartCommand(null, 0, 1)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(android.app.Service.START_NOT_STICKY, result)
+            assertFalse(HelloPdaBus.isRunning.value)
+            assertEquals(0, fake.startCount.get())
+            assertEquals(HelloPdaWakeService.NULL_INTENT_STOP_MESSAGE, HelloPdaBus.statusText.value)
+            assertTrue(
+                VoiceDiagnostics.snapshot().any {
+                    it.component == VoiceComponent.WAKE_SERVICE &&
+                        it.event == VoiceDiagnosticEvent.START_REJECTED &&
+                        it.detailCode == "null_intent"
+                }
+            )
+        } finally {
+            controller.destroy()
+            VoiceDiagnostics.resetForTesting()
+        }
+    }
+
+    @Test
+    fun wakeService_stopDestroyAndRecreateCycleReleasesAndRestartsCleanly() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val firstFake = FakeWakeWordDetector()
+        WakeWordDetectorProvider.factory = { firstFake }
+        val firstController = Robolectric.buildService(HelloPdaWakeService::class.java).create()
+        firstController.startCommand(0, 1)
+        val firstStartDeadline = System.currentTimeMillis() + 1_500L
+        while (firstFake.startCount.get() < 1 && System.currentTimeMillis() < firstStartDeadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10L)
+        }
+        assertTrue(HelloPdaBus.isRunning.value)
+        assertTrue(HelloPdaWakeService.isSingleInstanceClaimed())
+
+        // Explicit ACTION_STOP + destroy must clear the single-instance lock and release detector.
+        val stopIntent = Intent(context, HelloPdaWakeService::class.java).apply {
+            action = HelloPdaWakeService.ACTION_STOP
+        }
+        firstController.get().onStartCommand(stopIntent, 0, 2)
+        firstController.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(HelloPdaBus.isRunning.value)
+        assertFalse(HelloPdaWakeService.isSingleInstanceClaimed())
+        assertTrue(firstFake.releaseCount.get() >= 1)
+
+        // Fresh service instance starts cleanly after recreation.
+        val secondFake = FakeWakeWordDetector()
+        WakeWordDetectorProvider.factory = { secondFake }
+        val secondController = Robolectric.buildService(HelloPdaWakeService::class.java).create()
+        try {
+            secondController.startCommand(0, 1)
+            val secondStartDeadline = System.currentTimeMillis() + 1_500L
+            while (secondFake.startCount.get() < 1 && System.currentTimeMillis() < secondStartDeadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10L)
+            }
+            assertTrue(HelloPdaBus.isRunning.value)
+            assertTrue(HelloPdaWakeService.isSingleInstanceClaimed())
+        } finally {
+            secondController.destroy()
+        }
+        assertFalse(HelloPdaWakeService.isSingleInstanceClaimed())
+        assertTrue(secondFake.releaseCount.get() >= 1)
+    }
+
+    @Test
+    fun voiceController_repeatedStartStopCyclesReleaseFocusAndStateCleanly() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val grantedFocus = AtomicInteger(0)
+        val abandonedFocus = AtomicInteger(0)
+        lateinit var testFocusManager: com.example.core.voice.VoiceAudioFocusManager
+        val voice = VoiceController(
+            context = context,
+            audioFocusFactory = { ctx, cb ->
+                object : com.example.core.voice.VoiceAudioFocusManager(ctx, cb) {
+                    override fun requestFocus(mode: com.example.core.voice.VoiceFocusMode): Boolean {
+                        grantedFocus.incrementAndGet()
+                        return true
+                    }
+                    override fun abandonFocus() {
+                        abandonedFocus.incrementAndGet()
+                    }
+                }.also { testFocusManager = it }
+            },
+            ttsFactory = { ctx, listener ->
+                listener.onInit(android.speech.tts.TextToSpeech.SUCCESS)
+                android.speech.tts.TextToSpeech(ctx) {}
+            },
+            isRecognitionAvailableProvider = { true }
+        )
+        try {
+            repeat(5) { idx ->
+                voice.startListening(
+                    language = AssistantLanguage.ENGLISH,
+                    onFinalTranscript = {}
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                if (idx % 2 == 0) {
+                    voice.stopListening()
+                } else {
+                    voice.cancelListening()
+                }
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(VoiceState.IDLE, voice.voiceState.value)
+                assertFalse(HelloPdaBus.pausedForInAppVoice.value)
+            }
+            assertTrue(grantedFocus.get() >= 5)
+            assertTrue(abandonedFocus.get() >= 5)
+        } finally {
+            voice.release()
+        }
+        assertTrue(testFocusManager.isReleasedForTesting())
+        assertEquals(VoiceState.IDLE, voice.voiceState.value)
+    }
+
+    @Test
+    fun voiceController_wakePhraseModeSurfacesRealErrorsButSuppressesSilence() {
+        // Transient silence/no-match stay quiet during wake-phrase listening.
+        assertFalse(VoiceController.shouldPropagateSpeechError(wakePhraseMode = true, error = SpeechRecognizer.ERROR_NO_MATCH))
+        assertFalse(VoiceController.shouldPropagateSpeechError(wakePhraseMode = true, error = SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+        // Non-silence failures must always propagate so callers do not hang in recording state.
+        assertTrue(VoiceController.shouldPropagateSpeechError(wakePhraseMode = true, error = SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS))
+        assertTrue(VoiceController.shouldPropagateSpeechError(wakePhraseMode = true, error = SpeechRecognizer.ERROR_AUDIO))
+        assertTrue(VoiceController.shouldPropagateSpeechError(wakePhraseMode = true, error = SpeechRecognizer.ERROR_RECOGNIZER_BUSY))
+        assertTrue(VoiceController.shouldPropagateSpeechError(wakePhraseMode = true, error = SpeechRecognizer.ERROR_NETWORK))
+        // Normal dictation mode propagates all errors including silence.
+        assertTrue(VoiceController.shouldPropagateSpeechError(wakePhraseMode = false, error = SpeechRecognizer.ERROR_NO_MATCH))
+        assertTrue(VoiceController.shouldPropagateSpeechError(wakePhraseMode = false, error = SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+    }
 }

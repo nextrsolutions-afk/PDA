@@ -65,6 +65,9 @@ Verification executed against the local workspace:
 | 13 | Diagnostics Visibility | No structured privacy-safe diagnostic history existed for troubleshooting wake/focus/TTS/permission failures | `core/voice/` | Medium | **Fixed** (`VoiceDiagnostics` bounded ring buffer, zero audio/transcripts/PII) |
 | 14 | Offline Wake-Word Engine | No Sherpa-ONNX AAR or trained ONNX KWS model bundled | `app/build.gradle.kts`, `app/src/main/assets/` | Platform / Scope | **Remaining (intentional)** — awaiting owner approval for binary/model licensing & APK size |
 | 15 | Physical-Device Validation | Real Samsung Galaxy A25 / Android 16 One UI mic policies, BT SCO/BLE, Doze, and BAL tap behavior cannot be tested in headless sandbox | N/A | Platform | **Unverified** — requires physical-device test pass |
+| 16 | Null-Intent Service Recreation | `HelloPdaWakeService.onStartCommand(null, ...)` fell through to start foreground microphone listening without an explicit user intent | `HelloPdaWakeService.kt` | High | **Fixed** (rejects `null` intent with `NULL_INTENT_STOP_MESSAGE`, logs `START_REJECTED` / `null_intent`, returns `START_NOT_STICKY`) |
+| 17 | Wake-Phrase Error Swallowing | In `wakePhraseMode`, `RecognitionListener.onError` swallowed non-silence failures (`ERROR_INSUFFICIENT_PERMISSIONS`, `ERROR_AUDIO`, `ERROR_RECOGNIZER_BUSY`, `ERROR_NETWORK`), leaving callers stuck in recording state | `VoiceController.kt` | High | **Fixed** (`shouldPropagateSpeechError` suppresses only `ERROR_NO_MATCH` / `ERROR_SPEECH_TIMEOUT` in wake mode and propagates real failures) |
+| 18 | TTS Post-Release / Unsynchronized Rate | `initTts` `OnInitListener` could write `_ttsAvailable` after concurrent `release()`; `speak()` read `lastSpeechRate`/`lastSpeechPitch` outside `stateLock` | `VoiceController.kt` | Medium | **Fixed** (added `released` re-check in `OnInitListener` and local `rateSnapshot`/`pitchSnapshot` capture under `stateLock`) |
 
 ---
 

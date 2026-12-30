@@ -224,6 +224,10 @@ class VoiceController(
                 runCatching { engineToShutdown.shutdown() }
                 return@OnInitListener
             }
+            if (released) {
+                _ttsAvailable.value = false
+                return@OnInitListener
+            }
             val ok = shouldConfigureListener
             _ttsAvailable.value = ok
             _ttsStatusMessage.value = if (ok) {
@@ -690,7 +694,7 @@ class VoiceController(
                             state = VoiceState.IDLE.name,
                             detailCode = "sr_err_$error"
                         )
-                        if (!wasWakePhrase) {
+                        if (shouldPropagateSpeechError(wasWakePhrase, error)) {
                             _voiceError.value = msg
                             errCb?.invoke(msg)
                         }
@@ -949,11 +953,14 @@ class VoiceController(
             return
         }
 
-        synchronized(stateLock) {
+        val (rateSnapshot, pitchSnapshot) = synchronized(stateLock) {
             currentLanguage = language
-            lastSpeechRate = speechRate.coerceIn(0.6f, 1.6f)
-            lastSpeechPitch = pitch.coerceIn(0.7f, 1.4f)
+            val clampedRate = speechRate.coerceIn(0.6f, 1.6f)
+            val clampedPitch = pitch.coerceIn(0.7f, 1.4f)
+            lastSpeechRate = clampedRate
+            lastSpeechPitch = clampedPitch
             speakingPauseHeld = true
+            clampedRate to clampedPitch
         }
         updateWakePause("Assistant speaking (TTS)")
         _lastSpokenText.value = cleanText
@@ -969,8 +976,8 @@ class VoiceController(
                 ttsSnapshot.setLanguage(Locale.US)
                 _ttsStatusMessage.value = "${language.label} TTS voice unavailable; using English fallback."
             }
-            ttsSnapshot.setSpeechRate(lastSpeechRate)
-            ttsSnapshot.setPitch(lastSpeechPitch)
+            ttsSnapshot.setSpeechRate(rateSnapshot)
+            ttsSnapshot.setPitch(pitchSnapshot)
             if (!isActiveUtterance(utteranceId)) return@runCatching
             _voiceState.value = VoiceState.SPEAKING
             val result = ttsSnapshot.speak(
@@ -1113,6 +1120,12 @@ class VoiceController(
         internal fun computeTtsTimeoutMillis(textLength: Int): Long {
             val estimatedMs = 10_000L + (textLength.coerceAtLeast(0) * 90L)
             return estimatedMs.coerceIn(TTS_MIN_TIMEOUT_MS, TTS_MAX_TIMEOUT_MS)
+        }
+
+        internal fun shouldPropagateSpeechError(wakePhraseMode: Boolean, error: Int): Boolean {
+            if (!wakePhraseMode) return true
+            return error != SpeechRecognizer.ERROR_NO_MATCH &&
+                error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
         }
 
         internal fun mapSpeechError(error: Int, languageLabel: String): String = when (error) {

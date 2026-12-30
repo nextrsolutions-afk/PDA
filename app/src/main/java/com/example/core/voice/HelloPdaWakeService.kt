@@ -341,7 +341,18 @@ class HelloPdaWakeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        if (intent == null) {
+            VoiceDiagnostics.record(
+                VoiceComponent.WAKE_SERVICE,
+                VoiceDiagnosticEvent.START_REJECTED,
+                state = "STOPPED",
+                detailCode = "null_intent"
+            )
+            stopWakeService(statusMessage = NULL_INTENT_STOP_MESSAGE)
+            return START_NOT_STICKY
+        }
+
+        if (intent.action == ACTION_STOP) {
             stopWakeService(statusMessage = "Stopped")
             return START_NOT_STICKY
         }
@@ -1109,6 +1120,8 @@ class HelloPdaWakeService : Service() {
         const val EXTRA_WAKE_COMMAND = "extra_wake_command"
         const val EXTRA_WAKE_EVENT_ID = "extra_wake_event_id"
         internal const val LOCKDOWN_STOP_MESSAGE = "Stopped: Master External Lockdown is active."
+        internal const val NULL_INTENT_STOP_MESSAGE =
+            "Stopped: opt-in microphone listener does not auto-restart after process recreation."
         private const val MAX_BACKOFF_MS = 15_000L
 
         private val activeInstanceRunning = AtomicBoolean(false)
