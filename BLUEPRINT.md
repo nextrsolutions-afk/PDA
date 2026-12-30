@@ -178,7 +178,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### In progress
 - [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
-- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; clean PR #41 is in REVIEW, exact-head run #377 is active and emulator result remains pending.
+- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; clean PR #41 is in REVIEW. Exact-head run #384 confirmed APK and unit/lint success but emulator boot timed out before tests; workflow boot timeout increased to 1,200 seconds and job limit to 40 minutes in commit `6335098605dacff737514cb10de00a0ca7fb4787`. Run #388 on that workflow commit is currently testing.
 - [~] Gemini: VOICE-001 — complete locally (`docs/VOICE-001-architecture-and-audit.md`, `VoiceDiagnostics`, FIFO wake queue, null-intent recreation guard, `wakePhraseMode` error propagation, TTS guards, Sherpa-ONNX adapter, `137/137` tests, lint exit 0, `81M` debug APK); awaiting GitHub push/PR, `AGENT_SHARED_LOG.md` sync, & ChatGPT 1 review.
 
 ### Remaining / queued
