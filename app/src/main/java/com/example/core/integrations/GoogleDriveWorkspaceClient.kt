@@ -375,7 +375,11 @@ class GoogleDriveWorkspaceClient(
                 val refreshed = authManager.getValidAccessToken(accountKey, forceRefresh = true).getOrThrow()
                 accessToken = refreshed.accessToken
                 val retry = attemptStream(accessToken)
+                code = retry.first
                 bytes = retry.second
+            }
+            if (code !in 200..299) {
+                error("Drive download authorization retry failed (HTTP $code).")
             }
             aiMemoryRepo.logPrivacyAccess(
                 category = "GOOGLE_WORKSPACE_DRIVE",
