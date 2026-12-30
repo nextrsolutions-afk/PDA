@@ -1147,6 +1147,97 @@ class GoogleWorkspaceSuiteTest {
     }
 
     @Test
+    fun cacheRelease_waitsForInFlightRefreshOfSameAccountAndFile() = runTest {
+        val payload = "same-sized-cache-payload".toByteArray()
+        val downloadCount = AtomicInteger(0)
+        val refreshStarted = CountDownLatch(1)
+        val allowRefresh = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newCachedThreadPool()
+        server.executor = executor
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-release-race") { exchange ->
+                try {
+                    if (exchange.requestURI.query.orEmpty().contains("alt=media")) {
+                        if (downloadCount.incrementAndGet() == 2) {
+                            refreshStarted.countDown()
+                            allowRefresh.await(5, TimeUnit.SECONDS)
+                        }
+                        exchange.sendResponseHeaders(200, payload.size.toLong())
+                        exchange.responseBody.use { it.write(payload) }
+                    } else {
+                        val metadata = """{"id":"bin-release-race","name":"race.bin","mimeType":"application/octet-stream","size":"${payload.size}"}"""
+                            .toByteArray()
+                        exchange.sendResponseHeaders(200, metadata.size.toLong())
+                        exchange.responseBody.use { it.write(metadata) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val accountKey = "sub_alice"
+            val slot = KeystoreCryptoManager.googleAccountSlot(accountKey)
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-release-race-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = accountKey, email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-release-race",
+                name = "race.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_release_race").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+            driveClient.downloadFileToLocalCache(accountKey, file, cacheDir, base).getOrThrow()
+
+            val refresh = async(Dispatchers.IO) {
+                driveClient.downloadFileToLocalCache(accountKey, file, cacheDir, base)
+            }
+            assertTrue(refreshStarted.await(5, TimeUnit.SECONDS))
+
+            val release = async(Dispatchers.IO) {
+                driveClient.releaseVerifiedLocalCacheCopy(accountKey, file.id, base)
+            }
+            val lockField = GoogleDriveWorkspaceClient::class.java
+                .getDeclaredField("cachePromotionLocks")
+                .apply { isAccessible = true }
+            fun registeredUsers(): Int {
+                @Suppress("UNCHECKED_CAST")
+                val registry = lockField.get(driveClient) as Map<String, Any>
+                val entry = registry.values.firstOrNull() ?: return 0
+                val usersField = entry.javaClass.getDeclaredField("users").apply { isAccessible = true }
+                return usersField.getInt(entry)
+            }
+            withContext(Dispatchers.IO) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (registeredUsers() < 2 && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+            }
+            assertEquals(2, registeredUsers())
+
+            allowRefresh.countDown()
+            val refreshedFile = refresh.await().getOrThrow()
+            assertTrue(release.await().getOrThrow())
+            assertFalse("Release must run after refresh and remove the refreshed cache copy", refreshedFile.exists())
+            assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId(accountKey, file.id)?.syncStatus)
+            assertEquals(0, registeredUsers())
+        } finally {
+            allowRefresh.countDown()
+            server.stop(0)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun encryptedBackup_roundTripSelectiveRestoreRejectsWrongPassphraseAndTamper() = runTest {
         prodRepo.saveTask(TaskEntity(title = "Encrypted Task", priority = "HIGH"))
         prodRepo.saveNote(NoteEntity(title = "Encrypted Note", content = "Secret note content"))
