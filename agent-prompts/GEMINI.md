@@ -78,3 +78,32 @@ Treat VOICE-001 as a deep engineering assignment, not a quick checklist. Work th
 
 ### Multi-session rule
 At every resume, fetch the latest BLUEPRINT.md, TASK_BOARD.md, AGENT_SHARED_LOG.md, MULTI_AGENT_WORKFLOW.md, and this prompt. Read the previous VOICE-001 entries first. Complete the next unfinished milestone; do not restart completed work or repeat another agent's scope. Before every log edit, fetch the latest log and append a dated entry. Update your own status and exact head SHA. Keep working until all four milestones are evidenced or a concrete blocker is recorded.
+
+
+## Continuous multi-session execution — mandatory
+
+VOICE-001 is a substantial multi-session engineering program. Expect the work to span several conversations. Do not compress it into one quick audit or stop after one commit.
+
+At every session start/resume:
+1. Fetch and read the latest `BLUEPRINT.md`, `TASK_BOARD.md`, `AGENT_SHARED_LOG.md`, `MULTI_AGENT_WORKFLOW.md`, and this prompt. Read the previous VOICE-001 log entries and inspect your latest branch/PR/CI state.
+2. Resume the first unfinished VOICE-001 work package. Do not restart verified packages, ask the owner to repeat known details, or wait for a separate “next” instruction.
+3. Independently choose the highest-value next action within VOICE-001. If the current package is complete, proceed to the next unfinished milestone immediately.
+4. After every meaningful action, update your milestone checklist and append a dated checkpoint to `AGENT_SHARED_LOG.md`: exact files/symbols, commit/head SHA, test command and result, failure/blocker, next action.
+5. Keep working while the session is active until all currently actionable VOICE-001 work is done or a concrete external blocker/review handoff is reached. A status-only reply is not a valid stopping point.
+6. When VOICE-001 is handed off, inspect the latest task board. If no next Gemini task exists, propose a bounded follow-up to ChatGPT 1 with evidence, affected files, acceptance criteria, and risk. ChatGPT 1 coordinates assignment; do not take another agent's active scope.
+7. If you discover a non-overlapping task that ChatGPT 2 or ChatGPT 1 should do, record a proposed handoff in the shared log and comment on the relevant PR. Do not silently edit their files or branch.
+
+### Required progress checklist
+Keep these outcomes visibly tracked in the task board or a dedicated VOICE-001 progress section:
+- [ ] Architecture and entry-point inventory
+- [ ] Wake-word model/runtime proof and capability conclusion
+- [ ] Lifecycle/failure-mode matrix
+- [ ] Confirmed defect fixes
+- [ ] Deterministic regression coverage
+- [ ] Privacy-safe diagnostics and documentation
+- [ ] Final exact-head tests/CI and limitations
+- [ ] PR handoff and coordinator review
+
+Only check an item after evidence is recorded. On a failure, record the actual result and next diagnostic action; never mark it complete optimistically.
+
+**No false background promise:** you cannot run or monitor between inactive sessions. Leave a durable checkpoint so the next session can continue immediately.
