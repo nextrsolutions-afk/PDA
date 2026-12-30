@@ -197,6 +197,8 @@ class LocalLlmManager(
     private val runtimeMutex = Mutex()
     // Only one model download may own the shared activeDownloadCall and .part-file state.
     private val downloadMutex = Mutex()
+    // Serialize SAF imports because they share a temporary .import.part file name.
+    private val importMutex = Mutex()
     private val stateMutex = Mutex()
     private val shutdownRequested = AtomicBoolean(false)
     private val json = Json { ignoreUnknownKeys = true }
@@ -1519,98 +1521,115 @@ class LocalLlmManager(
         if (shutdownRequested.get()) {
             return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
         }
-        val originalName = resolveDisplayName(uri) ?: "imported_model.litertlm"
-        validateModelFormat(originalName).onFailure { err ->
-            return@withContext Result.failure(err)
-        }
 
-        val declaredSize = resolveDeclaredFileSize(uri)
-        checkAvailableStorage(declaredSize, queryAvailableBytes(modelsDir)).onFailure { err ->
-            return@withContext Result.failure(err)
-        }
+        importMutex.withLock {
+            if (shutdownRequested.get()) {
+                return@withLock Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+            }
+            val originalName = resolveDisplayName(uri) ?: "imported_model.litertlm"
+            validateModelFormat(originalName).exceptionOrNull()?.let {
+                return@withLock Result.failure(it)
+            }
 
-        val safeName = originalName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val destFile = File(modelsDir, safeName)
-        val partFile = File(modelsDir, "$safeName.import.part")
-        return@withContext try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            var firstChunk = true
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(partFile).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        if (firstChunk) {
-                            firstChunk = false
-                            if (isHtmlOrXmlPrefix(buffer, read)) {
-                                throw IllegalArgumentException("Selected file contains HTML/XML rather than a binary .litertlm model.")
+            val declaredSize = resolveDeclaredFileSize(uri)
+            checkAvailableStorage(declaredSize, queryAvailableBytes(modelsDir)).exceptionOrNull()?.let {
+                return@withLock Result.failure(it)
+            }
+
+            val safeName = originalName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val partFile = File(modelsDir, "$safeName.import.part")
+            var promotedFile: File? = null
+            var modelRecordCommitted = false
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                var firstChunk = true
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            if (firstChunk) {
+                                firstChunk = false
+                                if (isHtmlOrXmlPrefix(buffer, read)) {
+                                    throw IllegalArgumentException("Selected file contains HTML/XML rather than a binary .litertlm model.")
+                                }
                             }
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                         }
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
                     }
-                }
-            } ?: return@withContext Result.failure(IllegalStateException("Could not open selected file."))
+                } ?: return@withLock Result.failure(IllegalStateException("Could not open selected file."))
 
-            currentCoroutineContext().ensureActive()
-            if (shutdownRequested.get()) throw CancellationException("Local LLM manager shut down during model import.")
-            val sha = digest.digest().joinToString("") { "%02x".format(it) }
-            val cleanExpected = expectedSha256.trim()
-            val status = classifyChecksumStatus(cleanExpected, sha)
-            if (status == "FAILED_CHECKSUM") {
-                partFile.delete()
-                return@withContext Result.failure(SecurityException("SHA-256 mismatch: expected $cleanExpected, got $sha"))
-            }
-            currentCoroutineContext().ensureActive()
-            if (shutdownRequested.get()) throw CancellationException("Local LLM manager shut down during model import.")
-            if (destFile.exists()) destFile.delete()
-            if (!partFile.renameTo(destFile)) {
-                partFile.copyTo(destFile, overwrite = true)
-                partFile.delete()
-            }
-
-            val modelId = "imported_${safeName.substringBeforeLast('.')}"
-            stateMutex.withLock {
                 currentCoroutineContext().ensureActive()
                 if (shutdownRequested.get()) throw CancellationException("Local LLM manager shut down during model import.")
-                val hasValidSelected = aiMemoryRepo.getLocalModelsSync().any {
-                    it.isSelected && it.localFilePath.isNotBlank() &&
-                        File(it.localFilePath).exists() &&
-                        it.localFilePath.lowercase().endsWith(".litertlm")
+                val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                val cleanExpected = expectedSha256.trim()
+                val status = classifyChecksumStatus(cleanExpected, sha)
+                if (status == "FAILED_CHECKSUM") {
+                    partFile.delete()
+                    return@withLock Result.failure(SecurityException("SHA-256 mismatch: expected $cleanExpected, got $sha"))
                 }
-                val shouldSelect = status == "VERIFIED" || !hasValidSelected
-                val entity = LocalModelEntity(
-                    id = modelId,
-                    displayName = originalName.substringBeforeLast('.'),
-                    fileName = safeName,
-                    format = "LITERTLM",
-                    sha256Expected = cleanExpected,
-                    sha256Actual = sha,
-                    sizeBytes = destFile.length(),
-                    minRamGb = 4,
-                    localFilePath = destFile.absolutePath,
-                    status = status,
-                    isSelected = shouldSelect,
-                    installedAtMillis = System.currentTimeMillis()
-                )
-                aiMemoryRepo.upsertLocalModel(entity)
-                if (shouldSelect) {
-                    aiMemoryRepo.selectLocalModelExclusive(modelId)
-                    preferencesRepo.updateSelectedLocalAiModelId(modelId)
+
+                currentCoroutineContext().ensureActive()
+                if (shutdownRequested.get()) throw CancellationException("Local LLM manager shut down during model import.")
+
+                // Never delete or overwrite an installed model just because a newly imported
+                // SAF document has the same display name. Choose a deterministic free name.
+                val existingNames = modelsDir.listFiles()?.map { it.name }?.toSet().orEmpty()
+                val uniqueName = resolveUniqueImportFileName(safeName, sha, existingNames)
+                val destFile = File(modelsDir, uniqueName)
+                if (!partFile.renameTo(destFile)) {
+                    partFile.copyTo(destFile, overwrite = false)
+                    partFile.delete()
                 }
-                lastRuntimeFailureReason = null
-                lastRuntimeFailureDetail = ""
-                refreshStateFromDiskLocked()
-                Result.success(entity)
+                promotedFile = destFile
+
+                val modelId = "imported_${uniqueName.substringBeforeLast('.')}"
+                stateMutex.withLock {
+                    currentCoroutineContext().ensureActive()
+                    if (shutdownRequested.get()) throw CancellationException("Local LLM manager shut down during model import.")
+                    val hasValidSelected = aiMemoryRepo.getLocalModelsSync().any {
+                        it.isSelected && it.localFilePath.isNotBlank() &&
+                            File(it.localFilePath).exists() &&
+                            it.localFilePath.lowercase().endsWith(".litertlm")
+                    }
+                    val shouldSelect = status == "VERIFIED" || !hasValidSelected
+                    val entity = LocalModelEntity(
+                        id = modelId,
+                        displayName = originalName.substringBeforeLast('.'),
+                        fileName = uniqueName,
+                        format = "LITERTLM",
+                        sha256Expected = cleanExpected,
+                        sha256Actual = sha,
+                        sizeBytes = destFile.length(),
+                        minRamGb = 4,
+                        localFilePath = destFile.absolutePath,
+                        status = status,
+                        isSelected = shouldSelect,
+                        installedAtMillis = System.currentTimeMillis()
+                    )
+                    aiMemoryRepo.upsertLocalModel(entity)
+                    modelRecordCommitted = true
+                    if (shouldSelect) {
+                        aiMemoryRepo.selectLocalModelExclusive(modelId)
+                        preferencesRepo.updateSelectedLocalAiModelId(modelId)
+                    }
+                    lastRuntimeFailureReason = null
+                    lastRuntimeFailureDetail = ""
+                    refreshStateFromDiskLocked()
+                    Result.success(entity)
+                }
+            } catch (cancelled: CancellationException) {
+                partFile.delete()
+                if (!modelRecordCommitted) promotedFile?.delete()
+                throw cancelled
+            } catch (t: Throwable) {
+                partFile.delete()
+                if (!modelRecordCommitted) promotedFile?.delete()
+                Result.failure(t)
             }
-        } catch (cancelled: CancellationException) {
-            partFile.delete()
-            throw cancelled
-        } catch (t: Throwable) {
-            partFile.delete()
-            Result.failure(t)
         }
     }
 
@@ -1871,6 +1890,31 @@ class LocalLlmManager(
                 )
             }
             return Result.success(clean)
+        }
+
+        /**
+         * Resolve filename collisions without ever replacing an existing installed model file.
+         * A short content hash keeps repeated imports deterministic; a numeric suffix handles
+         * the unlikely case where that candidate name is already occupied.
+         */
+        internal fun resolveUniqueImportFileName(
+            safeName: String,
+            sha256: String,
+            existingNames: Set<String>
+        ): String {
+            if (safeName !in existingNames) return safeName
+            val extensionIndex = safeName.lastIndexOf('.').takeIf { it > 0 } ?: safeName.length
+            val base = safeName.substring(0, extensionIndex)
+            val extension = safeName.substring(extensionIndex)
+            val hashSuffix = sha256.take(12).lowercase().ifBlank { "import" }
+            val stem = "$base-$hashSuffix"
+            var candidate = "$stem$extension"
+            var sequence = 2
+            while (candidate in existingNames) {
+                candidate = "$stem-$sequence$extension"
+                sequence++
+            }
+            return candidate
         }
 
         fun classifyChecksumStatus(expectedSha256: String, actualSha256: String): String {
