@@ -315,8 +315,8 @@ fun ResearchScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         if (showHeader) {
             item(key = "research_top") {
