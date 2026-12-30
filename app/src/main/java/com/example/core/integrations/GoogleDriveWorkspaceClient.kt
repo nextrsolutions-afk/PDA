@@ -34,7 +34,6 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 data class DriveWorkspaceFile(
@@ -75,8 +74,40 @@ class GoogleDriveWorkspaceClient(
     private val preferencesRepo: UserPreferencesRepository
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    // Serialize promotion and metadata updates per Drive file; unrelated files remain concurrent.
-    private val cachePromotionLocks = ConcurrentHashMap<String, Mutex>()
+    /**
+     * Reference-counted per-file locks. Waiters count as users before suspending, so an
+     * entry is removed only after its owner and every queued caller have left.
+     */
+    private class CacheLockEntry {
+        val mutex = Mutex()
+        var users: Int = 0
+    }
+
+    private val cachePromotionLocks = mutableMapOf<String, CacheLockEntry>()
+
+    private suspend fun <T> withCachePromotionLock(
+        key: String,
+        action: suspend () -> T
+    ): T {
+        val entry = synchronized(cachePromotionLocks) {
+            cachePromotionLocks.getOrPut(key) { CacheLockEntry() }.also { it.users += 1 }
+        }
+        try {
+            entry.mutex.lock()
+            try {
+                return action()
+            } finally {
+                entry.mutex.unlock()
+            }
+        } finally {
+            synchronized(cachePromotionLocks) {
+                entry.users -= 1
+                if (entry.users == 0 && cachePromotionLocks[key] === entry) {
+                    cachePromotionLocks.remove(key)
+                }
+            }
+        }
+    }
 
     /** Preserve coroutine cancellation while converting ordinary failures to Result. */
     private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
@@ -287,79 +318,82 @@ class GoogleDriveWorkspaceClient(
                     else -> ".txt"
                 }
             } else ""
-            val destFile = File(targetDir, "${safeAcct}_${file.id}_$safeName$extSuffix")
+            val destFile = File(targetDir, "${safeAcct}_${file.id}_${safeName}${extSuffix}")
             val lockKey = "${targetDir.canonicalPath}/$safeAcct/${file.id}"
-            val cacheLock = cachePromotionLocks.computeIfAbsent(lockKey) { Mutex() }
-            cacheLock.lock()
-            try {
-            // Unique staging files prevent simultaneous downloads of the same Drive item
-            // from writing into or deleting each other's partial data.
-            val tempFile = File.createTempFile("${destFile.name}.", ".tmp", targetDir)
-            try {
-                val downloadedBytes = FileOutputStream(tempFile).use { fos ->
-                    val bytes = streamDownloadToOutput(accountKey, file, fos, driveBaseUrl, onProgress).getOrThrow()
-                    check(file.sizeBytes <= 0L || bytes == file.sizeBytes) {
-                        "Downloaded Drive file size does not match remote metadata."
-                    }
-                    fos.flush()
-                    fos.fd.sync()
-                    bytes
-                }
-                // Move an existing cache entry aside first. Some Android test/runtime
-                // implementations do not replace an existing destination on rename.
-                // This keeps the previous verified copy recoverable until the new file
-                // has been promoted and its length checked.
-                val backupFile = if (destFile.exists()) {
-                    File.createTempFile("${destFile.name}.backup.", ".tmp", targetDir).apply { delete() }
-                } else null
+
+            withCachePromotionLock(lockKey) {
+                // Unique staging files prevent simultaneous downloads from sharing partial data.
+                val tempFile = File.createTempFile("${destFile.name}.", ".tmp", targetDir)
+                var backupFile: File? = null
                 var previousFileMoved = false
+                var newFilePromoted = false
                 try {
-                    if (backupFile != null) {
-                        check(destFile.renameTo(backupFile)) { "Unable to preserve the previous Drive cache file." }
+                    val downloadedBytes = FileOutputStream(tempFile).use { fos ->
+                        val bytes = streamDownloadToOutput(
+                            accountKey, file, fos, driveBaseUrl, onProgress
+                        ).getOrThrow()
+                        check(file.sizeBytes <= 0L || bytes == file.sizeBytes) {
+                            "Downloaded Drive file size does not match remote metadata."
+                        }
+                        fos.flush()
+                        fos.fd.sync()
+                        bytes
+                    }
+
+                    if (destFile.exists()) {
+                        backupFile = File.createTempFile("${destFile.name}.backup.", ".tmp", targetDir)
+                        check(backupFile.delete()) { "Unable to prepare a Drive cache backup path." }
+                        check(destFile.renameTo(backupFile)) {
+                            "Unable to preserve the previous Drive cache file."
+                        }
                         previousFileMoved = true
                     }
-                    check(tempFile.renameTo(destFile)) { "Unable to promote the downloaded Drive cache file." }
+
+                    check(tempFile.renameTo(destFile)) {
+                        "Unable to promote the downloaded Drive cache file."
+                    }
+                    newFilePromoted = true
                     check(destFile.isFile && destFile.length() == downloadedBytes) {
                         "Downloaded Drive cache file failed post-write verification."
                     }
-                    backupFile?.delete()
-                } catch (e: Exception) {
-                    if (destFile.exists()) destFile.delete()
-                    if (previousFileMoved && backupFile?.exists() == true) {
-                        runCatching { check(backupFile.renameTo(destFile)) { "Unable to restore the previous Drive cache file." } }
-                    }
-                    throw e
-                }
-                val policy = preferencesRepo.preferencesFlow.first().cloudStoragePolicy
-                val existingMeta = aiMemoryRepo.getCloudFileByDriveId(accountKey, file.id)
-                aiMemoryRepo.upsertCloudFile(
-                    CloudFileMetadataEntity(
-                        id = existingMeta?.id ?: 0L,
-                        accountKey = accountKey,
-                        driveFileId = file.id,
-                        parentFolderId = file.parents.firstOrNull() ?: "root",
-                        fileName = file.name,
-                        mimeType = file.mimeType,
-                        sizeBytes = destFile.length().coerceAtLeast(file.sizeBytes),
-                        modifiedTime = file.modifiedTime,
-                        localCachePath = destFile.absolutePath,
-                        storagePolicy = policy.name,
-                        syncStatus = "CACHED",
-                        isEncrypted = file.name.endsWith(".pdaenc", ignoreCase = true) ||
-                            (existingMeta?.isEncrypted ?: false),
-                        localOriginalDeleted = false
+
+                    val policy = preferencesRepo.preferencesFlow.first().cloudStoragePolicy
+                    val existingMeta = aiMemoryRepo.getCloudFileByDriveId(accountKey, file.id)
+                    aiMemoryRepo.upsertCloudFile(
+                        CloudFileMetadataEntity(
+                            id = existingMeta?.id ?: 0L,
+                            accountKey = accountKey,
+                            driveFileId = file.id,
+                            parentFolderId = file.parents.firstOrNull() ?: "root",
+                            fileName = file.name,
+                            mimeType = file.mimeType,
+                            sizeBytes = destFile.length().coerceAtLeast(file.sizeBytes),
+                            modifiedTime = file.modifiedTime,
+                            localCachePath = destFile.absolutePath,
+                            storagePolicy = policy.name,
+                            syncStatus = "CACHED",
+                            isEncrypted = file.name.endsWith(".pdaenc", ignoreCase = true) ||
+                                (existingMeta?.isEncrypted ?: false),
+                            localOriginalDeleted = false
+                        )
                     )
-                )
-                destFile
-            } catch (ce: CancellationException) {
-                tempFile.delete()
-                throw ce
-            } catch (e: Exception) {
-                tempFile.delete()
-                throw e
-            }
-            } finally {
-                cacheLock.unlock()
+
+                    // The previous cache copy is no longer needed after metadata commits.
+                    backupFile?.delete()
+                    destFile
+                } catch (failure: Exception) {
+                    if (newFilePromoted && destFile.exists() && !destFile.delete()) {
+                        failure.addSuppressed(IOException("Unable to remove the uncommitted Drive cache file."))
+                    }
+                    if (previousFileMoved && backupFile?.exists() == true && !backupFile.renameTo(destFile)) {
+                        failure.addSuppressed(
+                            IOException("Unable to restore the previous Drive cache file; backup retained at ${backupFile.absolutePath}.")
+                        )
+                    }
+                    throw failure
+                } finally {
+                    if (tempFile.exists()) tempFile.delete()
+                }
             }
         }
     }
