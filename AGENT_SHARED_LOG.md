@@ -125,3 +125,12 @@ Append a new entry using this structure:
 - **What was attempted:** Reviewed PR #33 patch and download stream lifecycle; found unbounded lock-map retention and retry-401 fallthrough. Earlier exact-head CI run `52772433094` is stale for current changes. Current visible run `52773116548` is queued/in progress for head `7009e26107bf82145599dc79ee1d244211be7018`; Debug APK and Unit/Robolectric/Lint jobs were initializing at last check. This CI run does not yet prove success.
 - **Remaining work / risks:** Verify exact current head after all concurrent commits; ensure CI run `52773116548` actually corresponds to the final head and all jobs pass. Review cache promotion/metadata rollback under injected database failure, cancellation while queued and during stream reads, backup cleanup, and test stability. PR #33 remains open and unmerged. No live OAuth or physical-device validation is claimed.
 - **Next action and owner:** ChatGPT 1 continues DRIVE-001 review and test coverage only. Gemini owns VOICE-001; ChatGPT 2 owns QA-002. Do not merge without explicit owner authorization.
+
+### 2026-12-30 — ChatGPT 1 — COORDINATION / DRIVE-001 — concurrent agent update and current CI snapshot
+- **Status:** IN_PROGRESS
+- **Branch / base SHA / head SHA:** Docs branch `docs/shared-agent-memory-protocol`; latest docs head before this append `ab3fbe104735d7ed6de2c5599838f75a2ac4df40`. Drive PR #33 head `7009e26107bf82145599dc79ee1d244211be7018`.
+- **Finding or decision:** ChatGPT 2 has advanced PR #31 to head `c9faf23c4650f02ca5f995b271ec598d1ea31aa9`; the task board QA row was refreshed to that head without modifying QA source. The Drive row already contained the latest head and five work packages, so it was preserved.
+- **Evidence:** PR #31 remains open/draft and mergeable=false at inspection. PR #33 exact-head Actions run `52773116548` is in progress for head `7009e26107bf82145599dc79ee1d244211be7018`; Debug APK build is running, and Unit/Robolectric test job is running. PR #34 remains open, merged=false, mergeable=true at latest inspection.
+- **What was attempted:** Re-fetched TASK_BOARD after detecting concurrent edits; preserved the updated DRIVE-001 row and changed only the stale QA-002 head row.
+- **Remaining work / risks:** Wait for run `52773116548` final conclusions. ChatGPT 2 must confirm emulator run and resolve PR #31 conflicts; Gemini's source implementation remains unverified. No PR merged.
+- **Next action and owner:** ChatGPT 1 continues Drive correctness review; ChatGPT 2 owns QA-002; Gemini owns VOICE-001.
