@@ -135,7 +135,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | DOC-002 — README feature verification | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | README corrections and evidence report integrated; exact-head CI passed; merge `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff` |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
 | QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and evaluates the smallest reliable emulator job |
-| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Found same-file concurrent cache promotion race; added per-file mutex and Robolectric regression test. Current-head CI pending; no live OAuth/device validation claimed |
+| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Found same-file concurrent cache promotion race; added per-file mutex and Robolectric regression test. latest head `8c290a3afd4cd59a8b73b90cac01676c62ae8ac3`; CI not yet reported; no live OAuth/device validation claimed |
 
 ## 6. Required progress updates
 
