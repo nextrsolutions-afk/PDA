@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-30  
 **Owner:** ChatGPT 2  
-**Task:** QA-002, packages 1–2  
+**Task:** QA-002, packages 1–3  
 **Repository baseline inspected:** `main` at `84d7795fa86264a1cc7f2534b52bba9ad5dff142`  
 **QA branch after safe reconciliation:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci` at `da8351f2fd8c1aa55e792daff3571e165eaf6df0`
 
@@ -68,14 +68,37 @@ The only `androidTest` source at the inspected baseline was a generated context/
 - Emulator job ID: `163334345677`. Its log reports: `Software CPU emulation (-accel off) is not supported ... set ANDROID_I_WANT_MY_TCG=yes`, followed by repeated `adb: device 'emulator-5554' not found` and `Timeout waiting for emulator to boot.`
 - The failing run's head was `bc34d7168c9ce08e8b1a9adb63eb379ceaa7cc4d`, before the later job-level TCG environment change. Therefore that run does not test the current job-level fix.
 - Exact-head pull-request workflow lookup for prior head `ae0bbdc6f01c6f07bcc0252232475cced1b2acdf` returned no runs.
-- The QA branch has now been reconciled to current main using a two-parent merge commit `da8351f2fd8c1aa55e792daff3571e165eaf6df0`. Its tree preserves current main's other-agent files and carries only the QA-owned workflow and instrumentation test changes as the PR diff.
-- No successful emulator boot, Gradle `:app:connectedDebugAndroidTest` execution, test count, or instrumentation report artifact is claimed in this checkpoint.
+- The QA branch contains a two-parent reconciliation commit `da8351f2fd8c1aa55e792daff3571e165eaf6df0`. However, the live PR #31 changed-file list currently includes voice-owned production files and tests in addition to the QA workflow/test/docs. Therefore the PR is not presently a clean QA-only diff. This ownership mismatch was reported in PR comments; no voice source was edited by ChatGPT 2 during this audit.
+- No successful emulator boot, Gradle `:app:connectedDebugAndroidTest` execution, test count, or instrumentation report artifact is claimed in this checkpoint. At the latest live check, run #364 (`41e4509f93952007e328335dcab48073da5a1a7f`) and earlier run #363 (`da8351f2fd8c1aa55e792daff3571e165eaf6df0`) were both still in progress at the connected instrumentation step; their unit/Robolectric/lint and Debug APK jobs had completed successfully.
 
-## 5. Next packages
+## 5. Package 3 — app startup and external dependency audit
 
-1. Package 3: inspect `MainActivity`, `PdaApplication`, manifest, and app startup wiring for network/Firebase/account/microphone dependencies; document verified boundaries before changing production code.
-2. Package 4: retain and validate the real launcher smoke test; add a second assertion only if it targets a stable user-visible contract and can run without sensitive permissions or live accounts.
-3. Package 6–7: obtain exact-head emulator CI, inspect preflight/AVD/ADB/Gradle logs, and make a root-cause fix. Do not use retries or skipped tests to conceal boot failure.
-4. Continue packages 5, 8, 9 and 10 with separate evidence and exact-head checks.
+Inspected `MainActivity.kt`, `PdaApplication.kt`, `PdaAppContainer` (in `PdaApplication.kt`), `AppCheckInitializer.kt`, `AndroidManifest.xml`, and `app/build.gradle.kts` at baseline `main` SHA `84d7795fa86264a1cc7f2534b52bba9ad5dff142`.
+
+### Verified startup sequence
+
+1. `PdaApplication.onCreate()` creates `PdaAppContainer`, ensures the reminder notification channel, and launches an IO coroutine under `SupervisorJob`.
+2. That coroutine accesses the AI/memory repository to ensure default provider and permission policies, repairs legacy defaults, migrates legacy Google Workspace integrations, recovers expired focus state, and recovers stale offline-message queue work.
+3. `PdaApplication` registers a default-network callback. On connectivity restoration it asks the offline message queue manager to process queued work.
+4. `MainActivity.onCreate()` calls `configureAppCheck(this, intent)` before Compose content. `AppCheckInitializer` attempts to obtain or initialize the default Firebase app and installs the App Check provider; missing Firebase configuration is logged and skipped, and exceptions are caught/logged.
+5. `MainActivity` then handles incoming intents, enables edge-to-edge, obtains the application container, and renders `PdaApp`.
+
+### Test-safety boundaries
+
+- The launcher test does not intentionally request runtime permissions, start OAuth, send messages, or call Drive/Gmail APIs.
+- App startup does initialize/inspect Firebase App Check and starts local repository/recovery work. A successful Activity launch therefore tests more than a bare Activity constructor, but does not prove Firebase network attestation or external account access.
+- `PdaAppContainer` services are predominantly Kotlin `by lazy`; their construction is demand-driven. The startup coroutine nevertheless eagerly touches several repositories/managers listed above.
+- The manifest declares a non-exported microphone foreground service and other device services/receivers, but `PdaApplication.onCreate()` explicitly states opt-in voice listening must only start manually from UI. No automatic microphone start was found in the inspected startup path.
+- The test should remain a minimal startup smoke test. Do not grant microphone, SMS, contacts, calendar, accessibility, notification-listener, or screen-capture permissions merely to make the launcher assertion pass.
+
+### Scope and recommendation
+
+No production startup code change is justified by this read-only audit. Keep the existing deterministic Activity/window assertion as the first emulator gate. If it fails, use exact-head instrumentation output and emulator logcat to identify the concrete startup failure before adding test hooks or changing app initialization. Do not add network mocks or disable Firebase/App Check in production startup solely to make CI green.
+
+## 6. Next packages
+
+1. Package 4: validate the real launcher smoke test on a successfully booted emulator; add another assertion only if it targets a stable user-visible contract and requires no sensitive permission or live account.
+2. Packages 6–7: obtain exact-head emulator CI, inspect preflight/AVD/ADB/Gradle logs, and make a root-cause fix. Do not use retries or skipped tests to conceal boot failure.
+3. Continue packages 5, 8, 9 and 10 with separate evidence and exact-head checks.
 
 No task is marked DONE. PR #31 remains open for ChatGPT 1 review.
