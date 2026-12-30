@@ -23,6 +23,8 @@ import com.example.core.offline.LocalLlmAvailabilityReason
 import com.example.core.offline.LocalLlmManager
 import com.example.core.offline.LocalLlmRuntimeState
 import com.example.core.offline.WifiRequiredDownloadException
+import com.example.core.offline.runCatchingCancellable
+import com.example.core.offline.downloadCancellationFor
 import com.example.core.security.KeystoreCryptoManager
 import com.example.data.local.PdaDatabase
 import com.example.data.local.entity.AiAuthMethod
@@ -36,6 +38,8 @@ import com.example.data.preferences.PrivacyMode
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AiAndMemoryRepository
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -956,5 +960,140 @@ class LocalLlmAndGeminiRepairTest {
             server.stop(0)
         }
     }
+    @Test
+    fun localInferenceResultWrapper_propagatesCancellationAndCapturesOrdinaryFailures() = runTest {
+        val cancelled = try {
+            runCatchingCancellable<Int> {
+                throw CancellationException("cancel local inference")
+            }
+            null
+        } catch (expected: CancellationException) {
+            expected
+        }
+        assertNotNull(cancelled)
+        assertEquals("cancel local inference", cancelled?.message)
+
+        val ordinaryFailure = runCatchingCancellable<Int> {
+            throw IllegalStateException("model unavailable")
+        }
+        assertTrue(ordinaryFailure.isFailure)
+        assertEquals("model unavailable", ordinaryFailure.exceptionOrNull()?.message)
+
+        val successful = runCatchingCancellable { 42 }
+        assertTrue(successful.isSuccess)
+        assertEquals(42, successful.getOrNull())
+    }
+
+    @Test
+    fun localLlmShutdown_isIdempotentAndRejectsNewInference() = runTest {
+        val manager = LocalLlmManager(context, aiRepo, prefsRepo, keystoreCrypto = keystore)
+        manager.shutdown()
+        manager.shutdown()
+
+        val failure = runCatching {
+            manager.streamGenerate(
+                history = emptyList(),
+                userMessage = "Ping",
+                systemInstructionText = "Reply OK.",
+                maxTokens = 64,
+                temperature = 0.2f,
+                modelOverride = null,
+                onPartialText = {}
+            )
+        }.exceptionOrNull()
+
+        assertTrue(
+            "A shut down manager must reject inference before touching model/runtime state.",
+            failure is CancellationException
+        )
+
+        val download = manager.downloadModelManually(
+            modelId = "shutdown-test",
+            displayName = "Shutdown test",
+            url = "https://example.com/model.litertlm",
+            expectedSha256 = "",
+            expectedSizeBytes = 1L
+        )
+        assertTrue(
+            "A shut down manager must reject new model downloads.",
+            download.isFailure
+        )
+        assertTrue(download.exceptionOrNull()?.message.orEmpty().contains("shut down", ignoreCase = true))
+
+        // All other public lifecycle controls must also become inert after shutdown.
+        manager.pauseActiveDownload()
+        manager.cancelActiveDownload()
+        manager.cancelAndDeleteDownload()
+        manager.refreshStateFromDisk()
+        manager.setLocalAiEnabled(false)
+        manager.setAllowUnverifiedLocalAi(true)
+        manager.setLocalAiWifiOnlyDownload(false)
+        manager.unloadModel()
+        assertFalse(manager.saveHuggingFaceToken("test-token"))
+
+        val resume = manager.resumePendingDownload()
+        assertTrue(resume.isFailure)
+        assertTrue(resume.exceptionOrNull()?.message.orEmpty().contains("shut down", ignoreCase = true))
+
+        val verify = manager.verifyInstalledModel(
+            LocalModelEntity(
+                id = "shutdown-model",
+                displayName = "Shutdown model",
+                fileName = "shutdown-model.litertlm",
+                format = "LITERTLM",
+                sha256Expected = "",
+                sha256Actual = "",
+                sizeBytes = 1L,
+                minRamGb = 4,
+                localFilePath = File(context.filesDir, "missing-shutdown-model.litertlm").absolutePath,
+                status = "LOCAL_HASH_ONLY",
+                isSelected = false,
+                installedAtMillis = 1L
+            )
+        )
+        assertTrue(verify.isFailure)
+        assertTrue(verify.exceptionOrNull()?.message.orEmpty().contains("shut down", ignoreCase = true))
+    }
+
+    @Test
+    fun importedModelFilename_neverOverwritesAnExistingModel() {
+        val original = "sample.litertlm"
+        val hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+        assertEquals(
+            original,
+            LocalLlmManager.resolveUniqueImportFileName(original, hash, emptySet())
+        )
+        assertEquals(
+            "sample-0123456789ab.litertlm",
+            LocalLlmManager.resolveUniqueImportFileName(original, hash, setOf(original))
+        )
+        assertEquals(
+            "sample-0123456789ab-2.litertlm",
+            LocalLlmManager.resolveUniqueImportFileName(
+                original,
+                hash,
+                setOf(original, "sample-0123456789ab.litertlm")
+            )
+        )
+    }
+
+    @Test
+    fun localDownloadShutdown_mapsSocketCancellationToPauseOrDelete() {
+        val ioFailure = IOException("Canceled")
+
+        assertEquals(null, downloadCancellationFor(ioFailure, cancelRequested = false, deleteRequested = false))
+
+        val paused = downloadCancellationFor(ioFailure, cancelRequested = true, deleteRequested = false)
+        assertNotNull(paused)
+        assertEquals("Download paused by user.", paused?.message)
+        assertEquals(ioFailure, paused?.cause)
+
+        val deleted = downloadCancellationFor(ioFailure, cancelRequested = true, deleteRequested = true)
+        assertNotNull(deleted)
+        assertEquals("Download cancelled and deleted by user.", deleted?.message)
+        assertEquals(ioFailure, deleted?.cause)
+    }
+
 }
 

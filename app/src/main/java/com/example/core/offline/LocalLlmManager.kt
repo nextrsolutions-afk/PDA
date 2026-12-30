@@ -49,10 +49,12 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class LocalLlmRuntimeState(val label: String) {
     DISABLED("Disabled"),
@@ -99,6 +101,31 @@ enum class LocalLlmAvailabilityReason(
 }
 
 class WifiRequiredDownloadException(message: String) : IllegalStateException(message)
+
+/**
+ * Convert ordinary failures to Result without swallowing coroutine cancellation.
+ * Cancellation must propagate so callers and structured concurrency can stop local inference.
+ */
+internal suspend inline fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    Result.failure(failure)
+}
+
+/** Convert an OkHttp cancellation failure into the manager's explicit pause/delete signal. */
+internal fun downloadCancellationFor(
+    failure: IOException,
+    cancelRequested: Boolean,
+    deleteRequested: Boolean
+): CancellationException? {
+    if (!cancelRequested) return null
+    return CancellationException(
+        if (deleteRequested) "Download cancelled and deleted by user."
+        else "Download paused by user."
+    ).also { it.initCause(failure) }
+}
 
 data class LocalModelDownloadState(
     val activeModelId: String? = null,
@@ -168,7 +195,12 @@ class LocalLlmManager(
     }
     private val inferenceDispatcher = inferenceExecutor.asCoroutineDispatcher()
     private val runtimeMutex = Mutex()
+    // Only one model download may own the shared activeDownloadCall and .part-file state.
+    private val downloadMutex = Mutex()
+    // Serialize SAF imports because they share a temporary .import.part file name.
+    private val importMutex = Mutex()
     private val stateMutex = Mutex()
+    private val shutdownRequested = AtomicBoolean(false)
     private val json = Json { ignoreUnknownKeys = true }
 
     private val rawBaseHttpClient = customHttpClient ?: OkHttpClient.Builder()
@@ -200,6 +232,9 @@ class LocalLlmManager(
     private var downloadCancelRequested = false
     @Volatile
     private var downloadDeleteRequested = false
+    // Blocks a new download from racing into the gap between cancellation and deletion-lock acquisition.
+    @Volatile
+    private var downloadDeletePending = false
     @Volatile
     private var lastRuntimeFailureReason: LocalLlmAvailabilityReason? = null
     @Volatile
@@ -217,16 +252,44 @@ class LocalLlmManager(
     }
 
     fun shutdown() {
-        runCatching { activeConversation?.cancelProcess() }
-        runCatching { activeConversation?.close() }
-        runCatching { activeEngine?.close() }
-        activeConversation = null
-        activeEngine = null
-        loadedModelPath = null
-        loadedMaxTokens = 0
-        @Suppress("OPT_IN_USAGE")
+        if (!shutdownRequested.compareAndSet(false, true)) return
+
+        // Stop manager-owned background refresh/smoke-check jobs immediately. Runtime cleanup
+        // below uses an independent scope so it can still wait for active inference safely.
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-        runCatching { inferenceExecutor.shutdownNow() }
+
+        // OkHttp execute() is blocking; cancel its socket before beginning runtime cleanup.
+        downloadCancelRequested = true
+        downloadDeleteRequested = false
+        runCatching { activeDownloadCall?.cancel() }
+        activeDownloadCall = null
+
+        // Request native inference cancellation, but never close a Conversation or Engine
+        // concurrently with streamGenerate(). The runtime mutex serializes final cleanup.
+        runCatching { activeConversation?.cancelProcess() }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val runtimeReleased = kotlinx.coroutines.withTimeoutOrNull(SHUTDOWN_RUNTIME_TIMEOUT_MS) {
+                runtimeMutex.withLock {
+                    withContext(inferenceDispatcher) {
+                        runCatching { activeConversation?.close() }
+                        activeConversation = null
+                        runCatching { activeEngine?.close() }
+                        activeEngine = null
+                        loadedModelPath = null
+                        loadedMaxTokens = 0
+                    }
+                }
+                true
+            } == true
+
+            if (runtimeReleased) {
+                inferenceDispatcher.close()
+            } else {
+                // Native inference did not release the runtime lock in time. Do not race it
+                // by closing native objects from this thread; interrupt queued executor work.
+                runCatching { inferenceExecutor.shutdownNow() }
+            }
+        }
     }
 
     private suspend fun getSelectedModelOrFirst(): LocalModelEntity? {
@@ -235,7 +298,9 @@ class LocalLlmManager(
     }
 
     suspend fun refreshStateFromDisk() {
+        if (shutdownRequested.get()) return
         stateMutex.withLock {
+            if (shutdownRequested.get()) return@withLock
             refreshStateFromDiskLocked()
         }
     }
@@ -435,6 +500,7 @@ class LocalLlmManager(
     }
 
     suspend fun setLocalAiEnabled(enabled: Boolean) {
+        if (shutdownRequested.get()) return
         preferencesRepo.updateLocalAiEnabled(enabled)
         if (!enabled) {
             lastRuntimeFailureReason = null
@@ -448,16 +514,19 @@ class LocalLlmManager(
     }
 
     suspend fun setAllowUnverifiedLocalAi(allowed: Boolean) {
+        if (shutdownRequested.get()) return
         preferencesRepo.updateAllowUnverifiedLocalAi(allowed)
         refreshStateFromDisk()
     }
 
     suspend fun setLocalAiWifiOnlyDownload(wifiOnly: Boolean) {
+        if (shutdownRequested.get()) return
         preferencesRepo.updateLocalAiWifiOnlyDownload(wifiOnly)
         refreshStateFromDisk()
     }
 
     fun saveHuggingFaceToken(token: String): Boolean {
+        if (shutdownRequested.get()) return false
         val crypto = keystoreCrypto ?: return false
         return crypto.saveSecret(KeystoreCryptoManager.SLOT_HUGGINGFACE_TOKEN, token.trim())
     }
@@ -547,7 +616,7 @@ class LocalLlmManager(
     suspend fun generateText(
         systemPrompt: String,
         userPrompt: String
-    ): Result<String> = runCatching {
+    ): Result<String> = runCatchingCancellable {
         val sb = StringBuilder()
         streamGenerate(
             history = emptyList(),
@@ -571,6 +640,9 @@ class LocalLlmManager(
         modelOverride: String?,
         onPartialText: (String) -> Unit
     ): String {
+        if (shutdownRequested.get()) {
+            throw CancellationException("Local LLM manager has been shut down.")
+        }
         val prefs = preferencesRepo.preferencesFlow.first()
         if (!prefs.localAiEnabled) {
             throw IllegalStateException("${LocalLlmAvailabilityReason.LOCAL_AI_DISABLED.label}: Local AI is OFF. Enable Local AI in Offline System first.")
@@ -631,6 +703,9 @@ class LocalLlmManager(
             runtimeMutex.withLock {
                 var conversation: Conversation? = null
                 try {
+                    if (shutdownRequested.get()) {
+                        throw CancellationException("Local LLM manager has been shut down.")
+                    }
                     if (!preferencesRepo.preferencesFlow.first().localAiEnabled) {
                         throw CancellationException("Local AI was disabled before inference started.")
                     }
@@ -661,6 +736,11 @@ class LocalLlmManager(
                         engine.createConversation(convConfig)
                     }
                     activeConversation = conversation
+                    // Close the race where shutdown begins while createConversation() is running.
+                    // shutdown() can only cancel the conversation after this reference is published.
+                    if (shutdownRequested.get()) {
+                        throw CancellationException("Local LLM manager has been shut down.")
+                    }
 
                     val conv = conversation
                     withContext(inferenceDispatcher) {
@@ -733,12 +813,15 @@ class LocalLlmManager(
     }
 
     suspend fun unloadModel(reason: String = "Model unloaded from RAM.") {
+        if (shutdownRequested.get()) return
         unloadModelInternal(reason)
     }
 
     private suspend fun unloadModelInternal(reason: String) {
+        if (shutdownRequested.get()) return
         runCatching { activeConversation?.cancelProcess() }
         runtimeMutex.withLock {
+            if (shutdownRequested.get()) return@withLock
             withContext(inferenceDispatcher) {
                 runCatching { activeConversation?.close() }
                 activeConversation = null
@@ -811,6 +894,7 @@ class LocalLlmManager(
     }
 
     fun pauseActiveDownload() {
+        if (shutdownRequested.get()) return
         downloadCancelRequested = true
         downloadDeleteRequested = false
         runCatching { activeDownloadCall?.cancel() }
@@ -832,39 +916,53 @@ class LocalLlmManager(
     }
 
     suspend fun cancelAndDeleteDownload() = withContext(Dispatchers.IO) {
+        if (shutdownRequested.get()) return@withContext
+        // Signal/cancel first, then wait for the download owner to leave its critical section.
+        // The pending flag prevents a new download from acquiring the mutex ahead of cleanup.
+        downloadDeletePending = true
         downloadCancelRequested = true
         downloadDeleteRequested = true
         runCatching { activeDownloadCall?.cancel() }
         activeDownloadCall = null
-        val prefs = preferencesRepo.preferencesFlow.first()
-        val pending = parsePendingDownloadSpec(prefs.pendingLocalDownloadJson)
-        val activeId = _snapshot.value.downloadState.activeModelId ?: pending?.modelId
-        if (pending != null) {
-            val partFile = File(modelsDir, "${resolveSafeModelFileName(pending.modelId, pending.url)}.part")
-            runCatching { partFile.delete() }
-        }
-        if (activeId != null) {
-            curatedModels.firstOrNull { it.id == activeId }?.let { spec ->
-                val partFile = File(modelsDir, "${resolveSafeModelFileName(spec.id, spec.downloadUrl)}.part")
-                runCatching { partFile.delete() }
+
+        try {
+            downloadMutex.withLock {
+                val prefs = preferencesRepo.preferencesFlow.first()
+                val pending = parsePendingDownloadSpec(prefs.pendingLocalDownloadJson)
+                val activeId = _snapshot.value.downloadState.activeModelId ?: pending?.modelId
+                if (pending != null) {
+                    val partFile = File(modelsDir, "${resolveSafeModelFileName(pending.modelId, pending.url)}.part")
+                    runCatching { partFile.delete() }
+                }
+                if (activeId != null) {
+                    curatedModels.firstOrNull { it.id == activeId }?.let { spec ->
+                        val partFile = File(modelsDir, "${resolveSafeModelFileName(spec.id, spec.downloadUrl)}.part")
+                        runCatching { partFile.delete() }
+                    }
+                }
+                modelsDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { file ->
+                    if (activeId == null || file.name.contains(activeId, ignoreCase = true) || pending?.url?.contains(file.name.removeSuffix(".part"), ignoreCase = true) == true) {
+                        runCatching { file.delete() }
+                    }
+                }
+                preferencesRepo.updatePendingLocalDownloadJson("")
+                _snapshot.update {
+                    it.copy(
+                        downloadState = LocalModelDownloadState(statusMessage = "Download cancelled and partial file deleted."),
+                        pendingDownload = null
+                    )
+                }
             }
-        }
-        modelsDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { file ->
-            if (activeId == null || file.name.contains(activeId, ignoreCase = true) || pending?.url?.contains(file.name.removeSuffix(".part"), ignoreCase = true) == true) {
-                runCatching { file.delete() }
-            }
-        }
-        preferencesRepo.updatePendingLocalDownloadJson("")
-        _snapshot.update {
-            it.copy(
-                downloadState = LocalModelDownloadState(statusMessage = "Download cancelled and partial file deleted."),
-                pendingDownload = null
-            )
+        } finally {
+            downloadDeletePending = false
         }
         refreshStateFromDisk()
     }
 
     suspend fun resumePendingDownload(allowMeteredOnce: Boolean = false): Result<LocalModelEntity> {
+        if (shutdownRequested.get()) {
+            return Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
         val prefs = preferencesRepo.preferencesFlow.first()
         val pending = parsePendingDownloadSpec(prefs.pendingLocalDownloadJson)
             ?: return Result.failure(IllegalStateException("No paused or interrupted local download found to resume."))
@@ -909,6 +1007,53 @@ class LocalLlmManager(
         expectedSizeBytes: Long = 0L,
         allowMeteredOverride: Boolean = false
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+        if (shutdownRequested.get()) {
+            return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
+        // Reject overlap and cleanup windows rather than replacing the active OkHttp call,
+        // resetting cancellation flags, or writing while a delete operation is pending.
+        if (downloadDeletePending || !downloadMutex.tryLock()) {
+            return@withContext Result.failure(
+                IllegalStateException("Another local model download or cleanup operation is already active. Wait for it to finish first.")
+            )
+        }
+        try {
+            if (shutdownRequested.get()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Local LLM manager has been shut down.")
+                )
+            }
+            if (downloadDeletePending) {
+                return@withContext Result.failure(
+                    IllegalStateException("Local model download cleanup is in progress. Try again when it finishes.")
+                )
+            }
+            downloadModelManuallyLocked(
+                modelId = modelId,
+                displayName = displayName,
+                url = url,
+                expectedSha256 = expectedSha256,
+                minRamGb = minRamGb,
+                expectedSizeBytes = expectedSizeBytes,
+                allowMeteredOverride = allowMeteredOverride
+            )
+        } finally {
+            downloadMutex.unlock()
+        }
+    }
+
+    private suspend fun downloadModelManuallyLocked(
+        modelId: String,
+        displayName: String,
+        url: String,
+        expectedSha256: String,
+        minRamGb: Int,
+        expectedSizeBytes: Long,
+        allowMeteredOverride: Boolean
+    ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+        if (shutdownRequested.get()) {
+            return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
         val trimmedUrl = url.trim()
         validateModelDownloadUrl(trimmedUrl).onFailure { return@withContext Result.failure(it) }
         val lowerPath = trimmedUrl.substringBefore('?').lowercase()
@@ -948,6 +1093,9 @@ class LocalLlmManager(
             }
         }
 
+        if (shutdownRequested.get()) {
+            return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+        }
         downloadCancelRequested = false
         downloadDeleteRequested = false
         persistPendingSpec(
@@ -1285,7 +1433,17 @@ class LocalLlmManager(
             }
             val call = redirectSafeClient.newCall(reqBuilder.build())
             activeDownloadCall = call
-            val response = call.execute()
+            // Shutdown may race with call creation after it has already inspected the active call.
+            if (shutdownRequested.get() || downloadCancelRequested) call.cancel()
+            val response = try {
+                call.execute()
+            } catch (failure: IOException) {
+                throw downloadCancellationFor(
+                    failure = failure,
+                    cancelRequested = downloadCancelRequested || shutdownRequested.get(),
+                    deleteRequested = downloadDeleteRequested
+                ) ?: failure
+            }
             if (response.code in REDIRECT_STATUS_CODES) {
                 val location = response.header("Location")?.trim().orEmpty()
                 response.close()
@@ -1360,94 +1518,126 @@ class LocalLlmManager(
         uri: Uri,
         expectedSha256: String = ""
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
-        val originalName = resolveDisplayName(uri) ?: "imported_model.litertlm"
-        validateModelFormat(originalName).onFailure { err ->
-            return@withContext Result.failure(err)
+        if (shutdownRequested.get()) {
+            return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
         }
 
-        val declaredSize = resolveDeclaredFileSize(uri)
-        checkAvailableStorage(declaredSize, queryAvailableBytes(modelsDir)).onFailure { err ->
-            return@withContext Result.failure(err)
-        }
+        importMutex.withLock {
+            if (shutdownRequested.get()) {
+                return@withLock Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+            }
+            val originalName = resolveDisplayName(uri) ?: "imported_model.litertlm"
+            validateModelFormat(originalName).exceptionOrNull()?.let {
+                return@withLock Result.failure(it)
+            }
 
-        val safeName = originalName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val destFile = File(modelsDir, safeName)
-        val partFile = File(modelsDir, "$safeName.import.part")
-        return@withContext try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            var firstChunk = true
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(partFile).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        if (firstChunk) {
-                            firstChunk = false
-                            if (isHtmlOrXmlPrefix(buffer, read)) {
-                                throw IllegalArgumentException("Selected file contains HTML/XML rather than a binary .litertlm model.")
+            val declaredSize = resolveDeclaredFileSize(uri)
+            checkAvailableStorage(declaredSize, queryAvailableBytes(modelsDir)).exceptionOrNull()?.let {
+                return@withLock Result.failure(it)
+            }
+
+            val safeName = originalName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val partFile = File(modelsDir, "$safeName.import.part")
+            var promotedFile: File? = null
+            var modelRecordCommitted = false
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                var firstChunk = true
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            if (firstChunk) {
+                                firstChunk = false
+                                if (isHtmlOrXmlPrefix(buffer, read)) {
+                                    throw IllegalArgumentException("Selected file contains HTML/XML rather than a binary .litertlm model.")
+                                }
                             }
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                         }
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
                     }
-                }
-            } ?: return@withContext Result.failure(IllegalStateException("Could not open selected file."))
+                } ?: return@withLock Result.failure(IllegalStateException("Could not open selected file."))
 
-            val sha = digest.digest().joinToString("") { "%02x".format(it) }
-            val cleanExpected = expectedSha256.trim()
-            val status = classifyChecksumStatus(cleanExpected, sha)
-            if (status == "FAILED_CHECKSUM") {
-                partFile.delete()
-                return@withContext Result.failure(SecurityException("SHA-256 mismatch: expected $cleanExpected, got $sha"))
-            }
-            if (destFile.exists()) destFile.delete()
-            if (!partFile.renameTo(destFile)) {
-                partFile.copyTo(destFile, overwrite = true)
-                partFile.delete()
-            }
+                currentCoroutineContext().ensureActive()
+                if (shutdownRequested.get()) throw CancellationException("Local LLM manager shut down during model import.")
+                val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                val cleanExpected = expectedSha256.trim()
+                val status = classifyChecksumStatus(cleanExpected, sha)
+                if (status == "FAILED_CHECKSUM") {
+                    partFile.delete()
+                    return@withLock Result.failure(SecurityException("SHA-256 mismatch: expected $cleanExpected, got $sha"))
+                }
 
-            val modelId = "imported_${safeName.substringBeforeLast('.')}"
-            stateMutex.withLock {
-                val hasValidSelected = aiMemoryRepo.getLocalModelsSync().any {
-                    it.isSelected && it.localFilePath.isNotBlank() &&
-                        File(it.localFilePath).exists() &&
-                        it.localFilePath.lowercase().endsWith(".litertlm")
+                currentCoroutineContext().ensureActive()
+                if (shutdownRequested.get()) throw CancellationException("Local LLM manager shut down during model import.")
+
+                // Never delete or overwrite an installed model just because a newly imported
+                // SAF document has the same display name. Choose a deterministic free name.
+                val existingNames = modelsDir.listFiles()?.map { it.name }?.toSet().orEmpty()
+                val uniqueName = resolveUniqueImportFileName(safeName, sha, existingNames)
+                val destFile = File(modelsDir, uniqueName)
+                if (!partFile.renameTo(destFile)) {
+                    partFile.copyTo(destFile, overwrite = false)
+                    partFile.delete()
                 }
-                val shouldSelect = status == "VERIFIED" || !hasValidSelected
-                val entity = LocalModelEntity(
-                    id = modelId,
-                    displayName = originalName.substringBeforeLast('.'),
-                    fileName = safeName,
-                    format = "LITERTLM",
-                    sha256Expected = cleanExpected,
-                    sha256Actual = sha,
-                    sizeBytes = destFile.length(),
-                    minRamGb = 4,
-                    localFilePath = destFile.absolutePath,
-                    status = status,
-                    isSelected = shouldSelect,
-                    installedAtMillis = System.currentTimeMillis()
-                )
-                aiMemoryRepo.upsertLocalModel(entity)
-                if (shouldSelect) {
-                    aiMemoryRepo.selectLocalModelExclusive(modelId)
-                    preferencesRepo.updateSelectedLocalAiModelId(modelId)
+                promotedFile = destFile
+
+                val modelId = "imported_${uniqueName.substringBeforeLast('.')}"
+                stateMutex.withLock {
+                    currentCoroutineContext().ensureActive()
+                    if (shutdownRequested.get()) throw CancellationException("Local LLM manager shut down during model import.")
+                    val hasValidSelected = aiMemoryRepo.getLocalModelsSync().any {
+                        it.isSelected && it.localFilePath.isNotBlank() &&
+                            File(it.localFilePath).exists() &&
+                            it.localFilePath.lowercase().endsWith(".litertlm")
+                    }
+                    val shouldSelect = status == "VERIFIED" || !hasValidSelected
+                    val entity = LocalModelEntity(
+                        id = modelId,
+                        displayName = originalName.substringBeforeLast('.'),
+                        fileName = uniqueName,
+                        format = "LITERTLM",
+                        sha256Expected = cleanExpected,
+                        sha256Actual = sha,
+                        sizeBytes = destFile.length(),
+                        minRamGb = 4,
+                        localFilePath = destFile.absolutePath,
+                        status = status,
+                        isSelected = shouldSelect,
+                        installedAtMillis = System.currentTimeMillis()
+                    )
+                    aiMemoryRepo.upsertLocalModel(entity)
+                    modelRecordCommitted = true
+                    if (shouldSelect) {
+                        aiMemoryRepo.selectLocalModelExclusive(modelId)
+                        preferencesRepo.updateSelectedLocalAiModelId(modelId)
+                    }
+                    lastRuntimeFailureReason = null
+                    lastRuntimeFailureDetail = ""
+                    refreshStateFromDiskLocked()
+                    Result.success(entity)
                 }
-                lastRuntimeFailureReason = null
-                lastRuntimeFailureDetail = ""
-                refreshStateFromDiskLocked()
-                Result.success(entity)
+            } catch (cancelled: CancellationException) {
+                partFile.delete()
+                if (!modelRecordCommitted) promotedFile?.delete()
+                throw cancelled
+            } catch (t: Throwable) {
+                partFile.delete()
+                if (!modelRecordCommitted) promotedFile?.delete()
+                Result.failure(t)
             }
-        } catch (t: Throwable) {
-            partFile.delete()
-            Result.failure(t)
         }
     }
 
     suspend fun verifyInstalledModel(model: LocalModelEntity, expectedSha256: String = ""): Result<String> =
         withContext(Dispatchers.IO) {
+            if (shutdownRequested.get()) {
+                return@withContext Result.failure(IllegalStateException("Local LLM manager has been shut down."))
+            }
             val file = File(model.localFilePath)
             if (!file.exists()) {
                 return@withContext Result.failure(IllegalStateException("Model file is missing from disk."))
@@ -1509,10 +1699,12 @@ class LocalLlmManager(
     }
 
     suspend fun selectInstalledModel(model: LocalModelEntity) {
+        if (shutdownRequested.get()) return
         if (loadedModelPath != null && loadedModelPath != model.localFilePath) {
             unloadModelInternal("Switched model selection — unloaded previous model from RAM.")
         }
         stateMutex.withLock {
+            if (shutdownRequested.get()) return@withLock
             lastRuntimeFailureReason = null
             lastRuntimeFailureDetail = ""
             aiMemoryRepo.selectLocalModelExclusive(model.id)
@@ -1522,10 +1714,12 @@ class LocalLlmManager(
     }
 
     suspend fun deleteInstalledModel(model: LocalModelEntity) {
+        if (shutdownRequested.get()) return
         if (loadedModelPath == model.localFilePath) {
             unloadModelInternal("Deleted active model and released RAM.")
         }
         stateMutex.withLock {
+            if (shutdownRequested.get()) return@withLock
             lastRuntimeFailureReason = null
             lastRuntimeFailureDetail = ""
             runCatching { File(model.localFilePath).delete() }
@@ -1586,6 +1780,7 @@ class LocalLlmManager(
     companion object {
         const val STORAGE_SAFETY_MARGIN_BYTES = 64L * 1024L * 1024L
         private const val MAX_REDIRECTS = 10
+        private const val SHUTDOWN_RUNTIME_TIMEOUT_MS = 15_000L
         private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 
         /**
@@ -1695,6 +1890,31 @@ class LocalLlmManager(
                 )
             }
             return Result.success(clean)
+        }
+
+        /**
+         * Resolve filename collisions without ever replacing an existing installed model file.
+         * A short content hash keeps repeated imports deterministic; a numeric suffix handles
+         * the unlikely case where that candidate name is already occupied.
+         */
+        internal fun resolveUniqueImportFileName(
+            safeName: String,
+            sha256: String,
+            existingNames: Set<String>
+        ): String {
+            if (safeName !in existingNames) return safeName
+            val extensionIndex = safeName.lastIndexOf('.').takeIf { it > 0 } ?: safeName.length
+            val base = safeName.substring(0, extensionIndex)
+            val extension = safeName.substring(extensionIndex)
+            val hashSuffix = sha256.take(12).lowercase().ifBlank { "import" }
+            val stem = "$base-$hashSuffix"
+            var candidate = "$stem$extension"
+            var sequence = 2
+            while (candidate in existingNames) {
+                candidate = "$stem-$sequence$extension"
+                sequence++
+            }
+            return candidate
         }
 
         fun classifyChecksumStatus(expectedSha256: String, actualSha256: String): String {
