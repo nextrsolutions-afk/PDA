@@ -372,3 +372,11 @@ Append a new entry using this structure:
 - Latest PR #38 head: `4e62a64684f87521af003259c50a548d1bde5193`.
 - GitHub workflow lookup returned no `pull_request` or `push` run for this exact head; this follow-up is not CI-verified yet. Earlier successful run #52778416006 was for older head `54ee281845218ee1de9f79ec5504289cbe3c6005`, before later cancellation and namespace changes.
 - No physical Android device validation or live Google OAuth validation is claimed.
+
+## 2026-12-30 — ChatGPT 1 — DRIVE-001 — preserve original-deletion state
+
+- Found a metadata correctness bug in `releaseVerifiedLocalCacheCopy()`: the operation removes a verified cache copy, not the user's local original, but it unconditionally set `localOriginalDeleted = true`.
+- Changed the update to preserve `meta.localOriginalDeleted`; added a regression assertion that successful cache release leaves the flag false for a record whose original was not deleted.
+- Commits: `f44af7a3cecb9e12fdbce6329719f56d1f3723cb` (source) and `db92ead32fa2cfcb07cc5f2241577a1eced52797` (test).
+- Latest known PR #38 workflow run #52782894910 was still running when inspected (unit/Robolectric tests and debug APK build in progress). The later commits require their own exact-head CI evidence; none was returned at the time of this entry.
+- No device validation, OAuth live test, merge, or DONE claim.
