@@ -298,10 +298,10 @@ class GoogleDriveWorkspaceClient(
                 var previousFileMoved = false
                 try {
                     if (backupFile != null) {
-                        android.system.Os.rename(destFile.absolutePath, backupFile.absolutePath)
+                        check(destFile.renameTo(backupFile)) { "Unable to preserve the previous Drive cache file." }
                         previousFileMoved = true
                     }
-                    android.system.Os.rename(tempFile.absolutePath, destFile.absolutePath)
+                    check(tempFile.renameTo(destFile)) { "Unable to promote the downloaded Drive cache file." }
                     check(destFile.isFile && destFile.length() == downloadedBytes) {
                         "Downloaded Drive cache file failed post-write verification."
                     }
@@ -309,7 +309,7 @@ class GoogleDriveWorkspaceClient(
                 } catch (e: Exception) {
                     if (destFile.exists()) destFile.delete()
                     if (previousFileMoved && backupFile?.exists() == true) {
-                        runCatching { android.system.Os.rename(backupFile.absolutePath, destFile.absolutePath) }
+                        runCatching { check(backupFile.renameTo(destFile)) { "Unable to restore the previous Drive cache file." } }
                     }
                     throw e
                 }
