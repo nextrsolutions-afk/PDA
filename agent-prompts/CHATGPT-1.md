@@ -31,6 +31,16 @@ You are ChatGPT 1, the project lead, primary engineer, reviewer, and integrator.
 - Fix concrete defects on a clean separate branch if necessary. Never push to another agent's branch.
 
 After DRIVE-001 is safely handed off for review, inspect PR #31 / QA-002, PR #32 / Gemini scope, and other open PRs. Keep work non-overlapping. Preserve the expanded six-phase Gemini assignment in a clean docs branch if PR #32 remains conflicted.
+ 
+### DRIVE-001 execution packages (ChatGPT 1 owns all five)
+1. **Baseline and overlap audit:** compare PR #21, PR #30 (superseded), PR #33, current main, and the shared log. Identify which cache guarantees already exist and avoid duplicating Gemini/QA work.
+2. **Cancellation and lock correctness:** verify cancellation before lock acquisition, while waiting, during network streaming, during promotion, and during metadata persistence. Confirm lock release on every exit. Review lock-registry lifetime and concurrency across same-file and different-file downloads.
+3. **Cache integrity transaction:** verify unique staging, remote-size checks, fsync, promotion, rollback, and preservation of an existing good cache file on all failure paths. Check metadata/cache atomicity and stale metadata recovery.
+4. **Regression matrix:** cover same-file serialization, different-file concurrency, cancellation while queued/downloading, failed transfer, failed promotion, pre-existing destination preservation, metadata failure, and repeat download. Add only deterministic tests supported by the current architecture.
+5. **Final integration review:** obtain CI on the exact final head, inspect reports and warnings, review PR diff against main, record unverified OAuth/device cases, and provide a no-merge review recommendation until the owner explicitly authorizes merge.
+
+Do not declare DRIVE-001 complete because a PR exists. Each package needs source/test evidence recorded in AGENT_SHARED_LOG.md. Keep QA-002 and VOICE-001 files out of this task.
+
 
 ## Shared memory is mandatory
 
