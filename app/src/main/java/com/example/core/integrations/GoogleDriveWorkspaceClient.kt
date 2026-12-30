@@ -34,6 +34,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 
 @Serializable
 data class DriveWorkspaceFile(
@@ -107,6 +108,20 @@ class GoogleDriveWorkspaceClient(
                 }
             }
         }
+    }
+
+    /** Convert untrusted remote IDs into a stable, path-safe cache filename segment. */
+    private fun safeCacheFileId(fileId: String): String {
+        require(fileId.isNotBlank()) { "Drive file ID cannot be blank." }
+        val readable = fileId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            .trim('_')
+            .take(40)
+            .ifBlank { "drive" }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(fileId.toByteArray(Charsets.UTF_8))
+            .take(8)
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+        return "${readable}_${digest}"
     }
 
     /** Preserve coroutine cancellation while converting ordinary failures to Result. */
@@ -318,7 +333,8 @@ class GoogleDriveWorkspaceClient(
                     else -> ".txt"
                 }
             } else ""
-            val destFile = File(targetDir, "${safeAcct}_${file.id}_${safeName}${extSuffix}")
+            val safeFileId = safeCacheFileId(file.id)
+            val destFile = File(targetDir, "${safeAcct}_${safeFileId}_${safeName}${extSuffix}")
             val lockKey = "${targetDir.canonicalPath}/$safeAcct/${file.id}"
 
             withCachePromotionLock(lockKey) {
