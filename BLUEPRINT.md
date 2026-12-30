@@ -102,7 +102,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | Task | Owner | Current status | Branch / PR | Next action |
 |---|---|---|---|---|
 | DOC-001 — Three-agent blueprint and workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | Verify docs CI/review; do not merge without owner approval |
-| LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | IN_PROGRESS | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Inspect latest head and exact-SHA CI; finish remaining lifecycle gaps |
+| LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | IN_PROGRESS | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Added safe same-name import handling and collision regression test; validate current head CI |
 | SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | OPEN (queued) | Not started | Start after LLM-LOCAL-001 is handed to review |
 | QA-001 — Test/lint audit | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and creates unique branch |
 | DOC-002 — README feature verification | ChatGPT 2 | OPEN (queued) | Not started | Start after QA-001 is handed to review |
@@ -152,7 +152,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [x] Defined isolated branches, PR-based handoffs, no-merge-without-owner-approval, and evidence-based reporting.
 
 ### In progress
-- [ ] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening.
+- [ ] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening. Latest change prevents same-name SAF imports from overwriting installed model files; regression test added. Current head CI is still unverified.
 - [ ] ChatGPT 1: review and coordinate PR #23 documentation.
 - [ ] ChatGPT 2: QA-001.
 - [ ] Gemini: VOICE-001.
