@@ -48,6 +48,39 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
+/**
+ * Keep agent audit records useful without persisting credentials or message-like payloads.
+ * Tool execution still receives the original parameters; only durable audit copies are sanitized.
+ */
+internal fun sanitizeToolAuditText(value: String): String =
+    PrivacyRedactor.redact(value)
+        .replace(Regex("(?i)(Bearer\\s+)[^\\s,;]+"), "$1[REDACTED_SECRET]")
+        .replace(Regex("(?i)(api[_-]?key\\s*[:=]\\s*)[^\\s,;]+"), "$1[REDACTED_SECRET]")
+
+internal fun sanitizeToolAuditParameters(params: Map<String, String>): String {
+    val sanitized = JSONObject()
+    val secretKeys = setOf(
+        "apikey", "accesstoken", "refreshtoken", "token", "secret",
+        "password", "authorization", "cookie", "credential", "pin",
+        "otp", "recoverycode", "securitycode"
+    )
+    val contentKeys = setOf(
+        "body", "content", "message", "prompt", "text", "query",
+        "note", "notes", "email", "emailbody", "document", "documenttext",
+        "attachment", "attachmenttext"
+    )
+    params.forEach { (key, value) ->
+        val normalizedKey = key.lowercase().filter { it.isLetterOrDigit() }
+        val safeValue = when {
+            normalizedKey in secretKeys || secretKeys.any { normalizedKey.endsWith(it) } -> "[REDACTED_SECRET]"
+            normalizedKey in contentKeys || contentKeys.any { normalizedKey.endsWith(it) } -> "[REDACTED_CONTENT]"
+            else -> sanitizeToolAuditText(value)
+        }
+        sanitized.put(key, safeValue)
+    }
+    return sanitized.toString()
+}
+
 enum class ToolRiskLevel(val label: String) {
     LOW("Low Risk"),
     MEDIUM("Medium Risk"),
@@ -149,22 +182,22 @@ class AgentToolRegistry(
     }
 
     suspend fun recordPending(proposal: ToolProposal): Long {
-        val paramsJson = JSONObject(proposal.params).toString()
+        val paramsJson = sanitizeToolAuditParameters(proposal.params)
         return aiMemoryRepo.recordAuditEntry(
             toolName = proposal.tool,
-            plannedSummary = proposal.summary,
+            plannedSummary = sanitizeToolAuditText(proposal.summary),
             parametersJson = paramsJson,
             status = AgentActionStatus.PENDING_APPROVAL
         )
     }
 
     suspend fun cancelProposal(proposal: ToolProposal, auditId: Long?) {
-        val paramsJson = JSONObject(proposal.params).toString()
+        val paramsJson = sanitizeToolAuditParameters(proposal.params)
         if (auditId != null) {
             aiMemoryRepo.updateAuditStatus(
                 auditId = auditId,
                 toolName = proposal.tool,
-                plannedSummary = proposal.summary,
+                plannedSummary = sanitizeToolAuditText(proposal.summary),
                 parametersJson = paramsJson,
                 status = AgentActionStatus.CANCELLED,
                 resultSummary = "Cancelled by user"
@@ -172,7 +205,7 @@ class AgentToolRegistry(
         } else {
             aiMemoryRepo.recordAuditEntry(
                 toolName = proposal.tool,
-                plannedSummary = proposal.summary,
+                plannedSummary = sanitizeToolAuditText(proposal.summary),
                 parametersJson = paramsJson,
                 status = AgentActionStatus.CANCELLED,
                 resultSummary = "Cancelled by user"
@@ -211,13 +244,13 @@ class AgentToolRegistry(
         if (!aiMemoryRepo.isToolEnabled(proposal.tool)) {
             val disabledMsg = "Tool '${proposal.tool}' is disabled in Agent Tools Manager."
             val disabledRes = ToolExecutionResult(false, disabledMsg, verified = false)
-            persistAudit(auditId, proposal, JSONObject(proposal.params).toString(), disabledRes)
+            persistAudit(auditId, proposal, sanitizeToolAuditParameters(proposal.params), disabledRes)
             aiMemoryRepo.recordToolExecution(proposal.tool, "DISABLED", disabledMsg)
             return disabledRes
         }
 
         val permissionError = checkPrivacyPermission(proposal)
-        val paramsJson = JSONObject(proposal.params).toString()
+        val paramsJson = sanitizeToolAuditParameters(proposal.params)
         if (permissionError != null) {
             val blocked = ToolExecutionResult(false, permissionError, verified = false)
             persistAudit(auditId, proposal, paramsJson, blocked)
@@ -250,7 +283,7 @@ class AgentToolRegistry(
         aiMemoryRepo.recordToolExecution(
             toolName = proposal.tool,
             status = if (verifiedResult.success) "SUCCESS" else "FAILED",
-            error = if (verifiedResult.success) "" else verifiedResult.message
+            error = if (verifiedResult.success) "" else sanitizeToolAuditText(verifiedResult.message)
         )
         return verifiedResult
     }
@@ -318,7 +351,7 @@ class AgentToolRegistry(
                     aiMemoryRepo.logPrivacyAccess(
                         category = "EXTERNAL_SEARCH",
                         actor = "Agent tool: web_search",
-                        detail = "Blocked search '${proposal.params["query"].orEmpty()}'",
+                        detail = "Blocked web search request (query redacted)",
                         allowed = false
                     )
                     "External web search is blocked by Privacy Center or Offline Mode."
@@ -465,7 +498,7 @@ class AgentToolRegistry(
             aiMemoryRepo.updateAuditStatus(
                 auditId = auditId,
                 toolName = proposal.tool,
-                plannedSummary = proposal.summary,
+                plannedSummary = sanitizeToolAuditText(proposal.summary),
                 parametersJson = paramsJson,
                 status = finalStatus,
                 resultSummary = result.message
@@ -473,7 +506,7 @@ class AgentToolRegistry(
         } else {
             aiMemoryRepo.recordAuditEntry(
                 toolName = proposal.tool,
-                plannedSummary = proposal.summary,
+                plannedSummary = sanitizeToolAuditText(proposal.summary),
                 parametersJson = paramsJson,
                 status = finalStatus,
                 resultSummary = result.message
