@@ -23,10 +23,10 @@ You are ChatGPT 1, the project lead, primary engineer, reviewer, and integrator.
 **DRIVE-001 — Google Drive cache integrity and PR #21 review.** Resume the current follow-up PR #33 first:
 - PR: https://github.com/nextrsolutions-afk/PDA/pull/33
 - Branch: `fix/drive-cache-suspend-lock`
-- Latest inspected head: `7009e26107bf82145599dc79ee1d244211be7018`
+- Latest inspected head: `a93e4caeb48852db1def0dbc5353f869f1300b53`
 - PR #30 is closed/superseded; do not reopen or merge it.
 - PR #33 now includes reference-counted per-file Mutex entries that are removed after owners/waiters exit, unique staging files, remote-size verification, fsync, backup/rollback across metadata persistence, path-safe hashed remote IDs, cancellation-preserving stream/cache wrappers, and HTTP retry failure propagation. Regression tests cover same-file serialization, different-file parallelism and lock cleanup, failed refresh preserving the old cache/metadata, and path traversal.
-- Exact-head CI run `52773116548` is running for head `7009e26107bf82145599dc79ee1d244211be7018`; Debug APK and Unit/Robolectric/Lint jobs were initializing at last inspection. Recheck the exact SHA, source, tests, combined status, and workflow runs. Do not claim validation that has not occurred.
+- Exact-head CI run `52773659252` is running for head `a93e4caeb48852db1def0dbc5353f869f1300b53`; Debug APK build and Unit/Robolectric test steps were in progress, with lint pending at last inspection. Recheck the exact SHA, source, tests, combined status, and workflow runs. Do not claim validation that has not occurred.
 - Review cancellation behavior, lock cleanup, concurrent different-file behavior, metadata consistency, cache-file preservation, test determinism, and whether the helper catches only ordinary exceptions while rethrowing cancellation.
 - Fix concrete defects on a clean separate branch if necessary. Never push to another agent's branch.
 
