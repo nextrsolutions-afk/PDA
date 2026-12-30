@@ -23,6 +23,19 @@ Audit and improve:
 - Voice-specific tests, diagnostics, and documentation.
 - Google AI Studio voice/provider integration only where required by the voice flow.
 
+## Work-depth and time allocation
+
+This is a substantial reliability task, not a quick checklist. Take the time needed for a complete source audit and evidence-backed implementation; do not rush to open a PR just to show activity. Work through the following phases in order and record findings as you go:
+
+1. **Inventory and architecture map:** trace every voice entry point, service, receiver, permission gate, audio component, wake detector, provider adapter, and related test. Record the call/lifecycle paths and ownership boundaries.
+2. **Runtime reality check:** identify the exact wake-word model, licensing/source, asset size, runtime dependency, initialization path, and inference path. Prove whether it can actually run offline on Android. Clearly separate implemented, placeholder, and unavailable behavior.
+3. **Failure and lifecycle audit:** inspect permission denial/revocation, audio focus loss, concurrent recognizer/TTS requests, cancellation, duplicate events, process death, service restart, screen-off, battery/background restrictions, and reboot. Prioritize reproducible defects with user-visible consequences.
+4. **Implementation:** fix verified issues in small, isolated changes. Preserve user consent, foreground-service requirements, privacy/lockdown gates, and battery-conscious behavior. Avoid adding heavyweight dependencies or pretending unsupported platform behavior is guaranteed.
+5. **Regression coverage:** add deterministic tests for state transitions, cleanup, duplicate suppression, permission/audio-focus failures, and restart behavior where the existing test environment can prove them. Explain any scenario that requires a physical device.
+6. **Documentation and final verification:** document actual behavior, setup requirements, limitations, and exact test results. Run focused tests first, then the broadest practical relevant CI checks. Re-fetch and verify the final head SHA before handoff.
+
+Do not use a fixed short time limit. Prefer a complete, maintainable result over a fast but shallow PR. If the full task is too large, submit a staged handoff that clearly separates completed fixes, tested evidence, and remaining phases; do not silently omit phases.
+
 ## Required procedure
 
 1. Inspect latest default branch SHA, open PRs, current voice implementation, tests, and task board.
