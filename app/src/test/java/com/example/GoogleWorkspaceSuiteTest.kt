@@ -434,6 +434,7 @@ class GoogleWorkspaceSuiteTest {
         val largeBytes = ByteArray(600 * 1024) { idx -> (idx % 199).toByte() }
         val uploadedChunkRanges = mutableListOf<String>()
         var remoteFileExists = true
+        var failBinaryDownload = false
 
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port
@@ -458,7 +459,11 @@ class GoogleWorkspaceSuiteTest {
                         ex.responseBody.use { it.write(resp) }
                     }
                     method == "GET" && path.endsWith("/bin-1") -> {
-                        if (ex.requestURI.query.orEmpty().contains("alt=media")) {
+                        if (ex.requestURI.query.orEmpty().contains("alt=media") && failBinaryDownload) {
+                            val err = """{"error":"temporary_failure"}""".toByteArray()
+                            ex.sendResponseHeaders(503, err.size.toLong())
+                            ex.responseBody.use { it.write(err) }
+                        } else if (ex.requestURI.query.orEmpty().contains("alt=media")) {
                             ex.sendResponseHeaders(200, largeBytes.size.toLong())
                             ex.responseBody.use { it.write(largeBytes) }
                         } else if (!remoteFileExists) {
@@ -552,6 +557,13 @@ class GoogleWorkspaceSuiteTest {
             // Replacing an existing cache entry must not expose a partially written file.
             val previousCache = File(cacheDir, "sub_alice_${resFile.id}_${resFile.name}")
             previousCache.writeText("stale cached content")
+            failBinaryDownload = true
+            val failedDownload = driveClient.downloadFileToLocalCache(
+                "sub_alice", resFile, targetDir = cacheDir, driveBaseUrl = driveBase
+            )
+            assertTrue(failedDownload.isFailure)
+            assertEquals("stale cached content", previousCache.readText())
+            failBinaryDownload = false
             val cached = driveClient.downloadFileToLocalCache("sub_alice", resFile, targetDir = cacheDir, driveBaseUrl = driveBase).getOrThrow()
             assertTrue(cached.exists())
             assertEquals(previousCache.absolutePath, cached.absolutePath)
