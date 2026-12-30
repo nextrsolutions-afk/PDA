@@ -1080,7 +1080,8 @@ class AiRouter(
         val match = RETRY_AFTER_REGEX.find(error.message.orEmpty())
         val seconds = match?.groupValues?.getOrNull(1)?.toLongOrNull()
         return if (seconds != null && seconds > 0L) {
-            (seconds * 1000L).coerceIn(RETRY_BACKOFF_MS, MAX_RETRY_BACKOFF_MS)
+            val boundedSeconds = seconds.coerceAtMost(MAX_RETRY_BACKOFF_MS / 1000L)
+            (boundedSeconds * 1000L).coerceIn(RETRY_BACKOFF_MS, MAX_RETRY_BACKOFF_MS)
         } else {
             RETRY_BACKOFF_MS
         }
