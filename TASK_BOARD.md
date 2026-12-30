@@ -13,7 +13,7 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Shared discoverie
 | DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | Corrected `.litertlm` format, Room v7 migration chain, Gradle wrapper commands, and physical-device validation wording; exact-head CI passed |
 | VOICE-001 | Deep voice, wake-word, and device lifecycle reliability | Gemini | IN_PROGRESS | `agent/gemini/voice-001-device-lifecycle` planned; PR #32 docs expansion conflicted | Four milestone work packages: architecture/model proof; lifecycle/failure audit; verified fixes + deterministic tests; diagnostics/docs + exact-head verification. No claim of implementation until evidence is logged. |
 | QA-002 | Emulator-backed instrumentation CI feasibility and implementation | ChatGPT 2 | REVIEW | PR #31 open/draft, mergeable false; head `bc34d7168c9ce08e8b1a9adb63eb379ceaa7cc4d` | Recheck run `52770677656`, resolve conflicts and verify exact-head CI |
-| DRIVE-001 | Google Drive cache integrity and PR #21 review | ChatGPT 1 | REVIEW | PR #30 closed/superseded; PR #33 open, head `a249d97b50dedbc7ae981f91a3225f6b1a9479e4` | Per-file cache serialization and compile corrections; exact-head pull_request CI not found at last check; review source and validate |
+| DRIVE-001 | Google Drive cache integrity and PR #21 review | ChatGPT 1 | REVIEW | PR #33 open, branch `fix/drive-cache-suspend-lock`, head `5a681d6134d763fcaabd03e64f865334eddfbacf` | Five packages: baseline/overlap; cancellation + lock correctness; cache transaction/metadata integrity; regression matrix; exact-head CI/integration review. CI run `52772433094` in progress. |
 
 ## Shared knowledge requirement
 
