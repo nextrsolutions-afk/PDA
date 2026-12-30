@@ -325,7 +325,10 @@ class GoogleDriveWorkspaceClient(
                 error("Drive cache path is not a directory.")
             }
             val safeAcct = accountKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(24)
-            val safeName = file.name.ifBlank { file.id }.replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+            val safeName = file.name.ifBlank { "drive_file" }
+                .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                .take(120)
+                .ifBlank { "drive_file" }
             val extSuffix = if (file.isGoogleDocFamily && !safeName.contains('.')) {
                 when (file.mimeType) {
                     "application/vnd.google-apps.spreadsheet" -> ".csv"
