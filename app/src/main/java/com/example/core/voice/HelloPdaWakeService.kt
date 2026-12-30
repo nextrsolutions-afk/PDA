@@ -13,13 +13,10 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -40,8 +37,36 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
+data class WakeServiceState(
+    val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
+    val pauseReason: String? = null,
+    val statusText: String = "Inactive",
+    val detectorState: WakeWordDetectorState = WakeWordDetectorState.Uninitialized,
+    val screenInteractive: Boolean = true,
+    val notificationPermissionGranted: Boolean = true,
+    val activeEngineName: String = ""
+)
+
+sealed class HelloPdaEvent {
+    data class WakeDetected(val event: WakeWordDetectionEvent) : HelloPdaEvent()
+    data class ServiceStateChanged(val state: WakeServiceState) : HelloPdaEvent()
+    data class PauseStateChanged(val paused: Boolean, val reason: String?) : HelloPdaEvent()
+}
+
+/**
+ * Shared wake-word event bus coordinating [HelloPdaWakeService], [VoiceController],
+ * [MainActivity], and existing ViewModels with typed immutable state and deduplication.
+ */
 object HelloPdaBus {
+    private val detectorDeduplicator = WakeEventDeduplicator(windowMs = 2_500L)
+    private val intentDeduplicator = WakeEventDeduplicator(windowMs = 30_000L)
+
+    private val _serviceState = MutableStateFlow(WakeServiceState())
+    val serviceState: StateFlow<WakeServiceState> = _serviceState.asStateFlow()
+
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
@@ -54,42 +79,109 @@ object HelloPdaBus {
     private val _wakeCommands = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val wakeCommands: SharedFlow<String> = _wakeCommands.asSharedFlow()
 
+    private val _events = MutableSharedFlow<HelloPdaEvent>(extraBufferCapacity = 16)
+    val events: SharedFlow<HelloPdaEvent> = _events.asSharedFlow()
+
     private val _pausedForInAppVoice = MutableStateFlow(false)
     val pausedForInAppVoice: StateFlow<Boolean> = _pausedForInAppVoice.asStateFlow()
 
     internal fun updateRunning(running: Boolean, status: String) {
         _isRunning.value = running
         _statusText.value = status
+        val updated = _serviceState.value.copy(
+            isRunning = running,
+            isPaused = if (!running) false else _serviceState.value.isPaused,
+            pauseReason = if (!running) null else _serviceState.value.pauseReason,
+            statusText = status
+        )
+        _serviceState.value = updated
+        _events.tryEmit(HelloPdaEvent.ServiceStateChanged(updated))
     }
 
-    internal fun emitWakeCommand(transcript: String) {
-        _lastHeardPhrase.value = transcript
-        _wakeCommands.tryEmit(transcript)
+    internal fun updateServiceState(transform: (WakeServiceState) -> WakeServiceState) {
+        val updated = transform(_serviceState.value)
+        _serviceState.value = updated
+        _isRunning.value = updated.isRunning
+        _statusText.value = updated.statusText
+        _events.tryEmit(HelloPdaEvent.ServiceStateChanged(updated))
+    }
+
+    /**
+     * Emits a typed [WakeWordDetectionEvent] after deduplicating by event ID and
+     * sliding content window. Returns true if emitted, false if suppressed as duplicate.
+     */
+    internal fun emitWakeDetection(event: WakeWordDetectionEvent): Boolean {
+        if (!detectorDeduplicator.shouldAccept(event)) return false
+        val command = event.dispatchCommand
+        _lastHeardPhrase.value = if (event.trailingCommand.isNotBlank()) {
+            "${event.phrase.phraseText} ${event.trailingCommand.trim()}"
+        } else {
+            event.phrase.phraseText
+        }
+        _events.tryEmit(HelloPdaEvent.WakeDetected(event))
+        _wakeCommands.tryEmit(command)
+        return true
+    }
+
+    internal fun emitWakeCommand(transcript: String): Boolean {
+        val clean = transcript.trim()
+        if (!detectorDeduplicator.shouldAcceptCommand(clean)) return false
+        _lastHeardPhrase.value = clean
+        _wakeCommands.tryEmit(clean)
+        return true
     }
 
     internal fun updateHeard(text: String) {
         _lastHeardPhrase.value = text
     }
 
-    fun setPausedForInAppVoice(paused: Boolean) {
+    /**
+     * Tracks Activity intent wake event IDs so configuration changes or relaunched intents
+     * never dispatch the same wake event twice.
+     */
+    fun markWakeEventHandled(eventId: String?): Boolean {
+        val clean = eventId?.trim().orEmpty()
+        if (clean.isEmpty()) return true
+        return intentDeduplicator.markEventIdIfNew(clean)
+    }
+
+    @JvmOverloads
+    fun setPausedForInAppVoice(paused: Boolean, reason: String? = null) {
+        val changed = _pausedForInAppVoice.value != paused
         _pausedForInAppVoice.value = paused
+        if (changed) {
+            _events.tryEmit(HelloPdaEvent.PauseStateChanged(paused, if (paused) reason ?: "In-app voice active" else null))
+        }
+    }
+
+    internal fun resetDeduplicatorsForTesting() {
+        detectorDeduplicator.clear()
+        intentDeduplicator.clear()
     }
 }
 
 /**
- * Explicit opt-in Foreground Service (microphone type) that listens for "Hello PDA"
+ * Explicit opt-in Foreground Service (microphone type) that hosts a local [WakeWordDetector]
  * while displaying a persistent notification with a one-tap Stop action.
- * Pauses recognition automatically while the screen is off or in-app voice is active.
+ *
+ * IMPORTANT: This service intentionally does NOT run Android's SpeechRecognizer in an endless
+ * loop. When no local acoustic wake-word engine/model is bundled (see
+ * [UnconfiguredLocalWakeWordDetector]), the service reports `Unavailable` honestly and stops
+ * cleanly rather than wasting battery or misrepresenting wake-word capability.
  */
 class HelloPdaWakeService : Service() {
 
-    private var speechRecognizer: SpeechRecognizer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var prefsRepo: UserPreferencesRepository? = null
-    private var prefsLoadJob: Job? = null
+    private var detector: WakeWordDetector? = null
+    private var audioFocusManager: VoiceAudioFocusManager? = null
+
+    private var startJob: Job? = null
+    private var detectorStateJob: Job? = null
+    private var detectorEventsJob: Job? = null
     private var pauseObserverJob: Job? = null
-    private var pendingCycleRunnable: Runnable? = null
+    private var pendingRetryRunnable: Runnable? = null
 
     @Volatile
     private var shouldKeepListening = false
@@ -98,16 +190,15 @@ class HelloPdaWakeService : Service() {
     private var isScreenInteractive = true
 
     @Volatile
-    private var preferredLocaleTag: String = "en-US"
+    private var pausedForAudioInterruption = false
 
     @Volatile
-    private var preferOfflineSpeech: Boolean = false
+    private var preferredLocaleTag: String = "en-US"
 
     private var screenReceiverRegistered = false
     private var foregroundStarted = false
-    private var cycleGeneration = 0L
+    private var instanceClaimed = false
     private var consecutiveErrors = 0
-    private var fallbackTriedForLocale = false
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -115,15 +206,13 @@ class HelloPdaWakeService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
                     if (shouldKeepListening) {
-                        pauseRecognition("Paused while screen is off")
+                        pauseDetector("Paused while screen is off")
                     }
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     isScreenInteractive = true
-                    if (shouldKeepListening && !HelloPdaBus.pausedForInAppVoice.value) {
-                        consecutiveErrors = 0
-                        updateActiveStatusAndNotification(activeListeningMessage())
-                        scheduleNextCycle(300L)
+                    if (shouldKeepListening) {
+                        resumeDetectorIfEligible()
                     }
                 }
             }
@@ -137,6 +226,9 @@ class HelloPdaWakeService : Service() {
         ensureChannel()
         prefsRepo = UserPreferencesRepository(applicationContext)
         isScreenInteractive = readScreenInteractive(this)
+        audioFocusManager = VoiceAudioFocusManager(this) { event ->
+            mainHandler.post { handleAudioInterruption(event) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -146,20 +238,24 @@ class HelloPdaWakeService : Service() {
         }
 
         if (!hasAudioPermission(this)) {
-            HelloPdaBus.updateRunning(false, "Microphone permission required")
             stopWakeService(statusMessage = "Microphone permission required")
             return START_NOT_STICKY
         }
 
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            HelloPdaBus.updateRunning(false, "SpeechRecognizer unavailable on this device")
-            stopWakeService(statusMessage = "SpeechRecognizer unavailable on this device")
-            return START_NOT_STICKY
+        // Prevent duplicate competing service instances from launching concurrently.
+        if (!instanceClaimed) {
+            if (!activeInstanceRunning.compareAndSet(false, true)) {
+                HelloPdaBus.updateServiceState {
+                    it.copy(statusText = "Wake service is already active")
+                }
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            instanceClaimed = true
         }
 
         if (!promoteToForegroundSafely()) {
-            HelloPdaBus.updateRunning(false, "Could not start microphone foreground service in current app state")
-            stopSelf()
+            stopWakeService(statusMessage = "Could not start microphone foreground service in current app state")
             return START_NOT_STICKY
         }
 
@@ -167,30 +263,289 @@ class HelloPdaWakeService : Service() {
         observeInAppVoicePauseIfNeeded()
 
         shouldKeepListening = true
+        pausedForAudioInterruption = false
         consecutiveErrors = 0
-        fallbackTriedForLocale = false
-        cancelPendingCycle()
-        prefsLoadJob?.cancel()
+        cancelPendingRetry()
+        startJob?.cancel()
 
-        prefsLoadJob = serviceScope.launch {
+        startJob = serviceScope.launch {
             val prefs = runCatching {
                 prefsRepo?.preferencesFlow?.first()
             }.getOrNull()
             preferredLocaleTag = prefs?.language?.localeTag ?: "en-US"
-            preferOfflineSpeech = prefs?.offlineModeEnabled == true
+
+            val engine = ensureDetectorCreated()
+            val config = WakeWordDetectorConfig(localeTag = preferredLocaleTag)
+            val initResult = engine.initialize(config)
+
             mainHandler.post {
                 if (!shouldKeepListening) return@post
+                if (initResult.isFailure) {
+                    val engineState = engine.state.value
+                    val reason = when (engineState) {
+                        is WakeWordDetectorState.Unavailable -> engineState.reason
+                        is WakeWordDetectorState.Error -> engineState.message
+                        else -> initResult.exceptionOrNull()?.message ?: "Wake-word engine failed to initialize"
+                    }
+                    HelloPdaBus.updateServiceState {
+                        it.copy(
+                            isRunning = false,
+                            isPaused = false,
+                            pauseReason = null,
+                            statusText = reason,
+                            detectorState = engineState,
+                            screenInteractive = isScreenInteractive,
+                            notificationPermissionGranted = hasNotificationPermission(this@HelloPdaWakeService),
+                            activeEngineName = engine.engineName
+                        )
+                    }
+                    stopWakeService(statusMessage = reason, preserveDetectorState = true)
+                    return@post
+                }
+
+                if (!hasAudioPermission(this@HelloPdaWakeService)) {
+                    stopWakeService(statusMessage = "Microphone permission revoked; stopped.")
+                    return@post
+                }
                 if (!isScreenInteractive) {
-                    pauseRecognition("Paused while screen is off")
+                    pauseDetector("Paused while screen is off")
                 } else if (HelloPdaBus.pausedForInAppVoice.value) {
-                    pauseRecognition("Paused for in-app voice input")
+                    pauseDetector("Paused for in-app voice input")
                 } else {
-                    updateActiveStatusAndNotification(activeListeningMessage())
-                    startRecognitionCycle()
+                    startDetectorSafely(engine)
                 }
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun ensureDetectorCreated(): WakeWordDetector {
+        detector?.let { return it }
+        val created = WakeWordDetectorProvider.create()
+        detector = created
+        observeDetector(created)
+        return created
+    }
+
+    private fun observeDetector(engine: WakeWordDetector) {
+        detectorStateJob?.cancel()
+        detectorEventsJob?.cancel()
+
+        detectorStateJob = serviceScope.launch {
+            engine.state.collect { state ->
+                mainHandler.post {
+                    handleDetectorStateChanged(engine, state)
+                }
+            }
+        }
+
+        detectorEventsJob = serviceScope.launch {
+            engine.detections.collect { event ->
+                mainHandler.post {
+                    if (!shouldKeepListening || !isScreenInteractive || HelloPdaBus.pausedForInAppVoice.value) {
+                        return@post
+                    }
+                    if (!hasAudioPermission(this@HelloPdaWakeService)) {
+                        stopWakeService("Microphone permission revoked; stopped.")
+                        return@post
+                    }
+                    handleWakeDetection(event)
+                }
+            }
+        }
+    }
+
+    private fun handleDetectorStateChanged(engine: WakeWordDetector, state: WakeWordDetectorState) {
+        when (state) {
+            is WakeWordDetectorState.Listening -> {
+                consecutiveErrors = 0
+                val status = activeListeningMessage(engine.engineName)
+                updateServiceStateAndNotification(
+                    isPaused = false,
+                    pauseReason = null,
+                    status = status,
+                    detectorState = state,
+                    engineName = engine.engineName
+                )
+            }
+            is WakeWordDetectorState.Paused -> {
+                updateServiceStateAndNotification(
+                    isPaused = true,
+                    pauseReason = state.reason,
+                    status = state.reason,
+                    detectorState = state,
+                    engineName = engine.engineName
+                )
+            }
+            is WakeWordDetectorState.Unavailable -> {
+                if (shouldKeepListening) {
+                    stopWakeService(statusMessage = state.reason, preserveDetectorState = true)
+                }
+            }
+            is WakeWordDetectorState.Error -> {
+                if (!shouldKeepListening) return
+                if (state.recoverable) {
+                    consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(6)
+                    val delayMs = nextBackoffMillis(consecutiveErrors, minDelayMs = 1_000L)
+                    updateServiceStateAndNotification(
+                        isPaused = true,
+                        pauseReason = "Retrying after error",
+                        status = "${state.message} (retrying in ${delayMs / 1000L}s)",
+                        detectorState = state,
+                        engineName = engine.engineName
+                    )
+                    scheduleRetry(delayMs)
+                } else {
+                    stopWakeService(statusMessage = state.message, preserveDetectorState = true)
+                }
+            }
+            is WakeWordDetectorState.Uninitialized,
+            is WakeWordDetectorState.Initializing,
+            is WakeWordDetectorState.Stopped -> {
+                HelloPdaBus.updateServiceState {
+                    it.copy(detectorState = state, activeEngineName = engine.engineName)
+                }
+            }
+        }
+    }
+
+    private fun handleWakeDetection(event: WakeWordDetectionEvent) {
+        if (!HelloPdaBus.emitWakeDetection(event)) return
+        val launch = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_WAKE_COMMAND, event.dispatchCommand)
+            putExtra(EXTRA_WAKE_EVENT_ID, event.eventId)
+        }
+        runCatching { startActivity(launch) }
+    }
+
+    private fun handleAudioInterruption(event: AudioInterruptionEvent) {
+        if (!shouldKeepListening) return
+        when (event) {
+            AudioInterruptionEvent.FocusLostPermanent,
+            AudioInterruptionEvent.FocusLostTransient -> {
+                pausedForAudioInterruption = true
+                pauseDetector("Paused due to audio interruption")
+            }
+            AudioInterruptionEvent.FocusGained -> {
+                if (pausedForAudioInterruption) {
+                    pausedForAudioInterruption = false
+                    resumeDetectorIfEligible()
+                }
+            }
+            AudioInterruptionEvent.AudioBecomingNoisy -> {
+                updateServiceStateAndNotification(
+                    isPaused = HelloPdaBus.serviceState.value.isPaused,
+                    pauseReason = HelloPdaBus.serviceState.value.pauseReason,
+                    status = "Audio output disconnected; listening route updated",
+                    detectorState = detector?.state?.value ?: WakeWordDetectorState.Uninitialized,
+                    engineName = detector?.engineName.orEmpty()
+                )
+            }
+            is AudioInterruptionEvent.BluetoothRouteChanged,
+            is AudioInterruptionEvent.HeadsetRouteChanged,
+            AudioInterruptionEvent.FocusLostCanDuck -> Unit
+        }
+    }
+
+    private fun startDetectorSafely(engine: WakeWordDetector) {
+        val result = engine.start()
+        if (result.isFailure) {
+            val state = engine.state.value
+            val msg = result.exceptionOrNull()?.message ?: "Failed to start wake-word detector"
+            if (state is WakeWordDetectorState.Error && state.recoverable) {
+                consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(6)
+                val delayMs = nextBackoffMillis(consecutiveErrors, minDelayMs = 1_000L)
+                updateServiceStateAndNotification(
+                    isPaused = true,
+                    pauseReason = "Retrying after error",
+                    status = "$msg (retrying in ${delayMs / 1000L}s)",
+                    detectorState = state,
+                    engineName = engine.engineName
+                )
+                scheduleRetry(delayMs)
+            } else {
+                stopWakeService(statusMessage = msg, preserveDetectorState = true)
+            }
+        } else {
+            consecutiveErrors = 0
+            updateServiceStateAndNotification(
+                isPaused = false,
+                pauseReason = null,
+                status = activeListeningMessage(engine.engineName),
+                detectorState = engine.state.value,
+                engineName = engine.engineName
+            )
+        }
+    }
+
+    private fun pauseDetector(reason: String) {
+        cancelPendingRetry()
+        detector?.pause(reason)
+        updateServiceStateAndNotification(
+            isPaused = true,
+            pauseReason = reason,
+            status = reason,
+            detectorState = detector?.state?.value ?: WakeWordDetectorState.Paused(reason),
+            engineName = detector?.engineName.orEmpty()
+        )
+    }
+
+    private fun resumeDetectorIfEligible() {
+        if (!shouldKeepListening) return
+        if (!hasAudioPermission(this)) {
+            stopWakeService("Microphone permission revoked; stopped.")
+            return
+        }
+        if (!isScreenInteractive) {
+            pauseDetector("Paused while screen is off")
+            return
+        }
+        if (HelloPdaBus.pausedForInAppVoice.value) {
+            pauseDetector("Paused for in-app voice input")
+            return
+        }
+        if (pausedForAudioInterruption) {
+            pauseDetector("Paused due to audio interruption")
+            return
+        }
+        val engine = detector ?: return
+        val res = engine.resume()
+        if (res.isFailure) {
+            val state = engine.state.value
+            val msg = res.exceptionOrNull()?.message ?: "Failed to resume wake-word detector"
+            if (state is WakeWordDetectorState.Error && state.recoverable) {
+                consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(6)
+                scheduleRetry(nextBackoffMillis(consecutiveErrors, minDelayMs = 1_000L))
+            } else {
+                stopWakeService(statusMessage = msg, preserveDetectorState = true)
+            }
+        } else {
+            consecutiveErrors = 0
+            updateServiceStateAndNotification(
+                isPaused = false,
+                pauseReason = null,
+                status = activeListeningMessage(engine.engineName),
+                detectorState = engine.state.value,
+                engineName = engine.engineName
+            )
+        }
+    }
+
+    private fun scheduleRetry(delayMs: Long) {
+        cancelPendingRetry()
+        if (!shouldKeepListening || !isScreenInteractive || HelloPdaBus.pausedForInAppVoice.value) return
+        val runnable = Runnable {
+            pendingRetryRunnable = null
+            resumeDetectorIfEligible()
+        }
+        pendingRetryRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs.coerceAtLeast(250L))
+    }
+
+    private fun cancelPendingRetry() {
+        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRetryRunnable = null
     }
 
     private fun promoteToForegroundSafely(): Boolean {
@@ -200,7 +555,12 @@ class HelloPdaWakeService : Service() {
             0
         }
         return try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(activeListeningMessage()), fgsType)
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification("Starting local wake-word listener..."),
+                fgsType
+            )
             foregroundStarted = true
             true
         } catch (_: SecurityException) {
@@ -241,26 +601,22 @@ class HelloPdaWakeService : Service() {
     private fun observeInAppVoicePauseIfNeeded() {
         if (pauseObserverJob?.isActive == true) return
         pauseObserverJob = serviceScope.launch {
-            HelloPdaBus.pausedForInAppVoice
-                .collect { paused ->
-                    mainHandler.post {
-                        if (!shouldKeepListening) return@post
-                        if (paused) {
-                            pauseRecognition("Paused for in-app voice input")
-                        } else if (!isScreenInteractive) {
-                            pauseRecognition("Paused while screen is off")
-                        } else {
-                            consecutiveErrors = 0
-                            updateActiveStatusAndNotification(activeListeningMessage())
-                            scheduleNextCycle(300L)
-                        }
+            HelloPdaBus.pausedForInAppVoice.collect { paused ->
+                mainHandler.post {
+                    if (!shouldKeepListening) return@post
+                    if (paused) {
+                        pauseDetector("Paused for in-app voice input")
+                    } else {
+                        resumeDetectorIfEligible()
                     }
                 }
+            }
         }
     }
 
-    private fun activeListeningMessage(): String {
-        val base = "Listening for \"Hey PDA\" / \"Hello PDA\" ($preferredLocaleTag)"
+    private fun activeListeningMessage(engineName: String): String {
+        val label = if (engineName.isNotBlank()) "[$engineName]" else ""
+        val base = "Listening locally for wake phrase ($preferredLocaleTag) $label".trim()
         return if (hasNotificationPermission(this)) {
             base
         } else {
@@ -268,8 +624,26 @@ class HelloPdaWakeService : Service() {
         }
     }
 
-    private fun updateActiveStatusAndNotification(status: String) {
-        HelloPdaBus.updateRunning(shouldKeepListening, status)
+    private fun updateServiceStateAndNotification(
+        isPaused: Boolean,
+        pauseReason: String?,
+        status: String,
+        detectorState: WakeWordDetectorState,
+        engineName: String
+    ) {
+        val notifGranted = hasNotificationPermission(this)
+        HelloPdaBus.updateServiceState {
+            it.copy(
+                isRunning = shouldKeepListening,
+                isPaused = isPaused,
+                pauseReason = pauseReason,
+                statusText = status,
+                detectorState = detectorState,
+                screenInteractive = isScreenInteractive,
+                notificationPermissionGranted = notifGranted,
+                activeEngineName = engineName
+            )
+        }
         if (!foregroundStarted) return
         runCatching {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -277,186 +651,48 @@ class HelloPdaWakeService : Service() {
         }
     }
 
-    private fun pauseRecognition(reason: String) {
-        cycleGeneration++
-        cancelPendingCycle()
-        destroyRecognizerNow()
-        updateActiveStatusAndNotification(reason)
+    private fun releaseDetector() {
+        detectorStateJob?.cancel()
+        detectorStateJob = null
+        detectorEventsJob?.cancel()
+        detectorEventsJob = null
+        val current = detector
+        detector = null
+        runCatching { current?.stop() }
+        runCatching { current?.release() }
     }
 
-    private fun startRecognitionCycle() {
-        if (!shouldKeepListening) return
-        cancelPendingCycle()
-
-        if (!hasAudioPermission(this)) {
-            stopWakeService(statusMessage = "Microphone permission revoked; stopped.")
-            return
-        }
-        if (!isScreenInteractive) {
-            pauseRecognition("Paused while screen is off")
-            return
-        }
-        if (HelloPdaBus.pausedForInAppVoice.value) {
-            pauseRecognition("Paused for in-app voice input")
-            return
-        }
-
-        val myGeneration = ++cycleGeneration
-        destroyRecognizerNow()
-
-        runCatching {
-            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            speechRecognizer = recognizer
-            recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    if (myGeneration != cycleGeneration || !shouldKeepListening) return
-                    val partial = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        .orEmpty()
-                    if (partial.isNotBlank()) HelloPdaBus.updateHeard(partial)
-                }
-
-                override fun onResults(results: Bundle?) {
-                    if (myGeneration != cycleGeneration || !shouldKeepListening) return
-                    consecutiveErrors = 0
-                    val spoken = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        .orEmpty()
-                    destroyRecognizerNow()
-                    handleSpokenPhrase(spoken)
-                    scheduleNextCycle(350L)
-                }
-
-                override fun onError(error: Int) {
-                    if (myGeneration != cycleGeneration || !shouldKeepListening) return
-                    destroyRecognizerNow()
-
-                    when (error) {
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                            stopWakeService(statusMessage = "Microphone permission revoked; stopped.")
-                        }
-                        SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                            // Quiet environment is normal; do not escalate error backoff.
-                            scheduleNextCycle(500L)
-                        }
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
-                            if (!fallbackTriedForLocale && !preferredLocaleTag.equals("en-US", ignoreCase = true)) {
-                                fallbackTriedForLocale = true
-                                val previous = preferredLocaleTag
-                                preferredLocaleTag = "en-US"
-                                updateActiveStatusAndNotification("Offline pack missing for $previous; using en-US")
-                                scheduleNextCycle(800L)
-                            } else {
-                                consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(6)
-                                updateActiveStatusAndNotification("Speech language pack unavailable ($preferredLocaleTag)")
-                                scheduleNextCycle(nextBackoffMillis(consecutiveErrors, minDelayMs = 10_000L))
-                            }
-                        }
-                        SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                            consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(6)
-                            updateActiveStatusAndNotification(
-                                "OS speech service needs network unless offline pack is downloaded"
-                            )
-                            scheduleNextCycle(nextBackoffMillis(consecutiveErrors, minDelayMs = 3_000L))
-                        }
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                            consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(6)
-                            scheduleNextCycle(nextBackoffMillis(consecutiveErrors, minDelayMs = 1_500L))
-                        }
-                        SpeechRecognizer.ERROR_CLIENT,
-                        SpeechRecognizer.ERROR_AUDIO -> {
-                            consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(6)
-                            scheduleNextCycle(nextBackoffMillis(consecutiveErrors, minDelayMs = 2_000L))
-                        }
-                        else -> {
-                            consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(6)
-                            scheduleNextCycle(nextBackoffMillis(consecutiveErrors, minDelayMs = 1_000L))
-                        }
-                    }
-                }
-            })
-
-            val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, preferredLocaleTag)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLocaleTag)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                if (preferOfflineSpeech) {
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                }
-            }
-            recognizer.startListening(recIntent)
-        }.onFailure { err ->
-            destroyRecognizerNow()
-            stopWakeService(statusMessage = err.localizedMessage ?: "Voice listener error")
-        }
-    }
-
-    private fun handleSpokenPhrase(spoken: String) {
-        if (spoken.isBlank()) return
-        HelloPdaBus.updateHeard(spoken)
-        val command = extractWakeCommand(spoken) ?: return
-        HelloPdaBus.emitWakeCommand(command)
-        val launch = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(EXTRA_WAKE_COMMAND, command)
-        }
-        runCatching { startActivity(launch) }
-    }
-
-    private fun cancelPendingCycle() {
-        pendingCycleRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingCycleRunnable = null
-    }
-
-    private fun scheduleNextCycle(delayMs: Long) {
-        cancelPendingCycle()
-        if (!shouldKeepListening || !isScreenInteractive || HelloPdaBus.pausedForInAppVoice.value) return
-        val runnable = Runnable {
-            pendingCycleRunnable = null
-            startRecognitionCycle()
-        }
-        pendingCycleRunnable = runnable
-        mainHandler.postDelayed(runnable, delayMs.coerceAtLeast(100L))
-    }
-
-    private fun destroyRecognizerNow() {
-        val current = speechRecognizer ?: return
-        speechRecognizer = null
-        runCatching { current.cancel() }
-        runCatching { current.destroy() }
-    }
-
-    private fun stopWakeService(statusMessage: String) {
+    private fun stopWakeService(statusMessage: String, preserveDetectorState: Boolean = false) {
         shouldKeepListening = false
-        cycleGeneration++
+        pausedForAudioInterruption = false
         consecutiveErrors = 0
-        cancelPendingCycle()
-        prefsLoadJob?.cancel()
-        prefsLoadJob = null
+        cancelPendingRetry()
+        startJob?.cancel()
+        startJob = null
         pauseObserverJob?.cancel()
         pauseObserverJob = null
         unregisterScreenReceiver()
         mainHandler.removeCallbacksAndMessages(null)
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            destroyRecognizerNow()
-        } else {
-            mainHandler.post { destroyRecognizerNow() }
+        val lastDetectorState = detector?.state?.value ?: WakeWordDetectorState.Stopped
+        val engineName = detector?.engineName.orEmpty()
+        releaseDetector()
+        audioFocusManager?.release()
+        if (instanceClaimed) {
+            instanceClaimed = false
+            activeInstanceRunning.set(false)
         }
-        HelloPdaBus.updateRunning(false, statusMessage)
+        HelloPdaBus.updateServiceState {
+            it.copy(
+                isRunning = false,
+                isPaused = false,
+                pauseReason = null,
+                statusText = statusMessage,
+                detectorState = if (preserveDetectorState) lastDetectorState else WakeWordDetectorState.Stopped,
+                screenInteractive = isScreenInteractive,
+                notificationPermissionGranted = hasNotificationPermission(this),
+                activeEngineName = engineName
+            )
+        }
         if (foregroundStarted) {
             runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
             foregroundStarted = false
@@ -466,21 +702,37 @@ class HelloPdaWakeService : Service() {
 
     override fun onDestroy() {
         val preserveStatus = if (HelloPdaBus.isRunning.value) "Stopped" else HelloPdaBus.statusText.value
+        val preserveDetectorState = detector?.state?.value ?: WakeWordDetectorState.Stopped
+        val engineName = detector?.engineName.orEmpty()
         shouldKeepListening = false
-        cycleGeneration++
+        pausedForAudioInterruption = false
         consecutiveErrors = 0
-        cancelPendingCycle()
-        prefsLoadJob?.cancel()
+        cancelPendingRetry()
+        startJob?.cancel()
         pauseObserverJob?.cancel()
         unregisterScreenReceiver()
         mainHandler.removeCallbacksAndMessages(null)
+        releaseDetector()
+        audioFocusManager?.release()
         serviceScope.cancel()
-        destroyRecognizerNow()
+        if (instanceClaimed) {
+            instanceClaimed = false
+            activeInstanceRunning.set(false)
+        }
         if (foregroundStarted) {
             runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
             foregroundStarted = false
         }
-        HelloPdaBus.updateRunning(false, preserveStatus)
+        HelloPdaBus.updateServiceState {
+            it.copy(
+                isRunning = false,
+                isPaused = false,
+                pauseReason = null,
+                statusText = preserveStatus,
+                detectorState = preserveDetectorState,
+                activeEngineName = engineName
+            )
+        }
         super.onDestroy()
     }
 
@@ -531,9 +783,17 @@ class HelloPdaWakeService : Service() {
         const val NOTIFICATION_ID = 7701
         const val ACTION_STOP = "com.example.action.STOP_HELLO_PDA"
         const val EXTRA_WAKE_COMMAND = "extra_wake_command"
+        const val EXTRA_WAKE_EVENT_ID = "extra_wake_event_id"
         private const val MAX_BACKOFF_MS = 15_000L
 
+        private val activeInstanceRunning = AtomicBoolean(false)
         private val WAKE_PHRASE_REGEX = Regex("\\b(?:hello|hey|hi)\\s+pda\\b", RegexOption.IGNORE_CASE)
+
+        internal fun isSingleInstanceClaimed(): Boolean = activeInstanceRunning.get()
+
+        internal fun resetInstanceGuardForTesting() {
+            activeInstanceRunning.set(false)
+        }
 
         internal fun nextBackoffMillis(consecutiveErrors: Int, minDelayMs: Long = 500L): Long {
             val clampedErrors = consecutiveErrors.coerceIn(1, 6)
@@ -559,6 +819,11 @@ class HelloPdaWakeService : Service() {
             return pm.isInteractive
         }
 
+        /**
+         * Parses conversational wake phrases ("Hello PDA", "Hey PDA", "Hi PDA") using word
+         * boundaries so ordinary mentions like "this pda" or "shahi pda" do not false-trigger.
+         * Dedicated local acoustic detection for standalone "PDA"/"PD" runs via [WakeWordDetector].
+         */
         fun extractWakeCommand(spoken: String): String? {
             val trimmed = spoken.trim()
             if (trimmed.isEmpty()) return null
@@ -575,8 +840,21 @@ class HelloPdaWakeService : Service() {
                 HelloPdaBus.updateRunning(false, "Microphone permission required")
                 return
             }
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-                HelloPdaBus.updateRunning(false, "SpeechRecognizer unavailable on this device")
+            val probe = WakeWordDetectorProvider.create()
+            if (probe is UnconfiguredLocalWakeWordDetector) {
+                HelloPdaBus.updateServiceState {
+                    it.copy(
+                        isRunning = false,
+                        isPaused = false,
+                        pauseReason = null,
+                        statusText = UnconfiguredLocalWakeWordDetector.UNAVAILABLE_REASON,
+                        detectorState = WakeWordDetectorState.Unavailable(
+                            reason = UnconfiguredLocalWakeWordDetector.UNAVAILABLE_REASON,
+                            missingDependency = UnconfiguredLocalWakeWordDetector.MISSING_DEPENDENCY_SUMMARY
+                        ),
+                        activeEngineName = probe.engineName
+                    )
+                }
                 return
             }
             val intent = Intent(context, HelloPdaWakeService::class.java)
@@ -597,6 +875,7 @@ class HelloPdaWakeService : Service() {
             }
             if (!sent) {
                 runCatching { context.stopService(serviceIntent) }
+                activeInstanceRunning.set(false)
                 HelloPdaBus.updateRunning(false, "Stopped")
             }
         }

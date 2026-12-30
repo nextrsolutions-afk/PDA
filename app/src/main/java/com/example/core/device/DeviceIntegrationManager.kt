@@ -7,13 +7,34 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.Settings
+import android.speech.RecognitionService
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import androidx.core.content.ContextCompat
 import java.util.TimeZone
+
+data class DeviceVoiceCapabilities(
+    val androidSdkInt: Int,
+    val hasMicrophoneHardware: Boolean,
+    val hasRecordAudioPermission: Boolean,
+    val hasNotificationPermission: Boolean,
+    val isSpeechRecognitionAvailable: Boolean,
+    val speechRecognitionServices: List<String>,
+    val ttsEnginePackages: List<String>,
+    val isBluetoothAudioConnected: Boolean,
+    val isWiredHeadsetConnected: Boolean,
+    val isScreenInteractive: Boolean,
+    val isPowerSaveMode: Boolean,
+    val isIgnoringBatteryOptimizations: Boolean
+)
 
 data class DeviceAppInfo(
     val label: String,
@@ -393,6 +414,88 @@ class DeviceIntegrationManager(private val context: Context) {
     fun isAccessibilityEnabled(): Boolean = ScreenAwarenessHelper.isAccessibilityServiceEnabled(context)
 
     fun isNotificationListenerEnabled(): Boolean = ScreenAwarenessHelper.isNotificationListenerEnabled(context)
+
+    fun isMicrophoneAvailable(): Boolean = runCatching {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
+    }.getOrDefault(false)
+
+    fun getSpeechRecognitionServices(): List<String> = runCatching {
+        val intent = Intent(RecognitionService.SERVICE_INTERFACE)
+        context.packageManager.queryIntentServices(intent, 0)
+            .mapNotNull { it.serviceInfo?.packageName }
+            .distinct()
+            .sorted()
+    }.getOrDefault(emptyList())
+
+    fun getTtsEnginePackages(): List<String> = runCatching {
+        val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
+        context.packageManager.queryIntentServices(intent, 0)
+            .mapNotNull { it.serviceInfo?.packageName }
+            .distinct()
+            .sorted()
+    }.getOrDefault(emptyList())
+
+    fun isScreenInteractive(): Boolean = runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isInteractive ?: true
+    }.getOrDefault(true)
+
+    fun isPowerSaveMode(): Boolean = runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isPowerSaveMode ?: false
+    }.getOrDefault(false)
+
+    fun isIgnoringBatteryOptimizations(): Boolean = runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+    }.getOrDefault(false)
+
+    fun isBluetoothAudioConnected(): Boolean = runCatching {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@runCatching false
+        am.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS).any { info ->
+            info.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                info.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    (info.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        info.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+        }
+    }.getOrDefault(false)
+
+    fun isWiredHeadsetConnected(): Boolean = runCatching {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@runCatching false
+        am.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS).any { info ->
+            info.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                info.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    (info.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        info.type == AudioDeviceInfo.TYPE_USB_DEVICE))
+        }
+    }.getOrDefault(false)
+
+    fun isBluetoothOrHeadsetConnected(): Boolean =
+        isBluetoothAudioConnected() || isWiredHeadsetConnected()
+
+    fun getVoiceCapabilities(): DeviceVoiceCapabilities {
+        val hasNotif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+        val speechAvailable = runCatching {
+            SpeechRecognizer.isRecognitionAvailable(context)
+        }.getOrDefault(false)
+        return DeviceVoiceCapabilities(
+            androidSdkInt = Build.VERSION.SDK_INT,
+            hasMicrophoneHardware = isMicrophoneAvailable(),
+            hasRecordAudioPermission = hasPermission(Manifest.permission.RECORD_AUDIO),
+            hasNotificationPermission = hasNotif,
+            isSpeechRecognitionAvailable = speechAvailable,
+            speechRecognitionServices = getSpeechRecognitionServices(),
+            ttsEnginePackages = getTtsEnginePackages(),
+            isBluetoothAudioConnected = isBluetoothAudioConnected(),
+            isWiredHeadsetConnected = isWiredHeadsetConnected(),
+            isScreenInteractive = isScreenInteractive(),
+            isPowerSaveMode = isPowerSaveMode(),
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations()
+        )
+    }
 
     fun takePersistableUriPermission(uri: Uri) {
         runCatching {

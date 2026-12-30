@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
 import com.example.core.ai.configureAppCheck
 import com.example.core.integrations.OAuthCallbackBus
+import com.example.core.voice.HelloPdaBus
 import com.example.core.voice.HelloPdaWakeService
 import com.example.ui.PdaApp
 
@@ -66,18 +67,27 @@ class MainActivity : FragmentActivity() {
     }
 
     internal fun handleIncomingIntent(incoming: Intent?) {
-        val cmd = incoming?.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
+        if (incoming == null) return
+        val eventId = incoming.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_EVENT_ID)
+            ?.trim()
+            ?.take(128)
+        val cmd = incoming.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
             ?.trim()
             ?.take(1000)
         if (!cmd.isNullOrBlank()) {
-            wakeCommandState.value = cmd
+            if (HelloPdaBus.markWakeEventHandled(eventId)) {
+                wakeCommandState.value = cmd
+            }
             incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
+            incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_EVENT_ID)
+        } else if (!eventId.isNullOrBlank()) {
+            incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_EVENT_ID)
         }
-        val data = incoming?.data
+        val data = incoming.data
         if (data?.scheme == "com.nextr.pda") {
             OAuthCallbackBus.postRedirectUri(data)
         }
-        val action = incoming?.action
+        val action = incoming.action
         if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
             val subject = incoming.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().trim()
             val singleText = incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
