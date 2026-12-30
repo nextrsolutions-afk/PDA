@@ -92,6 +92,7 @@ class GoogleWorkspaceAuthManager(
     private val connectorService: ExternalConnectorService
 ) {
     private val pendingSessions = ConcurrentHashMap<String, WorkspaceOAuthSession>()
+    private val oauthJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
     fun hasPendingSessions(): Boolean = pendingSessions.isNotEmpty()
 
@@ -224,7 +225,7 @@ class GoogleWorkspaceAuthManager(
                 )
             }
 
-            val tokenObj = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            val tokenObj = oauthJson
                 .parseToJsonElement(tokenBody).jsonObject
             val accessToken = tokenObj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
             if (accessToken.isBlank()) {
@@ -510,7 +511,7 @@ class GoogleWorkspaceAuthManager(
         val (code, text) = httpPostForm(validToken, formBody)
         if (code !in 200..299) return null
         val obj = runCatching {
-            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.parseToJsonElement(text).jsonObject
+            oauthJson.parseToJsonElement(text).jsonObject
         }.getOrNull() ?: return null
         val newAccess = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
         if (newAccess.isBlank()) return null
@@ -526,7 +527,7 @@ class GoogleWorkspaceAuthManager(
         val (code, body) = executeBearerGet(validUrl, accessToken)
         if (code !in 200..299) return UserProfilePayload("", "", "", "")
         val obj = runCatching {
-            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
+            oauthJson.parseToJsonElement(body).jsonObject
         }.getOrNull() ?: return UserProfilePayload("", "", "", "")
         return UserProfilePayload(
             sub = obj["sub"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -542,7 +543,7 @@ class GoogleWorkspaceAuthManager(
         val (code, body) = executeBearerGet("$base/about?fields=user,storageQuota", accessToken)
         if (code !in 200..299) return 0L to 0L
         val obj = runCatching {
-            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
+            oauthJson.parseToJsonElement(body).jsonObject
         }.getOrNull() ?: return 0L to 0L
         val quotaObj = obj["storageQuota"]?.jsonObject ?: return 0L to 0L
         val used = quotaObj["usage"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L

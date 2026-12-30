@@ -20,13 +20,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Outbox
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -254,7 +254,7 @@ fun OfflineMessageQueueScreen(
                                         },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
-                                        Icon(Icons.Rounded.Send, contentDescription = null)
+                                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
                                         Text(
                                             if (statusEnum == QueuedMessageStatus.DELIVERY_UNCERTAIN || statusEnum == QueuedMessageStatus.FAILED) {
                                                 " Retry Send"

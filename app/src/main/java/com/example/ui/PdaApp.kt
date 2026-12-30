@@ -125,6 +125,7 @@ import com.example.ui.settings.SecurityCenterScreen
 import com.example.ui.settings.SecurityGateContainer
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.ToolManagementScreen
+import com.example.ui.cloud.CloudSyncScreen
 import com.example.ui.workspace.DriveWorkspaceScreen
 import com.example.ui.workspace.GmailWorkspaceScreen
 import com.example.ui.workspace.GoogleAccountsHubScreen
@@ -302,6 +303,7 @@ fun PdaApp(
             currentDestination.hasRoute<PdaRoute.GoogleAccountsHub>() -> "Google Workspace"
             currentDestination.hasRoute<PdaRoute.GmailWorkspace>() -> "Gmail Workspace"
             currentDestination.hasRoute<PdaRoute.DriveWorkspace>() -> "Drive Storage"
+            currentDestination.hasRoute<PdaRoute.CloudSync>() -> "Cloud Sync"
             else -> "PDA"
         }
 
@@ -890,6 +892,9 @@ fun PdaApp(
                                         initialAccountKey = route.accountKey,
                                         onNavigate = navigateAny
                                     )
+                                }
+                                composable<PdaRoute.CloudSync> {
+                                    CloudSyncScreen(container = container)
                                 }
                             }
                         }

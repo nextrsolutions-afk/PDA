@@ -414,7 +414,7 @@ class AssistantViewModel(
 
         val activeProviderLabel = when {
             localReady && (base.prefs.offlineModeEnabled || localAiPrimaryActive) ->
-                "Local On-Device LLM (${selectedLocal!!.displayName})"
+                "Local On-Device LLM (${selectedLocal.displayName})"
             base.prefs.offlineModeEnabled -> "Offline System (Local Engine)"
             !base.prefs.isExternalAiPermitted() -> "Local Private Mode (AI Off)"
             else -> {

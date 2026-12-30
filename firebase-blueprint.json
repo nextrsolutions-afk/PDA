@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile metadata for optional PDA cloud sync.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name (1..100 characters)."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address (max 254 characters)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional avatar URL (max 500 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp() on writes."
+        }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "SyncedNote": {
+      "title": "SyncedNote",
+      "description": "A user-owned PDA note synced to Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this note."
+        },
+        "title": {
+          "type": "string",
+          "description": "Note title (1..200 characters)."
+        },
+        "content": {
+          "type": "string",
+          "description": "Note body content (max 20000 characters)."
+        },
+        "category": {
+          "type": "string",
+          "description": "Note category label (1..60 characters)."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the note is pinned."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the note is archived."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp() on writes."
+        }
+      },
+      "required": ["userId", "title", "content", "category", "pinned", "archived", "createdAt", "updatedAt"]
+    },
+    "SyncedTask": {
+      "title": "SyncedTask",
+      "description": "A user-owned PDA task synced to Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this task."
+        },
+        "title": {
+          "type": "string",
+          "description": "Task title (1..200 characters)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Task description (max 4000 characters)."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"],
+          "description": "Task priority level."
+        },
+        "category": {
+          "type": "string",
+          "description": "Task category label (1..60 characters)."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the task is completed."
+        },
+        "dueDateEpochDay": {
+          "type": "integer",
+          "description": "Optional ISO epoch day due date."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp() on writes."
+        }
+      },
+      "required": ["userId", "title", "description", "priority", "category", "completed", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document storing Google account metadata."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/SyncedNote" },
+      "description": "Owner-only synced PDA notes scoped strictly under the authenticated user's UID."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/SyncedTask" },
+      "description": "Owner-only synced PDA tasks scoped strictly under the authenticated user's UID."
+    }
+  }
+}

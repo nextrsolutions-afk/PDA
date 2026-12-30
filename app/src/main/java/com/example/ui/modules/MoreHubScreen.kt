@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.DynamicFeed
@@ -96,6 +97,7 @@ fun MoreHubScreen(
 
     val workspaceAndAiModules = listOf(
         MoreModuleItem("Google Workspace", "Unified Gmail & Drive hub", Icons.Rounded.CloudQueue, PdaRoute.GoogleAccountsHub, "more_google_workspace"),
+        MoreModuleItem("Firebase Cloud Sync", "Optional Notes & Tasks sync", Icons.Rounded.CloudSync, PdaRoute.CloudSync, "more_cloud_sync"),
         MoreModuleItem("AI Image Studio", "Generate & browse isolated art", Icons.Rounded.Image, PdaRoute.ImageStudio, "more_image_studio"),
         MoreModuleItem("Offline & Local AI", "LiteRT-LM on-device models", Icons.Rounded.CloudOff, PdaRoute.OfflineSystem, "more_offline_system"),
         MoreModuleItem("Personal Memory", "Approved facts & memory log", Icons.Rounded.Memory, PdaRoute.Memory, "more_memory"),

@@ -46,4 +46,5 @@ sealed interface PdaRoute {
     @Serializable data object GoogleAccountsHub : PdaRoute
     @Serializable data class GmailWorkspace(val accountKey: String = "") : PdaRoute
     @Serializable data class DriveWorkspace(val accountKey: String = "") : PdaRoute
+    @Serializable data object CloudSync : PdaRoute
 }

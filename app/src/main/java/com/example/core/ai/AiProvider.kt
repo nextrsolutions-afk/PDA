@@ -656,7 +656,7 @@ class AiRouter(
             (appContext != null && !OfflineCapabilityInspector.isInternetAvailable(appContext))
         val configuredLocal = allProviders.firstOrNull { it.providerType == AiProviderKind.LOCAL_LLM.name }
         val localLabel = if (localReady) {
-            localInferenceGateway?.selectedModelLabel().orEmpty().ifBlank { "LiteRT-LM" }
+            localInferenceGateway.selectedModelLabel().ifBlank { "LiteRT-LM" }
         } else {
             "LiteRT-LM"
         }
@@ -719,7 +719,7 @@ class AiRouter(
                 ordered[defaultProvider.id] = defaultProvider
             }
             configuredGeminiFallback.firstOrNull()?.let { ordered[it.id] = it }
-            return (listOf(localNode!!) + ordered.values).distinctBy { it.id }
+            return (listOf(localNode) + ordered.values).distinctBy { it.id }
         }
 
         // Standard cloud routing (no Local LLM ready, non-CHAT task, or explicit cloud provider selection)

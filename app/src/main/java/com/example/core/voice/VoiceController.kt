@@ -355,8 +355,8 @@ class VoiceController(context: Context) {
         onSpeechFinishedCallback = onComplete
 
         val locale = when (language) {
-            AssistantLanguage.URDU -> Locale("ur", "PK")
-            AssistantLanguage.ROMAN_URDU -> Locale("en", "PK")
+            AssistantLanguage.URDU -> Locale.forLanguageTag("ur-PK")
+            AssistantLanguage.ROMAN_URDU -> Locale.forLanguageTag("en-PK")
             AssistantLanguage.ENGLISH -> Locale.US
         }
         runCatching {

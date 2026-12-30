@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -635,6 +636,12 @@ fun SettingsScreen(
                                 onClick = { viewModel.backupToConnectedDrive() }
                             )
                         }
+                        PdaSecondaryButton(
+                            label = "Cloud Sync",
+                            icon = Icons.Rounded.CloudSync,
+                            onClick = { onNavigate(PdaRoute.CloudSync) },
+                            modifier = Modifier.testTag("settings_cloud_sync_button")
+                        )
                         PdaDestructiveButton(
                             label = "Clear Chat History",
                             icon = Icons.Rounded.DeleteSweep,

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.FolderSpecial
@@ -95,6 +96,7 @@ private val drawerSections = listOf(
         title = "WORKSPACES",
         items = listOf(
             DrawerNavItem(PdaRoute.GoogleAccountsHub, "Google Workspace", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
+            DrawerNavItem(PdaRoute.CloudSync, "Firebase Cloud Sync", Icons.Rounded.CloudSync, "drawer_cloud_sync"),
             DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
             DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
             DrawerNavItem(PdaRoute.OfflineSystem, "Offline & Local AI", Icons.Rounded.CloudOff, "drawer_offline_system")

@@ -350,7 +350,7 @@ class LocalLlmManager(
                 localAiEnabled = prefs.localAiEnabled,
                 wifiOnlyDownload = prefs.localAiWifiOnlyDownload,
                 activeModelName = selected?.displayName.orEmpty(),
-                activeModelPath = if (fileValid) selected!!.localFilePath else "",
+                activeModelPath = if (fileValid) selected.localFilePath else "",
                 statusDetail = detail,
                 downloadState = nextDlState,
                 pendingDownload = validPending,
@@ -662,7 +662,7 @@ class LocalLlmManager(
                     }
                     activeConversation = conversation
 
-                    val conv = conversation ?: throw IllegalStateException("Failed to create LiteRT-LM conversation.")
+                    val conv = conversation
                     withContext(inferenceDispatcher) {
                         conv.sendMessageAsync(promptText)
                     }.collect { msg ->

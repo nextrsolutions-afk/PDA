@@ -16,6 +16,7 @@ import com.example.data.repository.BackupCategory
 import com.example.data.repository.BackupRepository
 import kotlinx.coroutines.flow.first
 import java.io.File
+import java.util.Locale
 
 /**
  * Controlled Google Workspace AI tool executor with:
@@ -388,7 +389,7 @@ class WorkspaceAgentToolExecutor(
     private fun formatBytes(bytes: Long): String = when {
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
-        bytes < 1024L * 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
-        else -> String.format("%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+        bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
     }
 }
