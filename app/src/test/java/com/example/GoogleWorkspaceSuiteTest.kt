@@ -575,6 +575,60 @@ class GoogleWorkspaceSuiteTest {
     }
 
     @Test
+    fun driveResumableUpload_unknownLengthExactChunkBoundaryCompletesWithoutEmptyFollowUp() = runTest {
+        val payload = ByteArray(512 * 1024) { index -> (index % 173).toByte() }
+        val receivedRanges = mutableListOf<String>()
+        val receivedSizes = mutableListOf<Int>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/upload/files") { exchange ->
+                exchange.requestBody.use { it.readBytes() }
+                exchange.responseHeaders.add("Location", "http://127.0.0.1:$port/resumable-exact-boundary")
+                exchange.sendResponseHeaders(200, -1)
+                exchange.close()
+            }
+            server.createContext("/resumable-exact-boundary") { exchange ->
+                receivedRanges += exchange.requestHeaders.getFirst("Content-Range").orEmpty()
+                receivedSizes += exchange.requestBody.use { it.readBytes().size }
+                val response = """{"id":"exact-boundary-1","name":"exact.bin","mimeType":"application/octet-stream","size":"${payload.size}"}"""
+                    .toByteArray()
+                exchange.sendResponseHeaders(200, response.size.toLong())
+                exchange.responseBody.use { it.write(response) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-exact-tok"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(
+                    accountKey = "sub_alice",
+                    email = "alice@work.com",
+                    secretSlot = slot,
+                    isDefault = true
+                )
+            )
+
+            val uploaded = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "exact.bin",
+                totalBytes = 0L,
+                mimeType = "application/octet-stream",
+                driveBaseUrl = "http://127.0.0.1:$port/drive/v3",
+                openStream = { payload.inputStream() },
+                resumableThresholdBytes = 1L
+            ).getOrThrow()
+
+            assertEquals("exact-boundary-1", uploaded.id)
+            assertEquals(listOf("bytes 0-${payload.lastIndex}/${payload.size}"), receivedRanges)
+            assertEquals(listOf(payload.size), receivedSizes)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun encryptedBackup_roundTripSelectiveRestoreRejectsWrongPassphraseAndTamper() = runTest {
         prodRepo.saveTask(TaskEntity(title = "Encrypted Task", priority = "HIGH"))
         prodRepo.saveNote(NoteEntity(title = "Encrypted Note", content = "Secret note content"))
