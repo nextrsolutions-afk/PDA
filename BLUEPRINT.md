@@ -86,18 +86,20 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 ### ChatGPT 2 — Independent Developer / QA
 
-**Primary task: QA-001 — Android test and lint quality audit**
-- Inspect CI workflows, Gradle test configuration, unit tests, Robolectric tests, instrumentation tests, and lint configuration.
-- Identify concrete coverage gaps with source/test evidence.
-- Fix one bounded high-value gap only if it does not overlap ChatGPT 1 or Gemini.
-- Add deterministic regression tests where practical.
-- Do not change Gradle/plugin versions or shared build configuration unless evidence shows that is the only safe solution and the scope is explicitly approved.
-- Open a draft PR and report exact commands/results.
+**Current task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
 
-**Next queued task: DOC-002 — README feature-claim verification**
-- After QA-001 is handed to review, compare README claims with source, tests, and CI.
-- Classify each claim as verified, partial, missing, or unverified.
-- Correct misleading claims or submit an evidence-based documentation PR.
+- **Status:** REVIEW — PR #31 is open; do not merge or mark DONE.
+- **Branch:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci`.
+- **Inspected baseline:** `main` at `84d7795fa86264a1cc7f2534b52bba9ad5dff142`; latest observed main has advanced to `d71df996a00082bd5bf36da414cc12a61921c999`, so coordinator must reconcile branch/base drift before merge.
+- **Latest branch head at this checkpoint:** `0430b002ad3548ac680852b83319080b43473ba4`.
+- **PR:** https://github.com/nextrsolutions-afk/PDA/pull/31
+- Added a separate API 35 Google APIs x86_64 emulator job invoking `:app:connectedDebugAndroidTest`, with a 30-minute timeout, job-level TCG opt-in, and instrumentation report upload.
+- Replaced the generated package-name-only instrumentation template with a deterministic launcher Activity/window attachment smoke test.
+- Added `docs/QA-002-ci-and-instrumentation-audit.md` covering CI architecture, test inventory, limitations, prior emulator boot failure, and app-startup dependency audit.
+- Exact-head evidence at head `41e4509f93952007e328335dcab48073da5a1a7f`: Debug APK build and Unit/Robolectric/Lint passed; emulator instrumentation remained in progress at last observation. Runs #363 and #364 must be checked for final outcomes; no emulator pass is claimed.
+- The live PR changed-file list includes voice-owned production files/tests as well as QA files. This ownership/diff issue was raised in PR comments and needs coordinator reconciliation; ChatGPT 2 did not edit voice source.
+- No production app code or Gradle/plugin versions were changed by QA-002.
+- Next: inspect exact-head emulator logs/results, fix only a proven CI defect, and reconcile the PR diff/base with ChatGPT 1 and Gemini.
 
 ### Gemini — Voice Specialist
 
@@ -176,12 +178,12 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### In progress
 - [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
-- [ ] ChatGPT 2: QA-001.
+- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; PR #31 open, exact-head emulator result and PR scope/base reconciliation pending.
 - [~] Gemini: VOICE-001 — Milestones A–D complete locally (`docs/VOICE-001-architecture-and-audit.md`, privacy-safe `VoiceDiagnostics`, FIFO wake queue, routing/lockdown/VM cleanup, Sherpa-ONNX adapter, `133/133` tests, lint `0` errors, `81M` debug APK); awaiting GitHub sync/draft PR, PR #34 `AGENT_SHARED_LOG.md` sync, & ChatGPT 1 review.
 
 ### Remaining / queued
 - [x] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Audit-only redaction preserves original parameters for tool execution. Merge commit `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
-- [ ] ChatGPT 2: DOC-002 README feature-claim verification.
+- [ ] ChatGPT 2: DOC-002 README feature-claim verification (queued after QA-002 review).
 - [ ] Review and integrate agent PRs only after owner authorization.
 - [ ] Run final regression checks on the integrated default branch.
 - [ ] Keep feature-status claims aligned with source and CI evidence.
