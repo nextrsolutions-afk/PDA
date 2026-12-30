@@ -608,7 +608,7 @@ class OfflineCommandProcessor(
         fun safeEvaluateMath(expr: String): Double? {
             val cleaned = expr.replace(" ", "")
             if (cleaned.isEmpty() || !cleaned.all { it.isDigit() || it in "+-*/().^" }) return null
-            return runCatching { MathParser(cleaned).parse() }.getOrNull()
+            return runCatching { MathParser(cleaned).parse() }.getOrNull()?.takeIf { it.isFinite() }
         }
     }
 
