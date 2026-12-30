@@ -231,8 +231,12 @@ fun ImageStudioScreen(
             item(key = "gallery_empty") {
                 PdaEmptyState(
                     icon = Icons.Rounded.Image,
-                    title = "No generated images yet",
-                    description = "Configure an isolated Image Studio API key and generate an image above."
+                    title = if (gallery.isEmpty()) "No generated images yet" else "No matching images",
+                    description = if (gallery.isEmpty()) {
+                        "Configure an isolated Image Studio API key and generate an image above."
+                    } else {
+                        "No saved image matches this search. Clear the search to see your full image history."
+                    }
                 )
             }
         } else {
