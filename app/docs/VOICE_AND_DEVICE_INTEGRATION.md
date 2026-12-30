@@ -26,6 +26,7 @@ This document records the **actual verified status** of PDA's voice, offline wak
   - Monitors `ACTION_SCREEN_OFF`, `ACTION_SCREEN_ON`, `ACTION_POWER_SAVE_MODE_CHANGED`, and `ACTION_DEVICE_IDLE_MODE_CHANGED` (Doze) via `RECEIVER_NOT_EXPORTED`.
   - Uses `VoiceAudioFocusManager.startRouteMonitoring()` to watch `ACTION_AUDIO_BECOMING_NOISY` and Bluetooth/headset route changes without stealing continuous music/video audio focus during passive listening.
   - Mid-session `RECORD_AUDIO` revocation stops the service cleanly before resume or event delivery.
+  - **Master External Lockdown enforcement**: checks `UserPreferences.masterExternalLockdown` on start and continuously observes `preferencesFlow` via `privacyObserverJob`, stopping the foreground microphone listener cleanly with an explicit lockdown status if lockdown is enabled.
   - **No silent command loss on Activity launch failure**: if `startActivity(launch)` throws (e.g., background activity launch restrictions), `WakeServiceState.lastLaunchError` is updated and a high-priority fallback notification (`FALLBACK_WAKE_NOTIFICATION_ID = 7702`, channel `pda_wake_alert_channel`) is posted carrying a `PendingIntent` with the sanitized command and event ID.
   - `stopWakeService()` and `onDestroy()` track local `lastStatusMessage` (instead of trusting shared bus state) and release detectors, jobs, receivers, handlers, and route monitors cleanly.
 - **Hardened `VoiceAudioFocusManager`**:
@@ -33,14 +34,24 @@ This document records the **actual verified status** of PDA's voice, offline wak
   - Rejects queued receiver/device/focus callbacks after `release()` and clears pending main-thread callbacks.
   - Clears `activeFocusRequest` cleanly on `AUDIOFOCUS_LOSS`.
 - **Hardened `VoiceController`**:
+  - **Privacy / External Lockdown speech gate**: optional `requireOnDevice` flag (enabled by `AssistantViewModel` whenever `masterExternalLockdown` or `PrivacyMode.LOCAL_PRIVATE` is active, and preserved across wake-phrase follow-up turns) refuses to invoke potentially cloud-backed `SpeechRecognizer` when `isOnDeviceRecognitionAvailable()` is `false`.
   - **Enforces real audio focus denial**: when `requestFocus(LISTENING)` returns `false`, `SpeechRecognizer` is NOT created/started, pause hold is cleared, state returns to `IDLE`, and `onError` fires exactly once. When `requestFocus(SPEAKING)` returns `false`, `tts.speak()` is NOT called, `_ttsStatusMessage` is updated, and `onComplete` fires exactly once.
   - **Exactly-once callbacks**: `AtomicBoolean`-guarded wrappers for recognition (`onFinalTranscript`/`onError`) and TTS (`onComplete`).
   - **Superseded utterances never hang**: a new `speak()` call completes the interrupted caller's `onComplete` callback cleanly.
   - **TTS initialization timeout watchdog** (`8s` default) prevents hung OEM TTS engines from staying stuck uninitialized forever.
   - **Synchronous `OnInitListener` & thread-safety**: `ttsLock` protects TTS engine/utterance/watchdog state; `stateLock` protects recognition callbacks/pause flags/manual stop flag; `SpeechRecognizer` creation/use/destroy stays strictly on the main thread.
   - Exposes `checkTtsLanguageAvailability(language)` and `isOnDeviceRecognitionAvailable()`.
-- **`MainActivity` Intent Gate**:
-  - Sanitizes and bounds `EXTRA_WAKE_COMMAND` and `EXTRA_WAKE_EVENT_ID` with `WakeCommandSanitizer`, passes both to `HelloPdaBus.markWakeEventHandled(eventId, cmd)`, strips consumed extras, and processes launch intents only when `savedInstanceState == null` in `onCreate` and on `onNewIntent`.
+- **`MainActivity` Intent Gate & FIFO Wake Queue**:
+  - Sanitizes and bounds `EXTRA_WAKE_COMMAND` and `EXTRA_WAKE_EVENT_ID` with `WakeCommandSanitizer`, passes both to `HelloPdaBus.markWakeEventHandled(eventId, cmd)`, strips consumed extras, queues up to `8` pending wake commands FIFO (`enqueueWakeCommand` / `consumeWakeCommand`) so rapid intents never overwrite an unconsumed command, and processes launch intents only when `savedInstanceState == null` in `onCreate` and on `onNewIntent`.
+- **`PdaApp`, `AssistantViewModel`, `AssistantScreen`, & `PhoneControlScreen` Voice Guards**:
+  - Shared `WakeCommandSanitizer.isBareWakePhrase` / `stripLeadingWakePhrase` handles `"Hello PDA"`, `"Hey PDA"`, `"Hi PDA"`, `"PDA"`, and `"PD"` uniformly.
+  - `PdaApp` and `AssistantViewModel.handleWakeCommand` strictly honor `voiceCommandRoutingEnabled` (persisted in DataStore) before routing spoken commands into `sendMessage`.
+  - `AssistantViewModel` tracks/cancels `pendingDirectSendJob` and `pendingVoiceContinuationJob`, re-checks `voiceContinuousConversation` and `masterExternalLockdown` before auto-restarting the microphone, guards wake dedup with `wakeDispatchLock`, and stops active listening/speaking in `onCleared()`.
+  - `AssistantScreen` surfaces `RECORD_AUDIO` denials via `VoiceController.reportPermissionDenied()` in the existing voice bar.
+  - `PhoneControlScreen` blocks `Start Listener` when `masterExternalLockdown` is active and reports honest post-`start()` status instead of unconditionally claiming success.
+- **Privacy-Safe Lifecycle Diagnostics (`VoiceDiagnostics.kt`)**:
+  - Thread-safe, bounded in-memory ring buffer (`MAX_ENTRIES = 100`) recording only timestamp, `VoiceComponent`, `VoiceDiagnosticEvent`, short sanitized state, and short sanitized detail code. Never stores raw audio, transcripts, spoken replies, email addresses, or credentials (`sanitizeToken()` redacts free-form prose).
+  - See `docs/VOICE-001-architecture-and-audit.md` for the complete architecture map, offline model proof, and defect audit table.
 - **`DeviceIntegrationManager`**:
   - Reports real `androidSdkInt`, `hasMicrophoneHardware`, `hasRecordAudioPermission`, `hasNotificationPermission`, `isSpeechRecognitionAvailable`, `speechRecognitionServices`, `ttsEnginePackages`, `isBluetoothAudioConnected`, `isWiredHeadsetConnected`, `isScreenInteractive`, `isPowerSaveMode`, `isDeviceIdleMode`, and `isIgnoringBatteryOptimizations`.
   - Validates safe `http`/`https` URLs, phone numbers, calendar ranges, and runtime permissions.

@@ -494,6 +494,12 @@ class SherpaOnnxWakeWordDetector(
             worker.isDaemon = true
             captureThread = worker
             worker.start()
+            VoiceDiagnostics.record(
+                VoiceComponent.KWS_DETECTOR,
+                VoiceDiagnosticEvent.STARTED,
+                state = "LISTENING",
+                detailCode = engineName
+            )
         }
         return Result.success(Unit)
     }
@@ -546,6 +552,12 @@ class SherpaOnnxWakeWordDetector(
                     }
                 } else if (read < 0) {
                     if (captureRunning.get()) {
+                        VoiceDiagnostics.record(
+                            VoiceComponent.KWS_DETECTOR,
+                            VoiceDiagnosticEvent.ENGINE_ERROR,
+                            state = "ERROR",
+                            detailCode = "pcm_read_$read"
+                        )
                         _state.value = WakeWordDetectorState.Error(
                             message = "Microphone read error ($read).",
                             recoverable = true
@@ -556,6 +568,12 @@ class SherpaOnnxWakeWordDetector(
             }
         } catch (se: SecurityException) {
             if (captureRunning.get()) {
+                VoiceDiagnostics.record(
+                    VoiceComponent.KWS_DETECTOR,
+                    VoiceDiagnosticEvent.PERMISSION_REVOKED,
+                    state = "ERROR",
+                    detailCode = "security_exception"
+                )
                 _state.value = WakeWordDetectorState.Error(
                     message = se.message ?: "Microphone permission revoked.",
                     recoverable = false
@@ -563,6 +581,12 @@ class SherpaOnnxWakeWordDetector(
             }
         } catch (t: Throwable) {
             if (captureRunning.get()) {
+                VoiceDiagnostics.record(
+                    VoiceComponent.KWS_DETECTOR,
+                    VoiceDiagnosticEvent.ENGINE_ERROR,
+                    state = "ERROR",
+                    detailCode = t.javaClass.simpleName
+                )
                 _state.value = WakeWordDetectorState.Error(
                     message = t.message ?: "Local wake-word processing error.",
                     recoverable = true
@@ -585,6 +609,12 @@ class SherpaOnnxWakeWordDetector(
         synchronized(lock) {
             if (!released && initialized) {
                 _state.value = WakeWordDetectorState.Paused(reason)
+                VoiceDiagnostics.record(
+                    VoiceComponent.KWS_DETECTOR,
+                    VoiceDiagnosticEvent.PAUSED,
+                    state = "PAUSED",
+                    detailCode = engineName
+                )
             }
         }
     }
@@ -596,6 +626,12 @@ class SherpaOnnxWakeWordDetector(
         synchronized(lock) {
             if (!released && _state.value !is WakeWordDetectorState.Unavailable) {
                 _state.value = WakeWordDetectorState.Stopped
+                VoiceDiagnostics.record(
+                    VoiceComponent.KWS_DETECTOR,
+                    VoiceDiagnosticEvent.STOPPED,
+                    state = "STOPPED",
+                    detailCode = engineName
+                )
             }
         }
     }
@@ -608,6 +644,12 @@ class SherpaOnnxWakeWordDetector(
             validatedFiles = null
             runCatching { bridge.release() }
             _state.value = WakeWordDetectorState.Stopped
+            VoiceDiagnostics.record(
+                VoiceComponent.KWS_DETECTOR,
+                VoiceDiagnosticEvent.RELEASED,
+                state = "STOPPED",
+                detailCode = engineName
+            )
         }
     }
 

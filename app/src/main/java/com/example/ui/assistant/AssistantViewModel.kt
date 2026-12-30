@@ -198,6 +198,9 @@ class AssistantViewModel(
     private val _localSetupPromptDismissed = MutableStateFlow(false)
 
     private var activeGenerationJob: Job? = null
+    private var pendingDirectSendJob: Job? = null
+    private var pendingVoiceContinuationJob: Job? = null
+    private val wakeDispatchLock = Any()
     private var lastWakeCommandText: String = ""
     private var lastWakeCommandAtMillis: Long = 0L
 
@@ -488,20 +491,43 @@ class AssistantViewModel(
     }
 
     fun handleWakeCommand(command: String) {
-        val raw = command.trim()
-        val clean = raw
-            .replace(Regex("^(?i)(hello|hey|hi)\\s+pda[,:\\s]*"), "")
-            .trim()
-        if (clean.isEmpty() || clean.equals("Hello PDA", ignoreCase = true) || clean.equals("Hey PDA", ignoreCase = true)) {
+        val clean = com.example.core.voice.WakeCommandSanitizer.stripLeadingWakePhrase(command)
+        if (clean.isEmpty()) {
             return
         }
-        val now = System.currentTimeMillis()
-        if (clean == lastWakeCommandText && (now - lastWakeCommandAtMillis) < 2500L) {
-            return
+        viewModelScope.launch {
+            val prefs = runCatching { preferencesRepo.preferencesFlow.first() }
+                .getOrDefault(uiState.value.preferences)
+            if (!prefs.voiceCommandRoutingEnabled) {
+                com.example.core.voice.VoiceDiagnostics.record(
+                    com.example.core.voice.VoiceComponent.ASSISTANT_VM,
+                    com.example.core.voice.VoiceDiagnosticEvent.WAKE_ROUTING_DISABLED,
+                    state = "IGNORED",
+                    detailCode = "routing_off"
+                )
+                return@launch
+            }
+            val shouldDispatch = synchronized(wakeDispatchLock) {
+                val now = System.currentTimeMillis()
+                if (clean == lastWakeCommandText && (now - lastWakeCommandAtMillis) < 2500L) {
+                    false
+                } else {
+                    lastWakeCommandText = clean
+                    lastWakeCommandAtMillis = now
+                    true
+                }
+            }
+            if (!shouldDispatch) {
+                com.example.core.voice.VoiceDiagnostics.record(
+                    com.example.core.voice.VoiceComponent.ASSISTANT_VM,
+                    com.example.core.voice.VoiceDiagnosticEvent.WAKE_DEDUP_DROPPED,
+                    state = "IGNORED",
+                    detailCode = "vm_dedup"
+                )
+                return@launch
+            }
+            sendMessage(clean, speakResponse = true)
         }
-        lastWakeCommandText = clean
-        lastWakeCommandAtMillis = now
-        sendMessage(clean, speakResponse = true)
     }
 
     fun selectConversation(id: Long) {
@@ -1798,6 +1824,15 @@ class AssistantViewModel(
         startVoiceDirectSend(wakePhraseOnly = wakePhraseOnly)
     }
 
+    private fun shouldPreferOfflineVoice(prefs: UserPreferences): Boolean =
+        prefs.offlineModeEnabled ||
+            prefs.masterExternalLockdown ||
+            prefs.privacyMode == com.example.data.preferences.PrivacyMode.LOCAL_PRIVATE
+
+    private fun shouldRequireOnDeviceVoice(prefs: UserPreferences): Boolean =
+        prefs.masterExternalLockdown ||
+            prefs.privacyMode == com.example.data.preferences.PrivacyMode.LOCAL_PRIVATE
+
     fun startVoiceForReviewEdit() {
         val prefs = uiState.value.preferences
         _voiceTranscriptDraft.value = ""
@@ -1805,7 +1840,8 @@ class AssistantViewModel(
         voiceController.startListening(
             language = prefs.language,
             wakePhraseOnly = false,
-            preferOffline = prefs.offlineModeEnabled,
+            preferOffline = shouldPreferOfflineVoice(prefs),
+            requireOnDevice = shouldRequireOnDeviceVoice(prefs),
             onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
         ) { transcript ->
             val outcome = evaluateVoiceTranscript(VoiceCaptureMode.RECORDING_FOR_EDIT, transcript)
@@ -1815,26 +1851,34 @@ class AssistantViewModel(
     }
 
     fun startVoiceDirectSend(wakePhraseOnly: Boolean = false) {
+        pendingDirectSendJob?.cancel()
+        pendingDirectSendJob = null
         val prefs = uiState.value.preferences
         _voiceTranscriptDraft.value = ""
         _voiceCaptureMode.value = VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND
         voiceController.startListening(
             language = prefs.language,
             wakePhraseOnly = wakePhraseOnly,
-            preferOffline = prefs.offlineModeEnabled,
+            preferOffline = shouldPreferOfflineVoice(prefs),
+            requireOnDevice = shouldRequireOnDeviceVoice(prefs),
             onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
         ) { transcript ->
             val outcome = evaluateVoiceTranscript(VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND, transcript)
             _voiceCaptureMode.value = outcome.first
             _voiceTranscriptDraft.value = outcome.second
             if (outcome.first == VoiceCaptureMode.WAITING_SEND && outcome.second.isNotBlank()) {
-                viewModelScope.launch {
+                pendingDirectSendJob?.cancel()
+                pendingDirectSendJob = viewModelScope.launch {
                     delay(180L)
                     if (_voiceCaptureMode.value == VoiceCaptureMode.WAITING_SEND) {
                         val toSend = _voiceTranscriptDraft.value
                         _voiceCaptureMode.value = VoiceCaptureMode.NONE
                         _voiceTranscriptDraft.value = ""
-                        sendMessage(toSend, speakResponse = prefs.voiceAutoSpeakReplies || prefs.ttsEnabled)
+                        val latestPrefs = uiState.value.preferences
+                        sendMessage(
+                            toSend,
+                            speakResponse = latestPrefs.voiceAutoSpeakReplies || latestPrefs.ttsEnabled
+                        )
                     }
                 }
             }
@@ -1864,7 +1908,8 @@ class AssistantViewModel(
         voiceController.startListening(
             language = prefs.language,
             wakePhraseOnly = false,
-            preferOffline = prefs.offlineModeEnabled,
+            preferOffline = shouldPreferOfflineVoice(prefs),
+            requireOnDevice = shouldRequireOnDeviceVoice(prefs),
             onError = {
                 _isLiveDictating.value = false
             }
@@ -1901,6 +1946,8 @@ class AssistantViewModel(
     }
 
     fun cancelVoiceCapture() {
+        pendingDirectSendJob?.cancel()
+        pendingDirectSendJob = null
         _isLiveDictating.value = false
         voiceController.stopListening()
         voiceController.clearError()
@@ -1910,6 +1957,8 @@ class AssistantViewModel(
     }
 
     fun startVoiceConversation() {
+        pendingVoiceContinuationJob?.cancel()
+        pendingVoiceContinuationJob = null
         _voiceConversationActive.value = true
         listenNextVoiceConversationTurn()
     }
@@ -1917,13 +1966,16 @@ class AssistantViewModel(
     fun listenNextVoiceConversationTurn() {
         if (!_voiceConversationActive.value) return
         val prefs = uiState.value.preferences
+        pendingVoiceContinuationJob?.cancel()
+        pendingVoiceContinuationJob = null
         voiceController.interruptSpeech()
         _voiceTranscriptDraft.value = ""
         _voiceCaptureMode.value = VoiceCaptureMode.RECORDING_FOR_DIRECT_SEND
         voiceController.startListening(
             language = prefs.language,
             wakePhraseOnly = false,
-            preferOffline = prefs.offlineModeEnabled,
+            preferOffline = shouldPreferOfflineVoice(prefs),
+            requireOnDevice = shouldRequireOnDeviceVoice(prefs),
             onError = { _voiceCaptureMode.value = VoiceCaptureMode.ERROR }
         ) { transcript ->
             val clean = transcript.trim()
@@ -1938,11 +1990,26 @@ class AssistantViewModel(
 
     fun stopVoiceConversation() {
         _voiceConversationActive.value = false
+        pendingDirectSendJob?.cancel()
+        pendingDirectSendJob = null
+        pendingVoiceContinuationJob?.cancel()
+        pendingVoiceContinuationJob = null
         voiceController.stopListening()
         voiceController.interruptSpeech()
         voiceController.clearError()
         _voiceCaptureMode.value = VoiceCaptureMode.NONE
         _voiceTranscriptDraft.value = ""
+    }
+
+    override fun onCleared() {
+        _voiceConversationActive.value = false
+        pendingDirectSendJob?.cancel()
+        pendingDirectSendJob = null
+        pendingVoiceContinuationJob?.cancel()
+        pendingVoiceContinuationJob = null
+        voiceController.stopListening()
+        voiceController.stopSpeaking()
+        super.onCleared()
     }
 
     fun interruptAssistantSpeech() {
@@ -1977,16 +2044,29 @@ class AssistantViewModel(
     }
 
     private fun speakWithVoiceConversationContinuation(text: String, prefs: UserPreferences) {
+        pendingVoiceContinuationJob?.cancel()
+        pendingVoiceContinuationJob = null
         voiceController.speak(
             text = text,
             language = prefs.language,
             speechRate = prefs.ttsSpeechRate,
             pitch = prefs.ttsPitch,
             onComplete = {
-                viewModelScope.launch {
-                    if (_voiceConversationActive.value && prefs.voiceContinuousConversation) {
+                pendingVoiceContinuationJob?.cancel()
+                pendingVoiceContinuationJob = viewModelScope.launch {
+                    val latestPrefs = runCatching { preferencesRepo.preferencesFlow.first() }
+                        .getOrDefault(prefs)
+                    if (_voiceConversationActive.value &&
+                        latestPrefs.voiceContinuousConversation &&
+                        !latestPrefs.masterExternalLockdown
+                    ) {
                         delay(350L)
-                        if (_voiceConversationActive.value) {
+                        val refreshedPrefs = runCatching { preferencesRepo.preferencesFlow.first() }
+                            .getOrDefault(latestPrefs)
+                        if (_voiceConversationActive.value &&
+                            refreshedPrefs.voiceContinuousConversation &&
+                            !refreshedPrefs.masterExternalLockdown
+                        ) {
                             listenNextVoiceConversationTurn()
                         }
                     }

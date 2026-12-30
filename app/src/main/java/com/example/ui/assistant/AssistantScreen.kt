@@ -158,6 +158,8 @@ fun AssistantScreen(
                 PendingAudioAction.OPEN_VOICE_SETTINGS -> showVoiceSheet = true
                 PendingAudioAction.VOICE_CONVERSATION -> viewModel.startVoiceConversation()
             }
+        } else {
+            viewModel.voiceController.reportPermissionDenied()
         }
     }
 

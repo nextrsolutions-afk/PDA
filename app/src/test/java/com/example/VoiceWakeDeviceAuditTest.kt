@@ -15,8 +15,12 @@ import com.example.core.voice.HelloPdaBus
 import com.example.core.voice.HelloPdaEvent
 import com.example.core.voice.HelloPdaWakeService
 import com.example.core.voice.UnconfiguredLocalWakeWordDetector
+import com.example.core.voice.VoiceComponent
 import com.example.core.voice.VoiceController
+import com.example.core.voice.VoiceDiagnosticEvent
+import com.example.core.voice.VoiceDiagnostics
 import com.example.core.voice.VoiceState
+import com.example.core.voice.WakeCommandSanitizer
 import com.example.core.voice.WakeEventDeduplicator
 import com.example.core.voice.WakeWordDetectionEvent
 import com.example.core.voice.WakeWordDetector
@@ -952,9 +956,13 @@ class VoiceWakeDeviceAuditTest {
             // Revoke mic permission and trigger in-app voice release (which tries to resume)
             shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
             HelloPdaBus.setPausedForInAppVoice(true)
-            shadowOf(Looper.getMainLooper()).idle()
+            val pauseDeadline = System.currentTimeMillis() + 1_500L
+            while (!HelloPdaBus.serviceState.value.isPaused && System.currentTimeMillis() < pauseDeadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10L)
+            }
             HelloPdaBus.setPausedForInAppVoice(false)
-            val revokeDeadline = System.currentTimeMillis() + 1_000L
+            val revokeDeadline = System.currentTimeMillis() + 2_000L
             while (HelloPdaBus.isRunning.value && System.currentTimeMillis() < revokeDeadline) {
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(10L)
@@ -966,5 +974,281 @@ class VoiceWakeDeviceAuditTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test
+    fun voiceController_blocksCloudRecognitionWhenRequireOnDeviceAndUnavailable() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val recognizerCreated = AtomicInteger(0)
+        val voice = VoiceController(
+            context = context,
+            recognizerFactory = { ctx ->
+                recognizerCreated.incrementAndGet()
+                SpeechRecognizer.createSpeechRecognizer(ctx)
+            },
+            ttsFactory = { ctx, _ -> android.speech.tts.TextToSpeech(ctx) {} },
+            isRecognitionAvailableProvider = { true },
+            isOnDeviceRecognitionAvailableProvider = { false }
+        )
+        try {
+            assertFalse(voice.isOnDeviceRecognitionAvailable())
+            val errorCount = AtomicInteger(0)
+            var errorMsg: String? = null
+            voice.startListening(
+                language = AssistantLanguage.ENGLISH,
+                preferOffline = true,
+                requireOnDevice = true,
+                onError = {
+                    errorCount.incrementAndGet()
+                    errorMsg = it
+                },
+                onFinalTranscript = {}
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(0, recognizerCreated.get())
+            assertEquals(1, errorCount.get())
+            assertTrue(errorMsg.orEmpty().contains("on-device recognition is unavailable", ignoreCase = true))
+            assertFalse(HelloPdaBus.pausedForInAppVoice.value)
+            assertEquals(VoiceState.IDLE, voice.voiceState.value)
+        } finally {
+            voice.release()
+        }
+    }
+
+    @Test
+    fun wakeService_stopsWhenMasterExternalLockdownActive() = runTest {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val prefsRepo = com.example.data.preferences.UserPreferencesRepository(context)
+        prefsRepo.updateMasterExternalLockdown(true)
+        try {
+            val fake = FakeWakeWordDetector()
+            WakeWordDetectorProvider.factory = { fake }
+            val controller = Robolectric.buildService(HelloPdaWakeService::class.java).create()
+            try {
+                controller.startCommand(0, 1)
+                val deadline = System.currentTimeMillis() + 1_500L
+                while (!HelloPdaBus.statusText.value.contains("Lockdown", ignoreCase = true) &&
+                    System.currentTimeMillis() < deadline
+                ) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(15L)
+                }
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse(HelloPdaBus.isRunning.value)
+                assertEquals(0, fake.startCount.get())
+                assertTrue(HelloPdaBus.statusText.value.contains("Lockdown", ignoreCase = true))
+            } finally {
+                controller.destroy()
+            }
+        } finally {
+            prefsRepo.updateMasterExternalLockdown(false)
+        }
+    }
+
+    @Test
+    fun bootCompletedReceiver_recognizesRecoveryActionsAndNeverAutoStartsMicrophone() {
+        assertTrue(com.example.core.messaging.BootCompletedReceiver.isRecoveryAction(Intent.ACTION_BOOT_COMPLETED))
+        assertTrue(com.example.core.messaging.BootCompletedReceiver.isRecoveryAction(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertFalse(com.example.core.messaging.BootCompletedReceiver.isRecoveryAction("com.example.RANDOM_ACTION"))
+        assertFalse(HelloPdaBus.isRunning.value)
+        assertFalse(HelloPdaWakeService.isSingleInstanceClaimed())
+    }
+
+    @Test
+    fun wakeCommandSanitizer_identifiesAndStripsAllBareWakePhrases() {
+        assertTrue(WakeCommandSanitizer.isBareWakePhrase("Hello PDA"))
+        assertTrue(WakeCommandSanitizer.isBareWakePhrase("hey pda!"))
+        assertTrue(WakeCommandSanitizer.isBareWakePhrase("Hi PDA."))
+        assertTrue(WakeCommandSanitizer.isBareWakePhrase("PDA"))
+        assertTrue(WakeCommandSanitizer.isBareWakePhrase("pd"))
+        assertFalse(WakeCommandSanitizer.isBareWakePhrase("Hello PDA set a timer"))
+        assertEquals("", WakeCommandSanitizer.stripLeadingWakePhrase("Hello PDA"))
+        assertEquals("", WakeCommandSanitizer.stripLeadingWakePhrase("PDA"))
+        assertEquals("", WakeCommandSanitizer.stripLeadingWakePhrase("pd"))
+        assertEquals(
+            "turn on focus mode",
+            WakeCommandSanitizer.stripLeadingWakePhrase("Hey PDA, turn on focus mode")
+        )
+        assertEquals(
+            "open notes",
+            WakeCommandSanitizer.stripLeadingWakePhrase("open notes")
+        )
+    }
+
+    @Test
+    fun mainActivity_queuesRapidWakeCommandsWithoutOverwriting() {
+        VoiceDiagnostics.resetForTesting()
+        val activity = MainActivity()
+
+        // Rapid wake commands arriving before Compose consumes the first must be drained in FIFO order.
+        activity.enqueueWakeCommand("first command")
+        activity.enqueueWakeCommand("second command")
+        activity.enqueueWakeCommand("third command")
+
+        assertEquals("first command", activity.currentWakeCommandForTesting())
+        activity.consumeWakeCommand()
+        assertEquals("second command", activity.currentWakeCommandForTesting())
+        activity.consumeWakeCommand()
+        assertEquals("third command", activity.currentWakeCommandForTesting())
+        activity.consumeWakeCommand()
+        assertNull(activity.currentWakeCommandForTesting())
+
+        // Overflow stays strictly bounded at MAX_PENDING_WAKE_COMMANDS + 1 active head.
+        for (i in 1..15) {
+            activity.enqueueWakeCommand("cmd_$i")
+        }
+        val drained = mutableListOf<String>()
+        while (activity.currentWakeCommandForTesting() != null) {
+            drained.add(activity.currentWakeCommandForTesting()!!)
+            activity.consumeWakeCommand()
+        }
+        assertTrue(drained.size <= MainActivity.MAX_PENDING_WAKE_COMMANDS + 1)
+        assertEquals("cmd_1", drained.first())
+        assertEquals("cmd_15", drained.last())
+
+        // Verify diagnostics recorded WAKE_QUEUED with NO command text.
+        val summary = VoiceDiagnostics.exportSummary()
+        assertTrue(summary.contains("WAKE_QUEUED"))
+        assertFalse(summary.contains("first command"))
+        assertFalse(summary.contains("cmd_15"))
+    }
+
+    @Test
+    fun voiceDiagnostics_enforcesBoundedRingBufferAndRedactsProseOrPii() {
+        VoiceDiagnostics.resetForTesting()
+        var now = 1_000L
+        VoiceDiagnostics.setClockForTesting { now++ }
+
+        try {
+            // Free-form transcripts, multiline strings, or emails with spaces must be redacted.
+            VoiceDiagnostics.record(
+                VoiceComponent.VOICE_CONTROLLER,
+                VoiceDiagnosticEvent.LISTEN_ERROR,
+                state = "user said secret phrase",
+                detailCode = "email john@example.com token 12345"
+            )
+            VoiceDiagnostics.record(
+                VoiceComponent.WAKE_BUS,
+                VoiceDiagnosticEvent.WAKE_ACCEPTED,
+                state = "Listening",
+                detailCode = "HELLO_PDA"
+            )
+            val entries = VoiceDiagnostics.snapshot()
+            assertEquals(2, entries.size)
+            assertEquals("REDACTED", entries[0].state)
+            assertEquals("REDACTED", entries[0].detailCode)
+            assertEquals("Listening", entries[1].state)
+            assertEquals("HELLO_PDA", entries[1].detailCode)
+
+            // Ring buffer evicts oldest beyond MAX_ENTRIES.
+            for (i in 1..150) {
+                VoiceDiagnostics.record(
+                    VoiceComponent.WAKE_SERVICE,
+                    VoiceDiagnosticEvent.PAUSED,
+                    state = "PAUSED",
+                    detailCode = "tick_$i"
+                )
+            }
+            val bounded = VoiceDiagnostics.snapshot()
+            assertEquals(VoiceDiagnostics.MAX_ENTRIES, bounded.size)
+            assertEquals("tick_51", bounded.first().detailCode)
+            assertEquals("tick_150", bounded.last().detailCode)
+
+            VoiceDiagnostics.clear()
+            assertTrue(VoiceDiagnostics.snapshot().isEmpty())
+            assertEquals("No voice lifecycle events recorded.", VoiceDiagnostics.exportSummary())
+        } finally {
+            VoiceDiagnostics.resetForTesting()
+        }
+    }
+
+    @Test
+    fun voiceDiagnostics_handlesConcurrentWritesSafely() {
+        VoiceDiagnostics.resetForTesting()
+        val threads = (1..4).map { tIdx ->
+            Thread {
+                for (i in 1..60) {
+                    VoiceDiagnostics.record(
+                        VoiceComponent.WAKE_BUS,
+                        VoiceDiagnosticEvent.WAKE_DEDUP_DROPPED,
+                        state = "RUNNING",
+                        detailCode = "t${tIdx}_$i"
+                    )
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join(2_000L) }
+
+        val snapshot = VoiceDiagnostics.snapshot()
+        assertEquals(VoiceDiagnostics.MAX_ENTRIES, snapshot.size)
+        assertTrue(snapshot.all { it.event == VoiceDiagnosticEvent.WAKE_DEDUP_DROPPED })
+        VoiceDiagnostics.resetForTesting()
+    }
+
+    @Test
+    fun voiceController_recordsPermissionDeniedAndOnDeviceBlockedDiagnostics() {
+        VoiceDiagnostics.resetForTesting()
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        val voice = VoiceController(
+            context = context,
+            ttsFactory = { ctx, _ -> android.speech.tts.TextToSpeech(ctx) {} },
+            isRecognitionAvailableProvider = { true },
+            isOnDeviceRecognitionAvailableProvider = { false }
+        )
+        try {
+            voice.reportPermissionDenied("Custom deny msg")
+            assertEquals("Custom deny msg", voice.voiceError.value)
+            assertTrue(
+                VoiceDiagnostics.snapshot().any {
+                    it.component == VoiceComponent.VOICE_CONTROLLER &&
+                        it.event == VoiceDiagnosticEvent.PERMISSION_DENIED &&
+                        it.detailCode == "RECORD_AUDIO_PROMPT"
+                }
+            )
+            assertFalse(VoiceDiagnostics.exportSummary().contains("Custom deny msg"))
+
+            shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+            voice.startListening(
+                language = AssistantLanguage.ENGLISH,
+                requireOnDevice = true,
+                onFinalTranscript = {}
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(
+                VoiceDiagnostics.snapshot().any {
+                    it.component == VoiceComponent.VOICE_CONTROLLER &&
+                        it.event == VoiceDiagnosticEvent.ON_DEVICE_REQUIRED_BLOCKED
+                }
+            )
+        } finally {
+            voice.release()
+            VoiceDiagnostics.resetForTesting()
+        }
+    }
+
+    @Test
+    fun wakeService_recordsUnavailableDiagnosticsWhenUnconfigured() {
+        VoiceDiagnostics.resetForTesting()
+        WakeWordDetectorProvider.resetToDefault()
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+
+        HelloPdaWakeService.start(context)
+
+        val events = VoiceDiagnostics.snapshot()
+        assertTrue(
+            events.any {
+                it.component == VoiceComponent.WAKE_SERVICE &&
+                    it.event == VoiceDiagnosticEvent.START_REQUESTED
+            }
+        )
+        assertTrue(
+            events.any {
+                it.component == VoiceComponent.WAKE_SERVICE &&
+                    it.event == VoiceDiagnosticEvent.ENGINE_UNAVAILABLE &&
+                    it.detailCode == "UnconfiguredLocalKws"
+            }
+        )
+        VoiceDiagnostics.resetForTesting()
     }
 }

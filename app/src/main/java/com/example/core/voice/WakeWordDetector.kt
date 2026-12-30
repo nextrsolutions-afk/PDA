@@ -87,6 +87,23 @@ object WakeCommandSanitizer {
             .trim()
             .take(MAX_EVENT_ID_LENGTH)
     }
+
+    private val BARE_WAKE_PHRASE_SET = setOf("hello pda", "hey pda", "hi pda", "pda", "pd")
+    private val LEADING_WAKE_PREFIX_REGEX = Regex("^(?i)(?:hello|hey|hi)\\s+pda[,:;\\-!\\s]*")
+
+    fun isBareWakePhrase(raw: String?): Boolean {
+        val normalized = sanitizeCommand(raw)
+            .trimEnd('.', '!', '?', ',', ':', ';')
+            .lowercase()
+        return normalized in BARE_WAKE_PHRASE_SET
+    }
+
+    fun stripLeadingWakePhrase(raw: String?): String {
+        val clean = sanitizeCommand(raw)
+        if (clean.isEmpty()) return ""
+        val stripped = clean.replace(LEADING_WAKE_PREFIX_REGEX, "").trim()
+        return if (isBareWakePhrase(clean) || isBareWakePhrase(stripped)) "" else stripped
+    }
 }
 
 sealed class WakeWordDetectorState {

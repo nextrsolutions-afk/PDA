@@ -318,11 +318,12 @@ fun PdaApp(
         }
 
         LaunchedEffect(externalWakeCommand) {
-            if (!externalWakeCommand.isNullOrBlank()) {
-                if (externalWakeCommand == "Hello PDA") {
+            val wake = externalWakeCommand
+            if (!wake.isNullOrBlank()) {
+                if (com.example.core.voice.WakeCommandSanitizer.isBareWakePhrase(wake)) {
                     triggerVoiceOnAssistant = true
-                } else {
-                    assistantViewModel.handleWakeCommand(externalWakeCommand)
+                } else if (prefs.voiceCommandRoutingEnabled) {
+                    assistantViewModel.handleWakeCommand(wake)
                 }
                 onConsumeExternalWakeCommand()
                 navigateTopLevel(PdaRoute.Assistant)

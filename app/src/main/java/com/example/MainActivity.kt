@@ -22,9 +22,46 @@ data class IncomingSharedContent(
 )
 
 class MainActivity : FragmentActivity() {
+    private val wakeQueueLock = Any()
+    private val pendingWakeCommands = java.util.ArrayDeque<String>(MAX_PENDING_WAKE_COMMANDS)
     private val wakeCommandState = mutableStateOf<String?>(null)
     private val incomingShareState = mutableStateOf<IncomingSharedContent?>(null)
     private var appContainer: PdaAppContainer? = null
+
+    internal fun enqueueWakeCommand(command: String) {
+        val clean = com.example.core.voice.WakeCommandSanitizer.sanitizeCommand(command)
+        if (clean.isEmpty()) return
+        val nextHead: String? = synchronized(wakeQueueLock) {
+            if (wakeCommandState.value == null && pendingWakeCommands.isEmpty()) {
+                wakeCommandState.value = clean
+                clean
+            } else {
+                if (pendingWakeCommands.size >= MAX_PENDING_WAKE_COMMANDS) {
+                    pendingWakeCommands.removeFirst()
+                }
+                pendingWakeCommands.addLast(clean)
+                wakeCommandState.value
+            }
+        }
+        com.example.core.voice.VoiceDiagnostics.record(
+            com.example.core.voice.VoiceComponent.MAIN_ACTIVITY,
+            com.example.core.voice.VoiceDiagnosticEvent.WAKE_QUEUED,
+            state = if (nextHead != null) "PENDING" else "IDLE",
+            detailCode = if (com.example.core.voice.WakeCommandSanitizer.isBareWakePhrase(clean)) "bare_wake" else "command"
+        )
+    }
+
+    internal fun consumeWakeCommand() {
+        synchronized(wakeQueueLock) {
+            wakeCommandState.value = if (pendingWakeCommands.isNotEmpty()) {
+                pendingWakeCommands.removeFirst()
+            } else {
+                null
+            }
+        }
+    }
+
+    internal fun currentWakeCommandForTesting(): String? = wakeCommandState.value
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,7 +80,7 @@ class MainActivity : FragmentActivity() {
             PdaApp(
                 container = container,
                 externalWakeCommand = wakeCommandState.value,
-                onConsumeExternalWakeCommand = { wakeCommandState.value = null },
+                onConsumeExternalWakeCommand = { consumeWakeCommand() },
                 incomingSharedContent = incomingShareState.value,
                 onConsumeIncomingShare = { incomingShareState.value = null }
             )
@@ -76,7 +113,7 @@ class MainActivity : FragmentActivity() {
         )
         if (cmd.isNotEmpty()) {
             if (HelloPdaBus.markWakeEventHandled(eventId.ifEmpty { null }, cmd)) {
-                wakeCommandState.value = cmd
+                enqueueWakeCommand(cmd)
             }
             incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
             incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_EVENT_ID)
@@ -127,5 +164,9 @@ class MainActivity : FragmentActivity() {
                 )
             }
         }
+    }
+
+    companion object {
+        internal const val MAX_PENDING_WAKE_COMMANDS = 8
     }
 }

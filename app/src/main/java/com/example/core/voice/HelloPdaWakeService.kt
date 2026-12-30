@@ -121,7 +121,15 @@ object HelloPdaBus {
             eventId = WakeCommandSanitizer.sanitizeEventId(event.eventId),
             trailingCommand = WakeCommandSanitizer.sanitizeCommand(event.trailingCommand)
         )
-        if (!detectorDeduplicator.shouldAccept(sanitizedEvent)) return false
+        if (!detectorDeduplicator.shouldAccept(sanitizedEvent)) {
+            VoiceDiagnostics.record(
+                VoiceComponent.WAKE_BUS,
+                VoiceDiagnosticEvent.WAKE_DEDUP_DROPPED,
+                state = _serviceState.value.detectorState.javaClass.simpleName,
+                detailCode = sanitizedEvent.phrase.name
+            )
+            return false
+        }
         val command = sanitizedEvent.dispatchCommand
         _lastHeardPhrase.value = if (sanitizedEvent.trailingCommand.isNotBlank()) {
             WakeCommandSanitizer.sanitizeCommand(
@@ -130,6 +138,12 @@ object HelloPdaBus {
         } else {
             sanitizedEvent.phrase.phraseText
         }
+        VoiceDiagnostics.record(
+            VoiceComponent.WAKE_BUS,
+            VoiceDiagnosticEvent.WAKE_ACCEPTED,
+            state = _serviceState.value.detectorState.javaClass.simpleName,
+            detailCode = sanitizedEvent.phrase.name
+        )
         _events.tryEmit(HelloPdaEvent.WakeDetected(sanitizedEvent))
         _wakeCommands.tryEmit(command)
         return true
@@ -233,6 +247,7 @@ class HelloPdaWakeService : Service() {
     private var detectorStateJob: Job? = null
     private var detectorEventsJob: Job? = null
     private var pauseObserverJob: Job? = null
+    private var privacyObserverJob: Job? = null
     private var pendingRetryRunnable: Runnable? = null
 
     @Volatile
@@ -332,6 +347,12 @@ class HelloPdaWakeService : Service() {
         }
 
         if (!hasAudioPermission(this)) {
+            VoiceDiagnostics.record(
+                VoiceComponent.WAKE_SERVICE,
+                VoiceDiagnosticEvent.PERMISSION_DENIED,
+                state = "STOPPED",
+                detailCode = "RECORD_AUDIO"
+            )
             stopWakeService(statusMessage = "Microphone permission required")
             return START_NOT_STICKY
         }
@@ -356,6 +377,7 @@ class HelloPdaWakeService : Service() {
         refreshPowerState()
         registerSystemReceiverIfNeeded()
         observeInAppVoicePauseIfNeeded()
+        observePrivacyLockdownIfNeeded()
         audioFocusManager?.startRouteMonitoring()
 
         // Idempotent guard: repeated start requests while already listening do not thrash the detector.
@@ -378,6 +400,19 @@ class HelloPdaWakeService : Service() {
                 prefsRepo?.preferencesFlow?.first()
             }.getOrNull()
             if (generation != startGeneration.get() || !shouldKeepListening) return@launch
+            if (prefs?.masterExternalLockdown == true) {
+                mainHandler.post {
+                    if (generation != startGeneration.get()) return@post
+                    VoiceDiagnostics.record(
+                        VoiceComponent.WAKE_SERVICE,
+                        VoiceDiagnosticEvent.LOCKDOWN_STOP,
+                        state = "STOPPED",
+                        detailCode = "on_start"
+                    )
+                    stopWakeService(statusMessage = LOCKDOWN_STOP_MESSAGE)
+                }
+                return@launch
+            }
             preferredLocaleTag = prefs?.language?.localeTag ?: "en-US"
 
             val engine = ensureDetectorCreated(generation)
@@ -414,6 +449,12 @@ class HelloPdaWakeService : Service() {
                 }
 
                 if (!hasAudioPermission(this@HelloPdaWakeService)) {
+                    VoiceDiagnostics.record(
+                        VoiceComponent.WAKE_SERVICE,
+                        VoiceDiagnosticEvent.PERMISSION_REVOKED,
+                        state = "STOPPED",
+                        detailCode = "post_init"
+                    )
                     stopWakeService(statusMessage = "Microphone permission revoked; stopped.")
                     return@post
                 }
@@ -561,6 +602,12 @@ class HelloPdaWakeService : Service() {
             HelloPdaBus.updateServiceState {
                 it.copy(lastLaunchError = errorMsg)
             }
+            VoiceDiagnostics.record(
+                VoiceComponent.WAKE_SERVICE,
+                VoiceDiagnosticEvent.BAL_FALLBACK_NOTIFIED,
+                state = "RUNNING",
+                detailCode = launchResult.exceptionOrNull()?.javaClass?.simpleName ?: "bal_blocked"
+            )
             postWakeFallbackNotification(sanitizedCommand, sanitizedEventId)
         } else {
             HelloPdaBus.updateServiceState {
@@ -839,6 +886,28 @@ class HelloPdaWakeService : Service() {
         }
     }
 
+    private fun observePrivacyLockdownIfNeeded() {
+        if (privacyObserverJob?.isActive == true) return
+        val repo = prefsRepo ?: return
+        privacyObserverJob = serviceScope.launch {
+            repo.preferencesFlow.collect { prefs ->
+                if (prefs.masterExternalLockdown) {
+                    mainHandler.post {
+                        if (shouldKeepListening) {
+                            VoiceDiagnostics.record(
+                                VoiceComponent.WAKE_SERVICE,
+                                VoiceDiagnosticEvent.LOCKDOWN_STOP,
+                                state = "STOPPED",
+                                detailCode = "runtime_observer"
+                            )
+                            stopWakeService(statusMessage = LOCKDOWN_STOP_MESSAGE)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun activeListeningMessage(engineName: String): String {
         val label = if (engineName.isNotBlank()) "[$engineName]" else ""
         val base = "Listening locally for wake phrase ($preferredLocaleTag) $label".trim()
@@ -901,6 +970,8 @@ class HelloPdaWakeService : Service() {
         startJob = null
         pauseObserverJob?.cancel()
         pauseObserverJob = null
+        privacyObserverJob?.cancel()
+        privacyObserverJob = null
         unregisterSystemReceiver()
         mainHandler.removeCallbacksAndMessages(null)
         val lastDetectorState = detector?.state?.value ?: WakeWordDetectorState.Stopped
@@ -943,6 +1014,7 @@ class HelloPdaWakeService : Service() {
         cancelPendingRetry()
         startJob?.cancel()
         pauseObserverJob?.cancel()
+        privacyObserverJob?.cancel()
         unregisterSystemReceiver()
         mainHandler.removeCallbacksAndMessages(null)
         releaseDetector()
@@ -969,6 +1041,12 @@ class HelloPdaWakeService : Service() {
                 activeEngineName = engineName
             )
         }
+        VoiceDiagnostics.record(
+            VoiceComponent.WAKE_SERVICE,
+            VoiceDiagnosticEvent.DESTROYED,
+            state = "STOPPED",
+            detailCode = preserveDetectorState.javaClass.simpleName
+        )
         super.onDestroy()
     }
 
@@ -1030,6 +1108,7 @@ class HelloPdaWakeService : Service() {
         const val ACTION_STOP = "com.example.action.STOP_HELLO_PDA"
         const val EXTRA_WAKE_COMMAND = "extra_wake_command"
         const val EXTRA_WAKE_EVENT_ID = "extra_wake_event_id"
+        internal const val LOCKDOWN_STOP_MESSAGE = "Stopped: Master External Lockdown is active."
         private const val MAX_BACKOFF_MS = 15_000L
 
         private val activeInstanceRunning = AtomicBoolean(false)
@@ -1092,7 +1171,18 @@ class HelloPdaWakeService : Service() {
         }
 
         fun start(context: Context) {
+            VoiceDiagnostics.record(
+                VoiceComponent.WAKE_SERVICE,
+                VoiceDiagnosticEvent.START_REQUESTED,
+                state = if (HelloPdaBus.isRunning.value) "RUNNING" else "STOPPED"
+            )
             if (!hasAudioPermission(context)) {
+                VoiceDiagnostics.record(
+                    VoiceComponent.WAKE_SERVICE,
+                    VoiceDiagnosticEvent.PERMISSION_DENIED,
+                    state = "STOPPED",
+                    detailCode = "RECORD_AUDIO"
+                )
                 HelloPdaBus.updateRunning(false, "Microphone permission required")
                 return
             }
@@ -1100,6 +1190,12 @@ class HelloPdaWakeService : Service() {
             if (!availability.available) {
                 val reason = availability.reason ?: UnconfiguredLocalWakeWordDetector.UNAVAILABLE_REASON
                 val missing = availability.missingDependency ?: UnconfiguredLocalWakeWordDetector.MISSING_DEPENDENCY_SUMMARY
+                VoiceDiagnostics.record(
+                    VoiceComponent.WAKE_SERVICE,
+                    VoiceDiagnosticEvent.ENGINE_UNAVAILABLE,
+                    state = "STOPPED",
+                    detailCode = availability.engineName
+                )
                 HelloPdaBus.updateServiceState {
                     it.copy(
                         isRunning = false,
@@ -1119,6 +1215,12 @@ class HelloPdaWakeService : Service() {
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }.onFailure { err ->
+                VoiceDiagnostics.record(
+                    VoiceComponent.WAKE_SERVICE,
+                    VoiceDiagnosticEvent.START_REJECTED,
+                    state = "STOPPED",
+                    detailCode = err.javaClass.simpleName
+                )
                 HelloPdaBus.updateRunning(false, err.localizedMessage ?: "Unable to start wake service")
             }
         }

@@ -155,9 +155,20 @@ fun PhoneControlScreen(
         val micGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
             container.deviceManager.hasPermission(Manifest.permission.RECORD_AUDIO)
         if (micGranted) {
-            HelloPdaWakeService.start(context)
-            scope.launch { container.preferencesRepository.updateHelloPdaBackgroundEnabled(true) }
-            actionFeedback = "Started Hello PDA Foreground Wake Listener."
+            if (prefs.masterExternalLockdown) {
+                actionFeedback = "Blocked: disable Master External Lockdown before starting the background wake listener."
+            } else {
+                HelloPdaWakeService.start(context)
+                val latestState = HelloPdaBus.serviceState.value
+                val unavailable = latestState.detectorState is com.example.core.voice.WakeWordDetectorState.Unavailable
+                if (unavailable) {
+                    scope.launch { container.preferencesRepository.updateHelloPdaBackgroundEnabled(false) }
+                    actionFeedback = latestState.statusText
+                } else {
+                    scope.launch { container.preferencesRepository.updateHelloPdaBackgroundEnabled(true) }
+                    actionFeedback = latestState.statusText.ifBlank { "Requested Hello PDA Foreground Wake Listener." }
+                }
+            }
         } else {
             actionFeedback = "RECORD_AUDIO permission is required for Hello PDA wake listener."
         }

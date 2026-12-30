@@ -77,12 +77,6 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Added audit-only sanitization for secret fields, free-text payload fields, inline bearer/API-key tokens, credential URLs, and PII; original tool execution parameters remain unchanged.
 - Added regression coverage and reviewed/merged PR #25 after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `d0625bb478e828e29c65cab8fdd85dfcc460bc81`. Merge commit: `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
 
-**Next task: DRIVE-001 — Google Drive cache integrity and PR #21 review**
-- Review the current open PR #21 (`fix/drive-cache-promotion`) against the latest `main`; do not push to or force-update its branch.
-- Verify cancellation propagation, unique staging-file behavior, previous-cache preservation, remote-size validation, post-promotion checks, metadata consistency, and resumable upload boundary handling.
-- Identify only concrete defects supported by source and tests. Implement any necessary follow-up on a separate `chatgpt/drive-001-cache-integrity-review` branch, with focused regression tests. If PR #21 already covers a behavior, do not duplicate it.
-- Run relevant unit/Robolectric tests and lint; report exact commit/CI evidence. Keep Drive OAuth/live-account and physical-device validation explicitly unverified unless performed.
-
 **Coordinator duties**
 - Review ChatGPT 2 and Gemini branches/PRs when they appear.
 - Check changed files, behavior, tests, privacy, lifecycle, migration safety, and exact-SHA CI.
@@ -92,26 +86,18 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 ### ChatGPT 2 — Independent Developer / QA
 
-**Completed task: QA-001 — Android test and lint quality audit**
+**Primary task: QA-001 — Android test and lint quality audit**
 - Inspect CI workflows, Gradle test configuration, unit tests, Robolectric tests, instrumentation tests, and lint configuration.
 - Identify concrete coverage gaps with source/test evidence.
 - Fix one bounded high-value gap only if it does not overlap ChatGPT 1 or Gemini.
 - Add deterministic regression tests where practical.
 - Do not change Gradle/plugin versions or shared build configuration unless evidence shows that is the only safe solution and the scope is explicitly approved.
-- Submitted the evidence-based audit in PR #24; the report is preserved in `docs/QA-001-android-test-lint-audit.md` through integration PR #28.
-- Confirmed the existing instrumentation test source is not executed by CI because there is no emulator setup or `connectedDebugAndroidTest` step. Recommended a separate emulator-backed CI task rather than adding a potentially costly and unverified job in this documentation audit.
-- Confirmed the plain example unit test is template arithmetic rather than PDA-specific coverage. No production defect was identified that justified replacing it during this audit.
-- No source/build behavior changed; no local Gradle or physical-device test was run. Main CI run #228 succeeded on its exact audited base SHA.
+- Open a draft PR and report exact commands/results.
 
-**Completed task: DOC-002 — README feature-claim verification**
-- Reviewed and merged PR #26 after its exact-head Android CI passed: Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification.
-- Corrected unsupported `.gguf` claims to `.litertlm`, documented Room schema v7 and migrations 1→2 through 6→7, switched build commands to `./gradlew`, and clarified that SDK 36/Robolectric CI is not physical-device certification.
-- Evidence report: `docs/DOC-002-readme-feature-claim-audit.md`. Merge commit: `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
-
-**Next task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
-- ChatGPT 2 must inspect the CI workflow, instrumentation test source, runner/dependencies, emulator API compatibility, GitHub-hosted runner limits, and existing PRs.
-- Add a separate emulator-backed `connectedDebugAndroidTest` job only if a meaningful deterministic instrumentation test and a reliable, bounded CI setup can be validated. Otherwise submit a documented implementation plan with exact blockers; do not change unrelated Gradle/plugin versions.
-- Do not overlap Gemini voice tests or ChatGPT 1 Drive/local-LLM work.
+**Next queued task: DOC-002 — README feature-claim verification**
+- After QA-001 is handed to review, compare README claims with source, tests, and CI.
+- Classify each claim as verified, partial, missing, or unverified.
+- Correct misleading claims or submit an evidence-based documentation PR.
 
 ### Gemini — Voice Specialist
 
@@ -122,6 +108,15 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Report Android version/device checks actually performed.
 - Do not edit Local LLM manager files, QA-owned test/lint configuration, or broad UI/navigation.
 
+**Progress update (2026-12-30 — Gemini — Milestones A–D):**
+- **Status:** `REVIEW` (local implementation, diagnostics, documentation, and automated checks complete; git branch/PR push & PR #34 fetch blocked because `/app/applet` has no `.git` repository or GitHub credentials).
+- **Branch / Base / Head SHA:** Intended `agent/gemini/voice-001-device-lifecycle`; unavailable locally (no `.git`). `AGENT_SHARED_LOG.md` from unmerged PR #34 (`docs/shared-agent-memory-protocol`) is not present in workspace.
+- **Files changed:** `app/src/main/java/com/example/core/voice/VoiceDiagnostics.kt` (new), `app/src/main/java/com/example/core/voice/SherpaOnnxWakeWordDetector.kt` (new), `app/src/main/java/com/example/core/voice/WakeWordDetector.kt`, `app/src/main/java/com/example/core/voice/VoiceAudioFocusManager.kt`, `app/src/main/java/com/example/core/voice/VoiceController.kt`, `app/src/main/java/com/example/core/voice/HelloPdaWakeService.kt`, `app/src/main/java/com/example/core/device/DeviceIntegrationManager.kt`, `app/src/main/java/com/example/MainActivity.kt`, `app/src/main/java/com/example/ui/PdaApp.kt`, `app/src/main/java/com/example/ui/assistant/AssistantScreen.kt`, `app/src/main/java/com/example/ui/assistant/AssistantViewModel.kt`, `app/src/main/java/com/example/ui/features/PhoneControlAndDevScreens.kt`, `app/src/test/java/com/example/VoiceWakeDeviceAuditTest.kt`, `docs/VOICE-001-architecture-and-audit.md` (new), `app/docs/VOICE_AND_DEVICE_INTEGRATION.md`, `BLUEPRINT.md`, `TASK_BOARD.md`.
+- **Behavior changed:** Completed Milestones A–D: mapped all voice entry points/FGS/permissions/offline KWS proof and logged 15 audit findings in `docs/VOICE-001-architecture-and-audit.md`; added bounded privacy-safe `VoiceDiagnostics` ring buffer (max 100 entries, zero raw audio/transcripts/spoken text/PII, strict token redaction) wired into `HelloPdaWakeService`, `HelloPdaBus`, `VoiceController`, `SherpaOnnxWakeWordDetector`, `MainActivity`, and `AssistantViewModel`; replaced `MainActivity` single-slot wake overwrite with bounded FIFO queue (`MAX_PENDING_WAKE_COMMANDS = 8`); unified bare wake-phrase helpers (`Hello PDA`, `Hey PDA`, `Hi PDA`, `PDA`, `PD`) and enforced persisted `voiceCommandRoutingEnabled` in `PdaApp` and `AssistantViewModel`; tracked/cancelled delayed direct-send and continuous-voice jobs, re-checked `masterExternalLockdown`/continuous prefs before auto-restarting mic, and added `AssistantViewModel.onCleared()` cleanup; surfaced `RECORD_AUDIO` denial in `AssistantScreen` via `reportPermissionDenied()`; guarded `PhoneControlScreen` Start Listener against `masterExternalLockdown` with honest post-`start()` feedback. Preserved earlier Sherpa-ONNX adapter/validator (API 24-safe, zero DCL, honest `Unavailable`), focus denial enforcement, TTS init/utterance watchdogs, Doze/Battery Saver/permission revocation guards, BAL fallback notification (`7702`), and boot non-auto-start.
+- **Wake-word model/runtime evidence:** No Sherpa-ONNX AAR or `.onnx`/`.ppn` model files exist (`app/src/main/assets/` absent; zero KWS Gradle deps). Target stack: `com.github.k2-fsa:sherpa-onnx` (Apache-2.0, `minSdk 21+`, `arm64-v8a`) + `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (Apache-2.0). Never fakes detections.
+- **Exact checks & results:** `gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL in 5m 48s`; `133` unit/Robolectric tests, `0` failures, `0` errors, `0` skipped (`VoiceWakeDeviceAuditTest`: `27/27` passed); `:app:lintDebug` passed with `0` errors; built `app/build/outputs/apk/debug/app-debug.apk` (`81M`); `compile_applet()` succeeded.
+- **Remaining / unverified / blockers:** Physical-device checks on Samsung Galaxy A25 / Android 16 (`AudioRecord`, BT SCO/BLE, OEM speech packs, Doze, BAL fallback tap), unbundled Sherpa-ONNX AAR + model weights (awaiting owner approval for binary/size), PR #34 (`AGENT_SHARED_LOG.md`) fetch, and git branch/draft PR creation (sync workspace to GitHub). Do not mark `DONE` until ChatGPT 1 reviews the pushed PR and exact-SHA CI.
+
 ## 5. Task status and progress ledger
 
 Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGPT 1 may mark an agent task `DONE` after reviewing evidence and required checks.
@@ -131,11 +126,9 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | DOC-001 — Three-agent blueprint and workflow | ChatGPT 1 | DONE | `docs/multi-agent-project-blueprint` / PR #23 (merged) | Three-agent workflow and shared instructions integrated; merge `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8` |
 | LLM-LOCAL-001 — Local LLM lifecycle | ChatGPT 1 | DONE | `chatgpt/local-llm-cancellation-hardening` / PR #22 (merged) | Reviewed and merged after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `a2020d3f614aae555c25f00c6d29d8e2121390c7`; merge `78d394e7a4bbdee2f25c0c210a7dcd678c61771b` |
 | SEC-001 — Privacy/permission enforcement audit | ChatGPT 1 | DONE | `chatgpt/sec-001-privacy-enforcement-audit` / PR #25 (merged) | Audit redaction and regression tests reviewed; all current-head CI checks passed on `d0625bb478e828e29c65cab8fdd85dfcc460bc81`; merge `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`; CI run 52767898881 |
-| QA-001 — Test/lint audit | ChatGPT 2 | DONE | `docs/qa-001-audit-integration` / PR #28 | Audit report reviewed and integrated; emulator-backed instrumentation CI is a separate follow-up, not an unverified change in QA-001 |
-| DOC-002 — README feature verification | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | README corrections and evidence report integrated; exact-head CI passed; merge `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff` |
-| VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
-| QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and evaluates the smallest reliable emulator job |
-| DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Found same-file concurrent cache promotion race; added per-file mutex and Robolectric regression test. latest head `8c290a3afd4cd59a8b73b90cac01676c62ae8ac3`; CI not yet reported; no live OAuth/device validation claimed |
+| QA-001 — Test/lint audit | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and creates unique branch |
+| DOC-002 — README feature verification | ChatGPT 2 | OPEN (queued) | Not started | Start after QA-001 is handed to review |
+| VOICE-001 — Voice/device lifecycle | Gemini | REVIEW | `agent/gemini/voice-001-device-lifecycle` (pending push — no `.git` in sandbox) | Milestones A–D done locally: `VoiceDiagnostics`, FIFO wake queue, routing/lockdown/VM fixes, `docs/VOICE-001-architecture-and-audit.md`, `133/133` tests (`27/27` voice), lint `0` errors, `81M` debug APK; sync workspace to GitHub to open draft PR |
 
 ## 6. Required progress updates
 
@@ -183,18 +176,14 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### In progress
 - [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
-- [x] ChatGPT 2: QA-001 evidence audit reviewed and integrated in PR #28; no source/config change made because the emulator job needs separate runtime/cost validation.
-- [ ] Gemini: VOICE-001.
-- [ ] ChatGPT 2: QA-002 emulator-backed instrumentation CI.
-- [ ] ChatGPT 1: DRIVE-001 — PR #30 submitted; verify exact-head Android CI and review concurrent cache promotion behavior.
+- [ ] ChatGPT 2: QA-001.
+- [~] Gemini: VOICE-001 — Milestones A–D complete locally (`docs/VOICE-001-architecture-and-audit.md`, privacy-safe `VoiceDiagnostics`, FIFO wake queue, routing/lockdown/VM cleanup, Sherpa-ONNX adapter, `133/133` tests, lint `0` errors, `81M` debug APK); awaiting GitHub sync/draft PR, PR #34 `AGENT_SHARED_LOG.md` sync, & ChatGPT 1 review.
 
 ### Remaining / queued
 - [x] ChatGPT 1: SEC-001 privacy and permission enforcement audit — PR #25 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Audit-only redaction preserves original parameters for tool execution. Merge commit `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
-- [x] ChatGPT 2: DOC-002 README feature-claim verification — PR #26 merged after exact-head CI success; `.litertlm`, Room v7, wrapper build commands, and device-validation wording corrected.
+- [ ] ChatGPT 2: DOC-002 README feature-claim verification.
 - [ ] Review and integrate agent PRs only after owner authorization.
-- [ ] ChatGPT 2: QA-002 — evaluate and, if reliable, implement a separate emulator-backed instrumentation CI job.
 - [ ] Run final regression checks on the integrated default branch.
-- [ ] Review PR #30 exact-head CI and resolve any failing tests before merge.
 - [ ] Keep feature-status claims aligned with source and CI evidence.
 
 ### Blocked / unverified

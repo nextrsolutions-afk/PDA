@@ -35,6 +35,7 @@ class VoiceController(
     private val recognizerFactory: ((Context) -> SpeechRecognizer)? = null,
     private val ttsFactory: ((Context, TextToSpeech.OnInitListener) -> TextToSpeech)? = null,
     private val isRecognitionAvailableProvider: ((Context) -> Boolean)? = null,
+    private val isOnDeviceRecognitionAvailableProvider: ((Context) -> Boolean)? = null,
     private val ttsInitTimeoutMs: Long = TTS_INIT_TIMEOUT_MS
 ) {
     private val appContext = context.applicationContext
@@ -80,6 +81,7 @@ class VoiceController(
     private var processingWatchdog: Runnable? = null
     private var wakePhraseMode = false
     private var currentPreferOffline = false
+    private var currentRequireOnDevice = false
     private var listeningPauseHeld = false
     private var speakingPauseHeld = false
     private var manuallyStopped = false
@@ -148,6 +150,12 @@ class VoiceController(
             AudioInterruptionEvent.FocusLostTransient -> {
                 val msg = "Audio focus interrupted by another app."
                 _lastInterruption.value = msg
+                VoiceDiagnostics.record(
+                    VoiceComponent.AUDIO_FOCUS,
+                    VoiceDiagnosticEvent.FOCUS_INTERRUPTED,
+                    state = _voiceState.value.name,
+                    detailCode = event.javaClass.simpleName
+                )
                 if (_voiceState.value == VoiceState.SPEAKING) {
                     stopSpeaking()
                 }
@@ -223,6 +231,12 @@ class VoiceController(
             } else {
                 "Text-to-Speech engine unavailable (status $status)."
             }
+            VoiceDiagnostics.record(
+                VoiceComponent.VOICE_CONTROLLER,
+                if (ok) VoiceDiagnosticEvent.TTS_READY else VoiceDiagnosticEvent.TTS_UNAVAILABLE,
+                state = _voiceState.value.name,
+                detailCode = "status_$status"
+            )
             if (shouldConfigureListener && targetEngine != null) {
                 runCatching {
                     targetEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -296,6 +310,12 @@ class VoiceController(
             if (timedOut) {
                 _ttsAvailable.value = false
                 _ttsStatusMessage.value = "Text-to-Speech engine timed out during initialization."
+                VoiceDiagnostics.record(
+                    VoiceComponent.VOICE_CONTROLLER,
+                    VoiceDiagnosticEvent.TTS_INIT_TIMEOUT,
+                    state = _voiceState.value.name,
+                    detailCode = "init_timeout"
+                )
             }
         }
         synchronized(ttsLock) {
@@ -340,6 +360,12 @@ class VoiceController(
             val engine = synchronized(ttsLock) { textToSpeech }
             runCatching { engine?.stop() }
             _ttsStatusMessage.value = "Text-to-Speech timed out."
+            VoiceDiagnostics.record(
+                VoiceComponent.VOICE_CONTROLLER,
+                VoiceDiagnosticEvent.TTS_TIMEOUT,
+                state = _voiceState.value.name,
+                detailCode = "utterance_timeout"
+            )
             completeUtteranceIfActive(utteranceId)?.invoke()
         }
         synchronized(ttsLock) { ttsWatchdog = runnable }
@@ -478,6 +504,9 @@ class VoiceController(
      * Note: on API < 31 offline availability is determined by the active recognition provider.
      */
     fun isOnDeviceRecognitionAvailable(): Boolean {
+        isOnDeviceRecognitionAvailableProvider?.let { provider ->
+            return runCatching { provider(appContext) }.getOrDefault(false)
+        }
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
             return false
         }
@@ -490,6 +519,7 @@ class VoiceController(
         language: AssistantLanguage,
         wakePhraseOnly: Boolean = false,
         preferOffline: Boolean = false,
+        requireOnDevice: Boolean = false,
         onError: ((String) -> Unit)? = null,
         onFinalTranscript: (String) -> Unit
     ) {
@@ -511,12 +541,37 @@ class VoiceController(
         if (!hasAudioPermission()) {
             val msg = "Microphone permission is required for voice input."
             _voiceError.value = msg
+            VoiceDiagnostics.record(
+                VoiceComponent.VOICE_CONTROLLER,
+                VoiceDiagnosticEvent.PERMISSION_DENIED,
+                state = _voiceState.value.name,
+                detailCode = "RECORD_AUDIO"
+            )
+            safeOnError(msg)
+            return
+        }
+        if (requireOnDevice && !isOnDeviceRecognitionAvailable()) {
+            val msg = "External lockdown or Local Private Mode blocks cloud speech recognition, " +
+                "and on-device recognition is unavailable on this device."
+            _voiceError.value = msg
+            VoiceDiagnostics.record(
+                VoiceComponent.VOICE_CONTROLLER,
+                VoiceDiagnosticEvent.ON_DEVICE_REQUIRED_BLOCKED,
+                state = _voiceState.value.name,
+                detailCode = "on_device_unavailable"
+            )
             safeOnError(msg)
             return
         }
         if (!isSpeechRecognitionAvailable()) {
             val msg = "Speech recognition service is not available on this device."
             _voiceError.value = msg
+            VoiceDiagnostics.record(
+                VoiceComponent.VOICE_CONTROLLER,
+                VoiceDiagnosticEvent.ENGINE_UNAVAILABLE,
+                state = _voiceState.value.name,
+                detailCode = "speech_service_missing"
+            )
             safeOnError(msg)
             return
         }
@@ -543,9 +598,21 @@ class VoiceController(
                 val msg = "Audio focus denied by system (another call or media app may be active)."
                 _voiceError.value = msg
                 _lastInterruption.value = msg
+                VoiceDiagnostics.record(
+                    VoiceComponent.AUDIO_FOCUS,
+                    VoiceDiagnosticEvent.FOCUS_DENIED,
+                    state = VoiceState.IDLE.name,
+                    detailCode = "LISTENING"
+                )
                 safeOnError(msg)
                 return@runOnMain
             }
+            VoiceDiagnostics.record(
+                VoiceComponent.VOICE_CONTROLLER,
+                VoiceDiagnosticEvent.LISTEN_STARTED,
+                state = if (wakePhraseOnly) VoiceState.LISTENING_WAKE_PHRASE.name else VoiceState.LISTENING_COMMAND.name,
+                detailCode = if (requireOnDevice) "on_device" else if (preferOffline) "prefer_offline" else "default"
+            )
 
             if (released || sessionId != sessionCounter.get()) {
                 abandonFocusIfIdle()
@@ -556,6 +623,7 @@ class VoiceController(
             synchronized(stateLock) {
                 wakePhraseMode = wakePhraseOnly
                 currentPreferOffline = preferOffline
+                currentRequireOnDevice = requireOnDevice
                 currentLanguage = language
                 activeCallback = safeOnFinal
                 activeErrorCallback = safeOnError
@@ -616,6 +684,12 @@ class VoiceController(
                         }
                         val errCb = consumeErrorCallbackIfActive(sessionId)
                         val msg = mapSpeechError(error, language.label)
+                        VoiceDiagnostics.record(
+                            VoiceComponent.VOICE_CONTROLLER,
+                            VoiceDiagnosticEvent.LISTEN_ERROR,
+                            state = VoiceState.IDLE.name,
+                            detailCode = "sr_err_$error"
+                        )
                         if (!wasWakePhrase) {
                             _voiceError.value = msg
                             errCb?.invoke(msg)
@@ -667,6 +741,7 @@ class VoiceController(
                                                 language = langSnapshot,
                                                 wakePhraseOnly = false,
                                                 preferOffline = offlineSnapshot,
+                                                requireOnDevice = synchronized(stateLock) { currentRequireOnDevice },
                                                 onError = onError,
                                                 onFinalTranscript = onFinalTranscript
                                             )
@@ -756,6 +831,11 @@ class VoiceController(
         ) {
             _voiceState.value = VoiceState.IDLE
         }
+        VoiceDiagnostics.record(
+            VoiceComponent.VOICE_CONTROLLER,
+            VoiceDiagnosticEvent.LISTEN_STOPPED,
+            state = VoiceState.IDLE.name
+        )
         runOnMain {
             val current = synchronized(stateLock) { speechRecognizer }
             runCatching { current?.stopListening() }
@@ -786,6 +866,11 @@ class VoiceController(
         ) {
             _voiceState.value = VoiceState.IDLE
         }
+        VoiceDiagnostics.record(
+            VoiceComponent.VOICE_CONTROLLER,
+            VoiceDiagnosticEvent.LISTEN_CANCELLED,
+            state = VoiceState.IDLE.name
+        )
         runOnMain {
             releaseListeningResourcesOnMain()
         }
@@ -823,6 +908,12 @@ class VoiceController(
             val msg = "Audio focus denied; speech playback skipped."
             _ttsStatusMessage.value = msg
             _lastInterruption.value = msg
+            VoiceDiagnostics.record(
+                VoiceComponent.AUDIO_FOCUS,
+                VoiceDiagnosticEvent.FOCUS_DENIED,
+                state = _voiceState.value.name,
+                detailCode = "SPEAKING"
+            )
             safeComplete()
             return
         }
@@ -843,7 +934,14 @@ class VoiceController(
         }
 
         // Notify any caller whose utterance was interrupted so it never hangs.
-        supersededCallback?.invoke()
+        if (supersededCallback != null) {
+            VoiceDiagnostics.record(
+                VoiceComponent.VOICE_CONTROLLER,
+                VoiceDiagnosticEvent.TTS_SUPERSEDED,
+                state = VoiceState.SPEAKING.name
+            )
+            supersededCallback.invoke()
+        }
 
         if (ttsSnapshot == null) {
             abandonFocusIfIdle()
@@ -935,6 +1033,19 @@ class VoiceController(
         _lastInterruption.value = null
     }
 
+    /** Surfaces a microphone permission denial in UI state and privacy-safe diagnostics. */
+    fun reportPermissionDenied(
+        message: String = "Microphone permission denied. Allow Microphone in App Settings to use voice input."
+    ) {
+        _voiceError.value = message
+        VoiceDiagnostics.record(
+            VoiceComponent.VOICE_CONTROLLER,
+            VoiceDiagnosticEvent.PERMISSION_DENIED,
+            state = _voiceState.value.name,
+            detailCode = "RECORD_AUDIO_PROMPT"
+        )
+    }
+
     fun clearTranscripts() {
         _partialTranscript.value = ""
         _lastFinalTranscript.value = ""
@@ -976,6 +1087,11 @@ class VoiceController(
         }
         runCatching { ttsSnapshot?.stop() }
         runCatching { ttsSnapshot?.shutdown() }
+        VoiceDiagnostics.record(
+            VoiceComponent.VOICE_CONTROLLER,
+            VoiceDiagnosticEvent.RELEASED,
+            state = VoiceState.IDLE.name
+        )
         pendingSpeechCb?.invoke()
     }
 
