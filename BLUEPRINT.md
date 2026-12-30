@@ -108,10 +108,11 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Corrected unsupported `.gguf` claims to `.litertlm`, documented Room schema v7 and migrations 1→2 through 6→7, switched build commands to `./gradlew`, and clarified that SDK 36/Robolectric CI is not physical-device certification.
 - Evidence report: `docs/DOC-002-readme-feature-claim-audit.md`. Merge commit: `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
 
-**Next task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
-- ChatGPT 2 must inspect the CI workflow, instrumentation test source, runner/dependencies, emulator API compatibility, GitHub-hosted runner limits, and existing PRs.
-- Add a separate emulator-backed `connectedDebugAndroidTest` job only if a meaningful deterministic instrumentation test and a reliable, bounded CI setup can be validated. Otherwise submit a documented implementation plan with exact blockers; do not change unrelated Gradle/plugin versions.
-- Do not overlap Gemini voice tests or ChatGPT 1 Drive/local-LLM work.
+**Current task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
+- ChatGPT 2 owns five substantial work packages across multiple sessions, detailed in `agent-prompts/CHATGPT-2.md`: (1) CI/instrumentation architecture audit; (2) meaningful deterministic emulator smoke-test design; (3) isolated emulator CI implementation; (4) failure diagnosis, reliability and regression hardening; (5) documentation, handoff and exact-head final verification.
+- Resume the next unfinished package on every owner continuation command. Do not stop after the initial audit or after opening a PR. Each package must leave exact evidence in `AGENT_SHARED_LOG.md`.
+- Resolve PR #31 conflicts against current main without touching other agents' branches. Keep emulator instrumentation separate from unit/Robolectric/lint/APK jobs, upload reports, and verify the final exact PR head.
+- Do not overlap Gemini voice tests or ChatGPT 1 Drive/cache/local-LLM work.
 
 ### Gemini — Voice Specialist
 
