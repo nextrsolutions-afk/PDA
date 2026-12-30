@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiProvider
 import com.example.core.ai.AiTaskKind
 import com.example.core.device.DeviceIntegrationManager
+import com.example.core.finance.FinanceInputRules
 import com.example.data.local.entity.FinanceBudgetEntity
 import com.example.data.local.entity.FinanceTransactionEntity
 import com.example.data.local.entity.LearningChapterEntity
@@ -22,6 +23,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.FinanceSummary
 import com.example.data.repository.LifeModulesRepository
 import com.example.data.repository.ProductivityRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -137,7 +139,7 @@ class LifeModulesViewModel(
         note: String,
         epochDay: Long = LocalDate.now().toEpochDay()
     ) {
-        if (title.isBlank() || amountPkr <= 0.0) return
+        if (!FinanceInputRules.isValidTransaction(title, amountPkr)) return
         viewModelScope.launch {
             lifeRepo.addTransaction(
                 FinanceTransactionEntity(
@@ -157,16 +159,17 @@ class LifeModulesViewModel(
     }
 
     fun setOverallMonthlyBudget(limitPkr: Double) {
+        if (!FinanceInputRules.isValidMonthlyBudget(limitPkr)) return
         viewModelScope.launch { preferencesRepo.updateMonthlyBudget(limitPkr.toFloat()) }
     }
 
     fun upsertCategoryBudget(category: String, limitPkr: Double) {
-        if (category.isBlank()) return
-        viewModelScope.launch { lifeRepo.upsertBudget(category, limitPkr) }
+        if (!FinanceInputRules.isValidCategoryBudget(category, limitPkr)) return
+        viewModelScope.launch { lifeRepo.upsertBudget(category.trim(), limitPkr) }
     }
 
     fun createSavingsGoal(title: String, targetAmountPkr: Double, initialSavedPkr: Double) {
-        if (title.isBlank() || targetAmountPkr <= 0.0) return
+        if (!FinanceInputRules.isValidSavingsGoal(title, targetAmountPkr, initialSavedPkr)) return
         viewModelScope.launch {
             lifeRepo.saveSavingsGoal(
                 SavingsGoalEntity(
@@ -179,7 +182,11 @@ class LifeModulesViewModel(
     }
 
     fun contributeToSavingsGoal(goal: SavingsGoalEntity, amountPkr: Double) {
-        viewModelScope.launch { lifeRepo.addToSavingsGoal(goal, amountPkr) }
+        if (!FinanceInputRules.isValidContribution(amountPkr)) return
+        val remaining = (goal.targetAmountPkr - goal.savedAmountPkr).coerceAtLeast(0.0)
+        val contribution = minOf(amountPkr, remaining)
+        if (!FinanceInputRules.isValidContribution(contribution)) return
+        viewModelScope.launch { lifeRepo.addToSavingsGoal(goal, contribution) }
     }
 
     fun deleteSavingsGoal(id: Long) {
@@ -295,6 +302,8 @@ class LifeModulesViewModel(
                     onPartialText = { _aiText.value = it }
                 )
                 _aiText.value = reply
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _aiError.value = e.localizedMessage ?: "Unable to generate AI explanation."
             } finally {

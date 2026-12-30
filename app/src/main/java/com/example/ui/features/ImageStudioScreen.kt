@@ -103,8 +103,8 @@ fun ImageStudioScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("image_studio_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "image_studio_header") {
             PdaCard {
@@ -231,8 +231,12 @@ fun ImageStudioScreen(
             item(key = "gallery_empty") {
                 PdaEmptyState(
                     icon = Icons.Rounded.Image,
-                    title = "No generated images yet",
-                    description = "Configure an isolated Image Studio API key and generate an image above."
+                    title = if (gallery.isEmpty()) "No generated images yet" else "No matching images",
+                    description = if (gallery.isEmpty()) {
+                        "Configure an isolated Image Studio API key and generate an image above."
+                    } else {
+                        "No saved image matches this search. Clear the search to see your full image history."
+                    }
                 )
             }
         } else {
@@ -247,7 +251,7 @@ fun ImageStudioScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(190.dp)
+                            .height(160.dp)
                             .clip(MaterialTheme.shapes.small)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -344,6 +348,12 @@ fun ImageStudioScreen(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it },
                         label = { Text(if (hasKey) "Replace API Key (leave blank to keep)" else "Image API Key") },
+                        supportingText = if (!hasKey) {
+                            { Text("An API key is required before Image Studio can generate or analyze images.") }
+                        } else {
+                            null
+                        },
+                        isError = !hasKey && apiKeyInput.isBlank(),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("image_studio_api_key_input")
@@ -353,6 +363,7 @@ fun ImageStudioScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = hasKey || apiKeyInput.isNotBlank(),
                     onClick = {
                         scope.launch {
                             val res = studio.saveConfig(selectedKind, baseUrl, modelName)

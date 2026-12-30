@@ -19,10 +19,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ai.AgentToolRegistry
@@ -103,7 +106,7 @@ fun ToolManagementScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
+            contentPadding = PaddingValues(PdaSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "tools_header") {
@@ -118,6 +121,19 @@ fun ToolManagementScreen(
                         onValueChange = { searchQuery = it },
                         label = { Text("Search tools") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("tool_search_clear")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear tool search"
+                                    )
+                                }
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -146,7 +162,10 @@ fun ToolManagementScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         OutlinedButton(
                             onClick = { onNavigate(PdaRoute.PermissionsCenter) },
                             modifier = Modifier.minimumInteractiveComponentSize()
@@ -180,7 +199,30 @@ fun ToolManagementScreen(
                 }
             }
 
-            items(items = filteredTools, key = { it.name }) { desc ->
+            if (filteredTools.isEmpty()) {
+                item(key = "tools_empty_state") {
+                    PdaCard(modifier = Modifier.testTag("tools_empty_state")) {
+                        Text(
+                            text = "No matching tools",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "Try another search phrase or clear the selected category.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                searchQuery = ""
+                                selectedCategory = null
+                            }
+                        ) {
+                            Text("Clear filters")
+                        }
+                    }
+                }
+            } else items(items = filteredTools, key = { it.name }) { desc ->
                 val cfg = configMap[desc.name] ?: ToolConfigEntity(toolName = desc.name)
                 val pdaColors = LocalPdaColors.current
                 val riskColors = when (desc.riskLevel) {
@@ -198,12 +240,16 @@ fun ToolManagementScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = desc.displayName,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = desc.name,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(
@@ -226,7 +272,9 @@ fun ToolManagementScreen(
                     Text(
                         text = desc.description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     FlowRow(
@@ -270,6 +318,8 @@ fun ToolManagementScreen(
                             text = "Last executed: $dateText" +
                                 if (cfg.lastError.isNotBlank()) " • Error: ${cfg.lastError}" else "",
                             style = MaterialTheme.typography.labelSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (cfg.lastError.isNotBlank()) {
                                 MaterialTheme.colorScheme.error
                             } else {

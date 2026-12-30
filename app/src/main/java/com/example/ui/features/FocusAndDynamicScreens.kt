@@ -117,6 +117,9 @@ fun FocusModeScreen(
         mutableStateOf(prefs.focusBlockedPackagesCsv)
     }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    val parsedDurationMinutes = durationMinutes.toIntOrNull()
+    val isFocusFormValid = title.isNotBlank() &&
+        parsedDurationMinutes != null && parsedDurationMinutes in 1..720
 
     LaunchedEffect(prefs.focusModeActive, prefs.focusBlockingFeatureEnabled, hasUsageAccess) {
         if (prefs.focusModeActive && prefs.focusBlockingFeatureEnabled && hasUsageAccess) {
@@ -128,8 +131,8 @@ fun FocusModeScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("focus_mode_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "focus_status") {
             PdaCard {
@@ -175,20 +178,6 @@ fun FocusModeScreen(
                         )
                     }
                 }
-                if (prefs.focusModeActive) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    PdaDestructiveButton(
-                        label = "Emergency Stop Focus Session",
-                        icon = Icons.Rounded.Stop,
-                        onClick = {
-                            scope.launch {
-                                val res = container.focusModeManager.stopFocusSession()
-                                statusMessage = res.message
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("emergency_stop_focus_button")
-                    )
-                }
                 statusMessage?.let { msg ->
                     Spacer(modifier = Modifier.height(8.dp))
                     PdaStatusChip(
@@ -208,6 +197,10 @@ fun FocusModeScreen(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Session Title") },
+                    isError = title.isBlank(),
+                    supportingText = {
+                        if (title.isBlank()) Text("Enter a title for this focus session.")
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -235,6 +228,14 @@ fun FocusModeScreen(
                     value = durationMinutes,
                     onValueChange = { durationMinutes = it.filter { c -> c.isDigit() } },
                     label = { Text("Custom minutes (1–720)") },
+                    isError = durationMinutes.isBlank() || parsedDurationMinutes == null ||
+                        parsedDurationMinutes !in 1..720,
+                    supportingText = {
+                        if (durationMinutes.isBlank() || parsedDurationMinutes == null ||
+                            parsedDurationMinutes !in 1..720) {
+                            Text("Enter a duration from 1 to 720 minutes.")
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -261,9 +262,10 @@ fun FocusModeScreen(
                     PdaPrimaryButton(
                         label = "Start Focus Session",
                         icon = Icons.Rounded.PlayArrow,
+                        enabled = isFocusFormValid,
                         onClick = {
                             scope.launch {
-                                val mins = durationMinutes.toIntOrNull() ?: 30
+                                val mins = requireNotNull(parsedDurationMinutes)
                                 val res = container.focusModeManager.startFocusSession(
                                     title = title,
                                     durationMinutes = mins,
@@ -469,8 +471,8 @@ fun DynamicPagesScreen(
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "dynamic_header") {
                 PdaCard {
@@ -766,8 +768,8 @@ fun DynamicPageDetailScreen(
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "detail_header") {
                 PdaCard {
@@ -969,6 +971,16 @@ private fun DynamicFieldInput(
                 value = value,
                 onValueChange = onValueChange,
                 label = { Text(if (field.required) "${field.label} *" else field.label) },
+                placeholder = if (field.type == DynamicFieldType.DATE) {
+                    { Text("YYYY-MM-DD") }
+                } else {
+                    null
+                },
+                supportingText = if (field.type == DynamicFieldType.DATE) {
+                    { Text("Use year-month-day format.") }
+                } else {
+                    null
+                },
                 minLines = if (field.type == DynamicFieldType.NOTE) 2 else 1,
                 singleLine = field.type != DynamicFieldType.NOTE,
                 modifier = Modifier.fillMaxWidth()

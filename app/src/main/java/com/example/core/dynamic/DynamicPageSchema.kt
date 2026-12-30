@@ -1,6 +1,7 @@
 package com.example.core.dynamic
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -147,7 +148,15 @@ object DynamicPageSchemaEngine {
                             return Result.failure(IllegalArgumentException("${field.label} must be one of: ${field.options.joinToString()}"))
                         }
                     }
-                    DynamicFieldType.TEXT, DynamicFieldType.DATE, DynamicFieldType.NOTE -> Unit
+                    DynamicFieldType.DATE -> {
+                        val validDate = runCatching { LocalDate.parse(rawVal) }.isSuccess
+                        if (!validDate) {
+                            return Result.failure(
+                                IllegalArgumentException("${field.label} must use a valid date in YYYY-MM-DD format.")
+                            )
+                        }
+                    }
+                    DynamicFieldType.TEXT, DynamicFieldType.NOTE -> Unit
                 }
             }
             sanitized[field.key] = JsonPrimitive(rawVal)

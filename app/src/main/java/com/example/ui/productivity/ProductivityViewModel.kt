@@ -22,6 +22,7 @@ import com.example.data.local.entity.SubtaskEntity
 import com.example.data.local.entity.TaskEntity
 import com.example.data.local.entity.TaskPriority
 import com.example.data.repository.ProductivityRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -329,6 +330,8 @@ class ProductivityViewModel(
                 }
                 val suggestion = aiProvider.generateWeeklyPlan(prompt, context)
                 _aiPlanSuggestion.value = suggestion
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _aiPlanError.value = e.localizedMessage ?: "Failed to generate planning suggestions."
             } finally {

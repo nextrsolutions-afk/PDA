@@ -73,6 +73,7 @@ fun EditDashboardScreen(
 
     var selectedCategory by remember { mutableStateOf("All") }
     var showRestoreConfirm by remember { mutableStateOf(false) }
+    var removeWidgetTarget by remember { mutableStateOf<DashboardWidgetConfig?>(null) }
 
     val categories = remember {
         listOf("All") + DashboardWidgetId.entries.map { it.category }.distinct()
@@ -88,8 +89,8 @@ fun EditDashboardScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("edit_dashboard_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "intro") {
             PdaCard {
@@ -100,8 +101,8 @@ fun EditDashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Customize Your Home Dashboard",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Customize Home Dashboard",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))
@@ -161,7 +162,7 @@ fun EditDashboardScreen(
                 },
                 onToggleSize = { viewModel.toggleWidgetSize(config.id) },
                 onToggleSubtitle = { viewModel.toggleWidgetSubtitle(config.id) },
-                onRemove = { viewModel.removeWidget(config.id) }
+                onRemove = { removeWidgetTarget = config }
             )
         }
 
@@ -222,6 +223,22 @@ fun EditDashboardScreen(
             )
             Spacer(modifier = Modifier.height(PdaSpacing.lg))
         }
+    }
+
+    removeWidgetTarget?.let { target ->
+        val targetName = runCatching { DashboardWidgetId.valueOf(target.id).defaultTitle }
+            .getOrDefault(target.id)
+        PdaConfirmDialog(
+            title = "Remove dashboard widget?",
+            message = "\"$targetName\" will be removed from your Home dashboard. You can add it again from the Widget Catalog.",
+            confirmLabel = "Remove",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.removeWidget(target.id)
+                removeWidgetTarget = null
+            },
+            onDismiss = { removeWidgetTarget = null }
+        )
     }
 
     if (showRestoreConfirm) {

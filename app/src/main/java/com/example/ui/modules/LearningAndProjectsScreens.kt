@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.entity.LearningSubjectEntity
 import com.example.ui.components.PdaCard
+import com.example.ui.components.PdaConfirmDialog
 import com.example.ui.components.PdaEmptyState
 import com.example.ui.components.PdaSectionHeader
 import com.example.ui.components.PdaStatusChip
@@ -67,6 +68,8 @@ fun LearningScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showAddSubject by remember { mutableStateOf(false) }
+    var pendingDeleteDescription by remember { mutableStateOf("") }
+    var pendingDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var sessionSubject by remember { mutableStateOf<LearningSubjectEntity?>(null) }
     var aiTargetSubject by remember { mutableStateOf<LearningSubjectEntity?>(null) }
     var flashcardSubject by remember { mutableStateOf<LearningSubjectEntity?>(null) }
@@ -90,13 +93,13 @@ fun LearningScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "learning_header") {
                 Column {
                     if (showTitle) {
-                        Text("Learning & Knowledge", style = MaterialTheme.typography.headlineMedium)
+                        Text("Learning & Knowledge", style = MaterialTheme.typography.headlineSmall)
                     }
                     Text(
                         text = "${state.subjects.size} subjects • ${state.learningChapters.size} chapters • $totalMinutes min studied",
@@ -177,7 +180,10 @@ fun LearningScreen(
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             IconButton(
-                                onClick = { viewModel.deleteSubject(subject.id) },
+                                onClick = {
+                                    pendingDeleteDescription = "Delete \"${subject.name}\" and its learning records?"
+                                    pendingDeleteAction = { viewModel.deleteSubject(subject.id) }
+                                },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete subject")
@@ -219,7 +225,10 @@ fun LearningScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
-                                    onClick = { viewModel.deleteLearningChapter(chapter.id) },
+                                    onClick = {
+                                        pendingDeleteDescription = "Delete chapter \"${chapter.title}\"?"
+                                        pendingDeleteAction = { viewModel.deleteLearningChapter(chapter.id) }
+                                    },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "Delete chapter", modifier = Modifier.size(16.dp))
@@ -320,7 +329,10 @@ fun LearningScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { viewModel.deleteStudySession(session.id) },
+                                onClick = {
+                                    pendingDeleteDescription = "Delete the study session \"${session.topic}\"?"
+                                    pendingDeleteAction = { viewModel.deleteStudySession(session.id) }
+                                },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete session")
@@ -330,6 +342,23 @@ fun LearningScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteAction?.let { action ->
+        PdaConfirmDialog(
+            title = "Confirm deletion",
+            message = pendingDeleteDescription,
+            confirmLabel = "Delete",
+            onConfirm = {
+                action()
+                pendingDeleteAction = null
+                pendingDeleteDescription = ""
+            },
+            onDismiss = {
+                pendingDeleteAction = null
+                pendingDeleteDescription = ""
+            }
+        )
     }
 
     if (showAddSubject) {

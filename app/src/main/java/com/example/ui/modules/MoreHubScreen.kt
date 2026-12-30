@@ -127,8 +127,11 @@ fun MoreHubScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("more_hub_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+        contentPadding = PaddingValues(
+            horizontal = PdaSpacing.sm,
+            vertical = PdaSpacing.sm
+        ),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
     ) {
         item(key = "more_header") {
             com.example.ui.components.PdaHeaderSummaryCard(
@@ -231,7 +234,7 @@ private fun ModuleBentoTile(
         ),
         tonalElevation = 0.dp,
         modifier = modifier
-            .heightIn(min = 104.dp)
+            .heightIn(min = 96.dp)
             .minimumInteractiveComponentSize()
             .testTag(item.tag)
     ) {
@@ -239,14 +242,14 @@ private fun ModuleBentoTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(PdaSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             com.example.ui.components.PdaIconBadge(
                 icon = item.icon,
                 containerColor = accentTint.copy(alpha = 0.13f),
                 contentColor = accentTint,
-                size = 38.dp,
-                iconSize = 19.dp
+                size = 34.dp,
+                iconSize = 18.dp
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(

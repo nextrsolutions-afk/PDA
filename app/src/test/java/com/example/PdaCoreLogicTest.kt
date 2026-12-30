@@ -7,8 +7,10 @@ import com.example.core.dynamic.DynamicFieldSchema
 import com.example.core.dynamic.DynamicFieldType
 import com.example.core.dynamic.DynamicPageSchemaDefinition
 import com.example.core.dynamic.DynamicPageSchemaEngine
+import com.example.core.finance.FinanceInputRules
 import com.example.core.messaging.OfflineMessageQueueManager
 import com.example.core.offline.OfflineCommandProcessor
+import com.example.core.ai.sanitizeDiagnosticMessage
 import com.example.data.local.entity.PermissionTier
 import com.example.data.local.entity.QueuedMessageChannel
 import com.example.data.local.entity.QueuedMessageEntity
@@ -19,6 +21,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.URLEncoder
 
 class PdaCoreLogicTest {
 
@@ -28,6 +31,8 @@ class PdaCoreLogicTest {
         assertEquals(8.0, OfflineCommandProcessor.safeEvaluateMath("2 ^ 3") ?: 0.0, 0.001)
         assertEquals(-5.5, OfflineCommandProcessor.safeEvaluateMath("-11 / 2") ?: 0.0, 0.001)
         assertNull(OfflineCommandProcessor.safeEvaluateMath("10 / 0"))
+        assertNull(OfflineCommandProcessor.safeEvaluateMath("9 ^ 999"))
+        assertNull(OfflineCommandProcessor.safeEvaluateMath("(-1) ^ 0.5"))
         assertNull(OfflineCommandProcessor.safeEvaluateMath("Runtime.exec()"))
         assertNull(OfflineCommandProcessor.safeEvaluateMath(""))
     }
@@ -71,6 +76,35 @@ class PdaCoreLogicTest {
             DynamicPageSchemaEngine.validateAndEncodeRecord(
                 schema,
                 mapOf("item" to "Bill", "amount" to "100", "status" to "InvalidChoice")
+            ).isFailure
+        )
+
+        val dateSchema = DynamicPageSchemaDefinition(
+            fields = listOf(
+                DynamicFieldSchema(
+                    key = "due_date",
+                    label = "Due Date",
+                    type = DynamicFieldType.DATE,
+                    required = true
+                )
+            )
+        )
+        assertTrue(
+            DynamicPageSchemaEngine.validateAndEncodeRecord(
+                dateSchema,
+                mapOf("due_date" to "2026-12-30")
+            ).isSuccess
+        )
+        assertTrue(
+            DynamicPageSchemaEngine.validateAndEncodeRecord(
+                dateSchema,
+                mapOf("due_date" to "2026-02-30")
+            ).isFailure
+        )
+        assertTrue(
+            DynamicPageSchemaEngine.validateAndEncodeRecord(
+                dateSchema,
+                mapOf("due_date" to "30/12/2026")
             ).isFailure
         )
 
@@ -304,5 +338,51 @@ class PdaCoreLogicTest {
 
         assertEquals(4, PermissionTier.LEVEL_4_HIGH_IMPACT.level)
         assertEquals(1, PermissionTier.LEVEL_1_LOCAL_ROUTINE.level)
+    }
+
+    @Test
+    fun sanitizeDiagnosticMessage_redactsBearerAndEncodedApiKeys() {
+        val secret = "AIzaSyPlan+Leak/Test=12345"
+        val encodedSecret = URLEncoder.encode(secret, "UTF-8")
+        val sanitized = sanitizeDiagnosticMessage(
+            "Authorization: Bearer token123456; key=$encodedSecret; raw=$secret",
+            secret
+        )
+        assertFalse(sanitized.contains(secret))
+        assertFalse(sanitized.contains(encodedSecret))
+        assertTrue(sanitized.contains("Bearer [REDACTED]"))
+        assertTrue(sanitized.contains("key=[REDACTED]"))
+    }
+    @Test
+    fun financeInputRules_rejectNonFiniteAndOutOfRangeValues() {
+        assertTrue(FinanceInputRules.isValidTransaction("Internet bill", 2500.0))
+        assertFalse(FinanceInputRules.isValidTransaction("Internet bill", 0.0))
+        assertFalse(FinanceInputRules.isValidTransaction("Internet bill", Double.NaN))
+        assertFalse(FinanceInputRules.isValidTransaction("Internet bill", Double.POSITIVE_INFINITY))
+        assertFalse(FinanceInputRules.isValidTransaction("   ", 100.0))
+
+        assertTrue(FinanceInputRules.isValidMonthlyBudget(50_000.0))
+        assertFalse(FinanceInputRules.isValidMonthlyBudget(-1.0))
+        assertFalse(FinanceInputRules.isValidMonthlyBudget(Double.NaN))
+        assertFalse(FinanceInputRules.isValidMonthlyBudget(Double.POSITIVE_INFINITY))
+        assertFalse(FinanceInputRules.isValidMonthlyBudget(Double.MAX_VALUE))
+
+        assertTrue(FinanceInputRules.isValidCategoryBudget("Food", 12_000.0))
+        assertFalse(FinanceInputRules.isValidCategoryBudget(" ", 12_000.0))
+        assertFalse(FinanceInputRules.isValidCategoryBudget("Food", 0.0))
+        assertFalse(FinanceInputRules.isValidCategoryBudget("Food", Double.NaN))
+        assertFalse(FinanceInputRules.isValidCategoryBudget("Food", Double.POSITIVE_INFINITY))
+
+        assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 5_000.0))
+        assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 0.0))
+        assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, -1.0))
+        assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 100_000.01))
+        assertTrue(FinanceInputRules.isValidSavingsGoal("Emergency fund", 100_000.0, 100_000.0))
+        assertFalse(FinanceInputRules.isValidSavingsGoal("Emergency fund", Double.NaN, 0.0))
+        assertFalse(FinanceInputRules.isValidSavingsGoal("", 100_000.0, 0.0))
+
+        assertTrue(FinanceInputRules.isValidContribution(1.0))
+        assertFalse(FinanceInputRules.isValidContribution(0.0))
+        assertFalse(FinanceInputRules.isValidContribution(Double.NEGATIVE_INFINITY))
     }
 }

@@ -139,6 +139,7 @@ fun AutomationScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<AutomationRuleEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<AutomationRuleEntity?>(null) }
+    var showClearHistoryConfirmation by remember { mutableStateOf(false) }
 
     val filteredRules = remember(state.rules, ruleFilter, state.emergencyShutdown) {
         when (ruleFilter) {
@@ -170,8 +171,8 @@ fun AutomationScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            contentPadding = PaddingValues(PdaSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             // Emergency Shutdown Switch
             item(key = "emergency_card") {
@@ -220,8 +221,8 @@ fun AutomationScreen(
             item(key = "nlp_creator") {
                 PdaCard {
                     PdaSectionHeader(
-                        title = "Natural Language & Templates",
-                        subtitle = "Describe a rule or tap a template to prefill"
+                        title = "Create an Automation",
+                        subtitle = "Describe a rule or start with a template"
                     )
                     Spacer(modifier = Modifier.height(PdaSpacing.xs))
                     Row(
@@ -445,7 +446,7 @@ fun AutomationScreen(
                     if (state.runLogs.isNotEmpty()) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             OutlinedButton(
-                                onClick = viewModel::clearHistory,
+                                onClick = { showClearHistoryConfirmation = true },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) { Text("Clear History") }
                         }
@@ -530,6 +531,19 @@ fun AutomationScreen(
         )
     }
 
+    if (showClearHistoryConfirmation) {
+        PdaConfirmDialog(
+            title = "Clear automation history?",
+            message = "All recorded automation runs will be permanently deleted. Your automation rules will remain unchanged.",
+            confirmLabel = "Clear History",
+            onConfirm = {
+                viewModel.clearHistory()
+                showClearHistoryConfirmation = false
+            },
+            onDismiss = { showClearHistoryConfirmation = false }
+        )
+    }
+
     deleteTarget?.let { target ->
         PdaConfirmDialog(
             title = "Delete Automation Rule",
@@ -567,6 +581,13 @@ private fun AutomationRuleEditorDialog(
     var hour by remember(initial) { mutableStateOf((initial?.hourOfDay ?: 8).toString()) }
     var minute by remember(initial) { mutableStateOf((initial?.minuteOfDay ?: 0).toString()) }
     var useExact by remember(initial) { mutableStateOf(initial?.useExactAlarmIfPermitted ?: false) }
+    val needsClockTime = triggerType != AutomationTriggerType.MANUAL &&
+        triggerType != AutomationTriggerType.APP_EVENT
+    val parsedHour = hour.toIntOrNull()
+    val parsedMinute = minute.toIntOrNull()
+    val validClockTime = !needsClockTime ||
+        (parsedHour != null && parsedHour in 0..23 &&
+            parsedMinute != null && parsedMinute in 0..59)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -586,8 +607,32 @@ private fun AutomationRuleEditorDialog(
                 }
                 if (triggerType != AutomationTriggerType.MANUAL && triggerType != AutomationTriggerType.APP_EVENT) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(value = hour, onValueChange = { hour = it }, label = { Text("Hour (0-23)") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = minute, onValueChange = { minute = it }, label = { Text("Minute (0-59)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = hour,
+                            onValueChange = { value -> if (value.length <= 2 && value.all(Char::isDigit)) hour = value },
+                            label = { Text("Hour (0-23)") },
+                            singleLine = true,
+                            isError = parsedHour == null || parsedHour !in 0..23,
+                            supportingText = {
+                                if (parsedHour == null || parsedHour !in 0..23) {
+                                    Text("Enter 0–23")
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = minute,
+                            onValueChange = { value -> if (value.length <= 2 && value.all(Char::isDigit)) minute = value },
+                            label = { Text("Minute (0-59)") },
+                            singleLine = true,
+                            isError = parsedMinute == null || parsedMinute !in 0..59,
+                            supportingText = {
+                                if (parsedMinute == null || parsedMinute !in 0..59) {
+                                    Text("Enter 0–59")
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 Text("Condition", style = MaterialTheme.typography.labelLarge)
@@ -625,8 +670,8 @@ private fun AutomationRuleEditorDialog(
                             name = title,
                             description = description,
                             triggerType = triggerType.name,
-                            hourOfDay = hour.toIntOrNull()?.coerceIn(0, 23) ?: 8,
-                            minuteOfDay = minute.toIntOrNull()?.coerceIn(0, 59) ?: 0,
+                            hourOfDay = parsedHour ?: 8,
+                            minuteOfDay = parsedMinute ?: 0,
                             conditionType = conditionType.name,
                             actionType = actionType.name,
                             actionPayload = actionPayload,
@@ -635,7 +680,7 @@ private fun AutomationRuleEditorDialog(
                         )
                     )
                 },
-                enabled = title.isNotBlank()
+                enabled = title.isNotBlank() && validClockTime
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

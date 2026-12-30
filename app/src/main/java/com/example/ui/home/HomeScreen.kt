@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -71,6 +73,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -120,10 +123,10 @@ fun HomeScreen(
             .fillMaxSize()
             .testTag("home_screen_list"),
         contentPadding = PaddingValues(
-            horizontal = PdaSpacing.md,
-            vertical = PdaSpacing.md
+            horizontal = PdaSpacing.sm,
+            vertical = PdaSpacing.sm
         ),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "header") {
             HomeGreetingHeader(
@@ -387,17 +390,17 @@ private fun HeroAssistantWidget(
 
     PdaCard(
         modifier = Modifier.testTag("widget_hero_assistant"),
-        contentPadding = PaddingValues(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
+            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
         ) {
             com.example.ui.components.PdaIconBadge(
                 icon = Icons.Rounded.AutoAwesome,
-                size = 42.dp,
-                iconSize = 20.dp
+                size = 38.dp,
+                iconSize = 19.dp
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -434,7 +437,7 @@ private fun HeroAssistantWidget(
             }
         }
 
-        Spacer(modifier = Modifier.height(PdaSpacing.sm))
+        Spacer(modifier = Modifier.height(PdaSpacing.xs))
 
         OutlinedTextField(
             value = quickInput,
@@ -444,6 +447,18 @@ private fun HeroAssistantWidget(
                 .testTag("home_quick_ask_input"),
             placeholder = { Text("Ask PDA anything or issue a command...") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(
+                onSend = {
+                    if (quickInput.isNotBlank()) {
+                        val prompt = quickInput
+                        quickInput = ""
+                        onAsk(prompt, false)
+                    } else {
+                        onOpenAssistant()
+                    }
+                }
+            ),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,

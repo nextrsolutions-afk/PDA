@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.device.DeviceIntegrationManager
 import com.example.ui.components.PdaSegmentedControl
@@ -61,8 +62,8 @@ fun LibraryScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
+                    .padding(horizontal = PdaSpacing.sm, vertical = PdaSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -70,13 +71,15 @@ fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Knowledge, Notes & Study",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = "Your Library",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     TextButton(
                         onClick = { onNavigate(PdaRoute.Memory) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("library_memory_button")
                     ) {
                         Icon(Icons.Rounded.Psychology, contentDescription = null)
                         Text(" Memory")
@@ -86,13 +89,19 @@ fun LibraryScreen(
                     options = LibraryTab.entries,
                     selectedOption = selectedTab,
                     labelProvider = { it.label },
-                    onOptionSelected = { selectedTab = it }
+                    onOptionSelected = { selectedTab = it },
+                    modifier = Modifier.testTag("library_tab_selector")
                 )
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("library_content_${selectedTab.name.lowercase()}")
+        ) {
             when (selectedTab) {
                 LibraryTab.DOCUMENTS -> ResearchScreen(
                     viewModel = settingsViewModel,

@@ -434,6 +434,8 @@ class GoogleWorkspaceSuiteTest {
         val largeBytes = ByteArray(600 * 1024) { idx -> (idx % 199).toByte() }
         val uploadedChunkRanges = mutableListOf<String>()
         var remoteFileExists = true
+        var failBinaryDownload = false
+        var remoteSizeOverride: Long? = null
 
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port
@@ -458,7 +460,11 @@ class GoogleWorkspaceSuiteTest {
                         ex.responseBody.use { it.write(resp) }
                     }
                     method == "GET" && path.endsWith("/bin-1") -> {
-                        if (ex.requestURI.query.orEmpty().contains("alt=media")) {
+                        if (ex.requestURI.query.orEmpty().contains("alt=media") && failBinaryDownload) {
+                            val err = """{"error":"temporary_failure"}""".toByteArray()
+                            ex.sendResponseHeaders(503, err.size.toLong())
+                            ex.responseBody.use { it.write(err) }
+                        } else if (ex.requestURI.query.orEmpty().contains("alt=media")) {
                             ex.sendResponseHeaders(200, largeBytes.size.toLong())
                             ex.responseBody.use { it.write(largeBytes) }
                         } else if (!remoteFileExists) {
@@ -466,7 +472,8 @@ class GoogleWorkspaceSuiteTest {
                             ex.sendResponseHeaders(404, err.size.toLong())
                             ex.responseBody.use { it.write(err) }
                         } else {
-                            val resp = """{"id":"bin-1","name":"report.bin","mimeType":"application/octet-stream","size":"${largeBytes.size}"}""".toByteArray()
+                            val reportedSize = remoteSizeOverride ?: largeBytes.size.toLong()
+                            val resp = """{"id":"bin-1","name":"report.bin","mimeType":"application/octet-stream","size":"$reportedSize"}""".toByteArray()
                             ex.sendResponseHeaders(200, resp.size.toLong())
                             ex.responseBody.use { it.write(resp) }
                         }
@@ -549,11 +556,29 @@ class GoogleWorkspaceSuiteTest {
 
             // Download binary to local cache, then enforce verified remote check before deleting local cache
             val cacheDir = File(context.cacheDir, "test_drive_cache").apply { deleteRecursively(); mkdirs() }
+            // Replacing an existing cache entry must not expose a partially written file.
+            val previousCache = File(cacheDir, "sub_alice_${resFile.id}_${resFile.name}")
+            previousCache.writeText("stale cached content")
+            failBinaryDownload = true
+            val failedDownload = driveClient.downloadFileToLocalCache(
+                "sub_alice", resFile, targetDir = cacheDir, driveBaseUrl = driveBase
+            )
+            assertTrue(failedDownload.isFailure)
+            assertEquals("stale cached content", previousCache.readText())
+            failBinaryDownload = false
             val cached = driveClient.downloadFileToLocalCache("sub_alice", resFile, targetDir = cacheDir, driveBaseUrl = driveBase).getOrThrow()
             assertTrue(cached.exists())
+            assertEquals(previousCache.absolutePath, cached.absolutePath)
             assertArrayEquals(largeBytes, cached.readBytes())
 
+            // A remote size mismatch must not release the local cache.
+            remoteSizeOverride = largeBytes.size.toLong() - 1L
+            val mismatchedRelease = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", resFile.id, driveBaseUrl = driveBase)
+            assertTrue(mismatchedRelease.isFailure)
+            assertTrue(cached.exists())
+
             // When remote verification fails -> local file MUST stay intact!
+            remoteSizeOverride = null
             remoteFileExists = false
             val failedRelease = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", resFile.id, driveBaseUrl = driveBase)
             assertTrue(failedRelease.isFailure)
@@ -565,6 +590,60 @@ class GoogleWorkspaceSuiteTest {
             assertTrue(okRelease.isSuccess)
             assertFalse(cached.exists())
             assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId("sub_alice", resFile.id)?.syncStatus)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun driveResumableUpload_unknownLengthExactChunkBoundaryCompletesWithoutEmptyFollowUp() = runTest {
+        val payload = ByteArray(512 * 1024) { index -> (index % 173).toByte() }
+        val receivedRanges = mutableListOf<String>()
+        val receivedSizes = mutableListOf<Int>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/upload/files") { exchange ->
+                exchange.requestBody.use { it.readBytes() }
+                exchange.responseHeaders.add("Location", "http://127.0.0.1:$port/resumable-exact-boundary")
+                exchange.sendResponseHeaders(200, -1)
+                exchange.close()
+            }
+            server.createContext("/resumable-exact-boundary") { exchange ->
+                receivedRanges += exchange.requestHeaders.getFirst("Content-Range").orEmpty()
+                receivedSizes += exchange.requestBody.use { it.readBytes().size }
+                val response = """{"id":"exact-boundary-1","name":"exact.bin","mimeType":"application/octet-stream","size":"${payload.size}"}"""
+                    .toByteArray()
+                exchange.sendResponseHeaders(200, response.size.toLong())
+                exchange.responseBody.use { it.write(response) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-exact-tok"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(
+                    accountKey = "sub_alice",
+                    email = "alice@work.com",
+                    secretSlot = slot,
+                    isDefault = true
+                )
+            )
+
+            val uploaded = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "exact.bin",
+                totalBytes = 0L,
+                mimeType = "application/octet-stream",
+                driveBaseUrl = "http://127.0.0.1:$port/drive/v3",
+                openStream = { payload.inputStream() },
+                resumableThresholdBytes = 1L
+            ).getOrThrow()
+
+            assertEquals("exact-boundary-1", uploaded.id)
+            assertEquals(listOf("bytes 0-${payload.lastIndex}/${payload.size}"), receivedRanges)
+            assertEquals(listOf(payload.size), receivedSizes)
         } finally {
             server.stop(0)
         }

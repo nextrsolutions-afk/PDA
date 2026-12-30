@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.AttachFile
@@ -38,6 +40,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,7 +133,7 @@ fun NotesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
+            contentPadding = PaddingValues(PdaSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "notes_header") {
@@ -139,7 +144,7 @@ fun NotesScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (showTitle) {
-                            Text("Notes", style = MaterialTheme.typography.headlineMedium)
+                            Text("Notes", style = MaterialTheme.typography.headlineSmall)
                         } else {
                             Text(
                                 text = if (showArchived) "Archived Notes" else "Active Notes",
@@ -175,16 +180,26 @@ fun NotesScreen(
                 item(key = "notes_empty") {
                     PdaEmptyState(
                         icon = Icons.Rounded.EditNote,
-                        title = if (showArchived) "No archived notes" else "No notes yet",
-                        description = "Capture quick thoughts, meeting summaries, or study notes.",
-                        actionLabel = if (!showArchived) "Create Note" else null,
-                        onAction = if (!showArchived) {
+                        title = when {
+                            query.isNotBlank() -> "No matching notes"
+                            selectedCategory != "All" -> "No notes in this category"
+                            showArchived -> "No archived notes"
+                            else -> "No notes yet"
+                        },
+                        description = when {
+                            query.isNotBlank() -> "Try a different search phrase or clear the search field."
+                            selectedCategory != "All" -> "Choose All or another category to see more notes."
+                            else -> "Capture quick thoughts, meeting summaries, or study notes."
+                        },
+                        actionLabel = if (!showArchived && query.isBlank() && selectedCategory == "All") "Create Note" else null,
+                        onAction = if (!showArchived && query.isBlank() && selectedCategory == "All") {
                             { showCreate = true }
                         } else null
                     )
                 }
             } else {
                 items(items = filteredNotes, key = { it.id }) { note ->
+                    var showActions by remember(note.id) { mutableStateOf(false) }
                     PdaCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -196,7 +211,13 @@ fun NotesScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(note.title, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = note.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     if (note.isPinned) {
                                         PdaStatusChip(
                                             label = "Pinned",
@@ -211,33 +232,56 @@ fun NotesScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Row {
+                            Box {
                                 IconButton(
-                                    onClick = { viewModel.toggleNotePin(note) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                    onClick = { showActions = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("note_actions_${note.id}")
                                 ) {
-                                    Icon(Icons.Rounded.PushPin, contentDescription = "Pin note")
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Note actions")
                                 }
-                                IconButton(
-                                    onClick = { editingNote = note },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                DropdownMenu(
+                                    expanded = showActions,
+                                    onDismissRequest = { showActions = false }
                                 ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit note")
-                                }
-                                IconButton(
-                                    onClick = { viewModel.toggleNoteArchive(note) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Icon(
-                                        imageVector = if (note.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                        contentDescription = "Archive note"
+                                    DropdownMenuItem(
+                                        text = { Text(if (note.isPinned) "Unpin note" else "Pin note") },
+                                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                                        onClick = {
+                                            showActions = false
+                                            viewModel.toggleNotePin(note)
+                                        }
                                     )
-                                }
-                                IconButton(
-                                    onClick = { deleteTarget = note },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete note")
+                                    DropdownMenuItem(
+                                        text = { Text("Edit note") },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                        onClick = {
+                                            showActions = false
+                                            editingNote = note
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (note.isArchived) "Restore note" else "Archive note") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (note.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showActions = false
+                                            viewModel.toggleNoteArchive(note)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete note") },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                        onClick = {
+                                            showActions = false
+                                            deleteTarget = note
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -246,6 +290,8 @@ fun NotesScreen(
                                 text = note.content,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = PdaSpacing.xs)
                             )
                         }
@@ -400,6 +446,7 @@ fun RemindersScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showCreate by remember { mutableStateOf(openCreateOnStart) }
+    var deleteReminderTarget by remember { mutableStateOf<ReminderEntity?>(null) }
     LaunchedEffect(openCreateOnStart) {
         if (openCreateOnStart) {
             showCreate = true
@@ -437,7 +484,7 @@ fun RemindersScreen(
         ) {
             item(key = "reminders_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Reminders", style = MaterialTheme.typography.headlineMedium)
+                    Text("Reminders", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         text = "Scheduled reliably with WorkManager (approximate timing under OS battery rules).",
                         style = MaterialTheme.typography.bodySmall,
@@ -502,7 +549,7 @@ fun RemindersScreen(
                                 }
                             }
                             IconButton(
-                                onClick = { viewModel.deleteReminder(rem.id) },
+                                onClick = { deleteReminderTarget = rem },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete reminder")
@@ -512,6 +559,19 @@ fun RemindersScreen(
                 }
             }
         }
+    }
+
+    deleteReminderTarget?.let { target ->
+        PdaConfirmDialog(
+            title = "Delete Reminder?",
+            message = "Permanently delete \"${target.title}\"? This cannot be undone.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.deleteReminder(target.id)
+                deleteReminderTarget = null
+            },
+            onDismiss = { deleteReminderTarget = null }
+        )
     }
 
     if (showCreate) {

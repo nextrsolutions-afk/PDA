@@ -439,18 +439,18 @@ fun PdaWidgetCard(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(PdaSpacing.sm))
+                Spacer(modifier = Modifier.width(PdaSpacing.xs))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
@@ -479,7 +479,7 @@ fun PdaWidgetCard(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(PdaSpacing.sm))
+        Spacer(modifier = Modifier.height(PdaSpacing.xs))
         content()
     }
 }

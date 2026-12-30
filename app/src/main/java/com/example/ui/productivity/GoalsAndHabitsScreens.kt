@@ -51,12 +51,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.entity.GoalEntity
 import com.example.data.repository.ProductivityRepository
 import com.example.ui.components.PdaCard
+import com.example.ui.components.PdaConfirmDialog
 import com.example.ui.components.PdaEmptyState
 import com.example.ui.components.PdaStatusChip
 import com.example.ui.theme.LocalPdaColors
@@ -72,6 +76,7 @@ fun GoalsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showCompleted by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
+    var deleteGoalTarget by remember { mutableStateOf<GoalEntity?>(null) }
 
     val filtered = remember(state.goals, showCompleted) {
         state.goals.filter { it.isCompleted == showCompleted }
@@ -90,7 +95,7 @@ fun GoalsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
+            contentPadding = PaddingValues(PdaSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "goals_header") {
@@ -99,8 +104,8 @@ fun GoalsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Goals", style = MaterialTheme.typography.headlineMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Goals", style = MaterialTheme.typography.headlineSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilterChip(
                             selected = !showCompleted,
                             onClick = { showCompleted = false },
@@ -135,11 +140,24 @@ fun GoalsScreen(
                         onProgressChange = { pct, note -> viewModel.updateGoalProgress(goal, pct, note) },
                         onAddMilestone = { title -> viewModel.addGoalMilestone(goal.id, title) },
                         onToggleMilestone = viewModel::toggleGoalMilestone,
-                        onDelete = { viewModel.deleteGoal(goal.id) }
+                        onDelete = { deleteGoalTarget = goal }
                     )
                 }
             }
         }
+    }
+
+    deleteGoalTarget?.let { target ->
+        PdaConfirmDialog(
+            title = "Delete Goal?",
+            message = "Permanently delete \"${target.title}\" and its progress history?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.deleteGoal(target.id)
+                deleteGoalTarget = null
+            },
+            onDismiss = { deleteGoalTarget = null }
+        )
     }
 
     if (showCreate) {
@@ -147,6 +165,8 @@ fun GoalsScreen(
         var description by remember { mutableStateOf("") }
         var category by remember { mutableStateOf("Personal") }
         var daysToTarget by remember { mutableStateOf("30") }
+        val parsedDays = daysToTarget.toLongOrNull()
+        val validDays = parsedDays != null && parsedDays in 1L..3650L
 
         AlertDialog(
             onDismissRequest = { showCreate = false },
@@ -178,8 +198,15 @@ fun GoalsScreen(
                     )
                     OutlinedTextField(
                         value = daysToTarget,
-                        onValueChange = { daysToTarget = it },
+                        onValueChange = { daysToTarget = it.filter(Char::isDigit).take(4) },
                         label = { Text("Target days from today") },
+                        supportingText = {
+                            if (!validDays) {
+                                Text("Enter a value from 1 to 3650 days.")
+                            }
+                        },
+                        isError = !validDays,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -188,16 +215,17 @@ fun GoalsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val days = daysToTarget.toLongOrNull()?.coerceIn(1L, 3650L) ?: 30L
-                        viewModel.saveGoal(
-                            title = title,
-                            description = description,
-                            category = category,
-                            targetDateEpochDay = LocalDate.now().plusDays(days).toEpochDay()
-                        )
-                        showCreate = false
+                        parsedDays?.takeIf { it in 1L..3650L }?.let { days ->
+                            viewModel.saveGoal(
+                                title = title,
+                                description = description,
+                                category = category,
+                                targetDateEpochDay = LocalDate.now().plusDays(days).toEpochDay()
+                            )
+                            showCreate = false
+                        }
                     },
-                    enabled = title.isNotBlank()
+                    enabled = title.isNotBlank() && validDays
                 ) { Text("Create") }
             },
             dismissButton = {
@@ -226,7 +254,12 @@ private fun GoalCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(goal.title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = goal.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
                 val targetText = goal.targetDateEpochDay?.let {
                     "Target: ${LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"
                 } ?: "No target date"
@@ -275,7 +308,12 @@ private fun GoalCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                Text(m.title, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = m.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Row(
@@ -306,6 +344,8 @@ fun HabitsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showCreate by remember { mutableStateOf(false) }
+    var deleteHabitTitle by remember { mutableStateOf("") }
+    var deleteHabitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val today = remember { LocalDate.now().toEpochDay() }
     val last7Days = remember(today) { (6L downTo 0L).map { today - it } }
 
@@ -362,7 +402,12 @@ fun HabitsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(habit.title, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = habit.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = "${habit.category} • Streak: $streak d • This week: $weekCompletions/${habit.targetPerWeek}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -370,7 +415,10 @@ fun HabitsScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { viewModel.deleteHabit(habit) },
+                                onClick = {
+                                    deleteHabitTitle = habit.title
+                                    deleteHabitAction = { viewModel.deleteHabit(habit) }
+                                },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete habit")
@@ -478,6 +526,23 @@ fun HabitsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCreate = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    deleteHabitAction?.let { action ->
+        PdaConfirmDialog(
+            title = "Delete Habit?",
+            message = "Permanently delete \"${deleteHabitTitle}\" and its completion history?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                action()
+                deleteHabitAction = null
+                deleteHabitTitle = ""
+            },
+            onDismiss = {
+                deleteHabitAction = null
+                deleteHabitTitle = ""
             }
         )
     }

@@ -647,11 +647,7 @@ class GeminiRestAdapter(
             applyAuthAndHeaders(reqBuilder, config, apiKey, defaultApiKeyHeader = "x-goog-api-key")
 
             var nextToken: String? = null
-            val discoveryClient = baseClient.newBuilder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(config.timeoutSeconds.coerceIn(5, 180).toLong(), TimeUnit.SECONDS)
-                .build()
-            executeCancellable(discoveryClient.newCall(reqBuilder.build())) { resp ->
+            executeCancellable(baseClient.newCall(reqBuilder.build())) { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     throw IllegalStateException(
@@ -712,8 +708,7 @@ class GeminiRestAdapter(
                 STALE_MODEL_PATH_REGEX.find(trimmed)
             } else null
             val substituted = when {
-                trimmed.isBlank() || trimmed.equals("/chat/completions", ignoreCase = true) ->
-                    "/models/$cleanModel:streamGenerateContent?alt=sse"
+                trimmed.isBlank() -> "/models/$cleanModel:streamGenerateContent?alt=sse"
                 "{{model}}" in trimmed -> trimmed.replace("{{model}}", cleanModel)
                 match != null -> trimmed.replaceRange(
                     match.range,

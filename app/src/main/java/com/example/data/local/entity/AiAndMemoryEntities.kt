@@ -100,7 +100,7 @@ data class ActionAuditEntity(
 enum class AiProviderKind(val label: String) {
     OPENAI_COMPATIBLE("OpenAI / ChatGPT API"),
     GEMINI_REST("Google Gemini REST (API Key)"),
-    FIREBASE_GEMINI("Legacy Firebase AI (Migrated to REST)"),
+    FIREBASE_GEMINI("Firebase AI Logic (Gemini)"),
     ANTHROPIC_CLAUDE("Anthropic Claude API"),
     DEEPSEEK("DeepSeek API"),
     LOCAL_LLM("Local On-Device LLM"),
