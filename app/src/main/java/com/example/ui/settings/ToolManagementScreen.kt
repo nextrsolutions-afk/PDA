@@ -103,7 +103,7 @@ fun ToolManagementScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(PdaSpacing.md),
+            contentPadding = PaddingValues(PdaSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
         ) {
             item(key = "tools_header") {
