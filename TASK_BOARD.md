@@ -12,6 +12,8 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 | QA-001 | Android test and lint coverage audit | ChatGPT 2 | DONE | `docs/qa-001-audit-integration` / PR #28 | Evidence audit reviewed and integrated; emulator-backed instrumentation job recorded as a separate follow-up; no unvalidated source/build change made |
 | DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | Corrected `.litertlm` format, Room v7 migration chain, Gradle wrapper commands, and physical-device validation wording; exact-head CI passed |
 | VOICE-001 | Voice wake/device lifecycle hardening | Gemini | OPEN | Not yet claimed | Voice service, wake detection, audio focus, lifecycle, tests |
+| QA-002 | Emulator-backed instrumentation CI feasibility and implementation | ChatGPT 2 | OPEN | Not yet claimed | Evaluate and, if reliable, implement a separate `connectedDebugAndroidTest` job with meaningful deterministic coverage |
+| DRIVE-001 | Google Drive cache integrity and PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Added per-file serialization around cache download/promotion/metadata and a concurrent-download Robolectric regression test; current-head CI pending |
 
 ## Claiming and completion
 
