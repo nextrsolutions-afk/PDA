@@ -1011,6 +1011,69 @@ class GoogleWorkspaceSuiteTest {
     }
 
     @Test
+    fun releaseVerifiedCacheCopy_rejectsPathOutsideManagedCacheRoots() = runTest {
+        val payload = "do-not-delete-outside-cache".toByteArray()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-outside") { exchange ->
+                try {
+                    if (exchange.requestURI.query.orEmpty().contains("alt=media")) {
+                        exchange.sendResponseHeaders(200, payload.size.toLong())
+                        exchange.responseBody.use { it.write(payload) }
+                    } else {
+                        val metadata = """{"id":"bin-outside","name":"outside.bin","mimeType":"application/octet-stream","size":"${payload.size}"}"""
+                            .toByteArray()
+                        exchange.sendResponseHeaders(200, metadata.size.toLong())
+                        exchange.responseBody.use { it.write(metadata) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-outside-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-outside",
+                name = "outside.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_outside_cache").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+            val cached = driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base).getOrThrow()
+            val metadata = aiRepo.getCloudFileByDriveId("sub_alice", file.id)!!
+
+            val privateDataRoot = context.cacheDir.parentFile ?: context.filesDir.parentFile ?: context.filesDir
+            val outsideCache = File(privateDataRoot, "pda_outside_cache_test.bin").apply {
+                writeBytes(payload)
+            }
+            aiRepo.upsertCloudFile(metadata.copy(localCachePath = outsideCache.absolutePath))
+
+            val release = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(release.isFailure)
+            assertTrue(outsideCache.exists())
+            assertArrayEquals(payload, outsideCache.readBytes())
+            assertTrue(cached.exists())
+            assertEquals(
+                outsideCache.absolutePath,
+                aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.localCachePath
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun encryptedBackup_roundTripSelectiveRestoreRejectsWrongPassphraseAndTamper() = runTest {
         prodRepo.saveTask(TaskEntity(title = "Encrypted Task", priority = "HIGH"))
         prodRepo.saveNote(NoteEntity(title = "Encrypted Note", content = "Secret note content"))
