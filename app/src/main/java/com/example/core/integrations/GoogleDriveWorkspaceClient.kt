@@ -143,7 +143,7 @@ class GoogleDriveWorkspaceClient(
         foldersOnly: Boolean = false,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveListPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_BROWSE,
@@ -215,7 +215,7 @@ class GoogleDriveWorkspaceClient(
         fileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_BROWSE,
@@ -249,7 +249,7 @@ class GoogleDriveWorkspaceClient(
         parentFolderId: String = "root",
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val cleanName = folderName.trim()
             require(cleanName.isNotEmpty()) { "Folder name cannot be empty." }
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
@@ -299,7 +299,7 @@ class GoogleDriveWorkspaceClient(
         file: DriveWorkspaceFile,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val out = ByteArrayOutputStream()
             streamDownloadToOutput(
                 accountKey = accountKey,
@@ -583,7 +583,7 @@ class GoogleDriveWorkspaceClient(
         onProgress: (Long, Long) -> Unit = { _, _ -> },
         resumableThresholdBytes: Long = RESUMABLE_THRESHOLD_BYTES
     ): Result<DriveWorkspaceFile> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_UPLOAD,
@@ -673,26 +673,70 @@ class GoogleDriveWorkspaceClient(
         driveFileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val meta = aiMemoryRepo.getCloudFileByDriveId(accountKey, driveFileId)
                 ?: error("No tracked cloud record for Drive file $driveFileId.")
             val remote = getFileMetadata(accountKey, driveFileId, driveBaseUrl).getOrThrow()
-            require(remote.id == driveFileId && (remote.sizeBytes > 0L || meta.sizeBytes == 0L)) {
+            val remoteSizeVerified = remote.isGoogleDocFamily || remote.sizeBytes == meta.sizeBytes
+            require(remote.id == driveFileId && remoteSizeVerified) {
                 "Remote Drive verification failed; local file was preserved."
             }
-            val path = meta.localCachePath
-            if (path.isNotBlank()) {
-                val f = File(path)
-                if (f.exists()) f.delete()
-            }
-            aiMemoryRepo.upsertCloudFile(
-                meta.copy(
-                    localCachePath = "",
-                    syncStatus = "LOCAL_REMOVED",
-                    localOriginalDeleted = true
+
+            val cachedFile = meta.localCachePath.takeIf { it.isNotBlank() }?.let(::File)
+            var tombstoneFile: File? = null
+            var cacheFileMoved = false
+            var metadataUpdated = false
+            try {
+                if (cachedFile?.exists() == true) {
+                    require(cachedFile.isFile && cachedFile.length() == meta.sizeBytes) {
+                        "Local cache verification failed; the file was preserved."
+                    }
+                    val parent = cachedFile.parentFile
+                        ?: error("Local cache file has no parent directory; it was preserved.")
+                    tombstoneFile = File.createTempFile("${cachedFile.name}.release.", ".tmp", parent)
+                    check(tombstoneFile.delete()) { "Unable to prepare a local-cache release path." }
+                    check(cachedFile.renameTo(tombstoneFile)) {
+                        "Unable to stage the verified local cache file for release."
+                    }
+                    cacheFileMoved = true
+                }
+
+                aiMemoryRepo.upsertCloudFile(
+                    meta.copy(
+                        localCachePath = "",
+                        syncStatus = "LOCAL_REMOVED",
+                        localOriginalDeleted = true
+                    )
                 )
-            )
-            true
+                metadataUpdated = true
+
+                // Delete the staged file only after the metadata update succeeds.
+                if (cacheFileMoved && tombstoneFile?.exists() == true) {
+                    check(tombstoneFile.delete() || !tombstoneFile.exists()) {
+                        "Unable to delete the staged local cache file."
+                    }
+                }
+                true
+            } catch (failure: Exception) {
+                val tombstone = tombstoneFile
+                if (cacheFileMoved && tombstone?.exists() == true && cachedFile != null) {
+                    if (metadataUpdated) {
+                        try {
+                            aiMemoryRepo.upsertCloudFile(meta)
+                        } catch (rollbackFailure: Exception) {
+                            failure.addSuppressed(rollbackFailure)
+                        }
+                    }
+                    if (!tombstone.renameTo(cachedFile)) {
+                        failure.addSuppressed(
+                            IOException("Unable to restore the local cache file; staged copy retained at ${tombstone.absolutePath}.")
+                        )
+                    }
+                } else {
+                    tombstone?.takeIf { it.exists() }?.delete()
+                }
+                throw failure
+            }
         }
     }
 
@@ -701,7 +745,7 @@ class GoogleDriveWorkspaceClient(
         fileId: String,
         driveBaseUrl: String = DEFAULT_DRIVE_BASE_URL
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val base = KeystoreCryptoManager.validateHttpsEndpoint(driveBaseUrl).getOrThrow().trimEnd('/')
             connectorService.enforceWorkspacePermission(
                 capability = WorkspaceCapability.DRIVE_UPLOAD,
@@ -854,17 +898,33 @@ class GoogleDriveWorkspaceClient(
         var lastBody = ""
 
         openStream().use { input ->
+            // One-byte lookahead identifies the final chunk when an unknown-length stream
+            // ends exactly on a full chunk boundary.
+            var pendingByte: Int? = null
             while (true) {
                 currentCoroutineContext().ensureActive()
                 var filled = 0
+                pendingByte?.let { first ->
+                    chunkBuffer[filled++] = first.toByte()
+                    pendingByte = null
+                }
                 while (filled < chunkBuffer.size) {
                     val read = input.read(chunkBuffer, filled, chunkBuffer.size - filled)
                     if (read <= 0) break
                     filled += read
                 }
-                if (filled == 0 && offset > 0L) break
 
-                val isLast = filled < chunkBuffer.size || (totalBytes > 0L && offset + filled >= totalBytes)
+                var isLast = filled < chunkBuffer.size ||
+                    (totalBytes > 0L && offset + filled >= totalBytes)
+                if (totalBytes <= 0L && filled == chunkBuffer.size) {
+                    val lookahead = input.read()
+                    if (lookahead < 0) {
+                        isLast = true
+                    } else {
+                        pendingByte = lookahead
+                    }
+                }
+
                 val finalTotal = if (totalBytes > 0L) totalBytes else if (isLast) (offset + filled) else -1L
                 val rangeTotalStr = if (finalTotal >= 0L) finalTotal.toString() else "*"
                 val rangeHeader = if (filled == 0) {
@@ -900,6 +960,13 @@ class GoogleDriveWorkspaceClient(
 
                 if (lastCode in 200..299) {
                     return lastCode to lastBody
+                } else if (lastCode != 308) {
+                    return lastCode to lastBody
+                }
+                if (filled == 0) break
+            }
+        }
+        return lastCode to lastBody
                 } else if (lastCode != 308) {
                     return lastCode to lastBody
                 }
