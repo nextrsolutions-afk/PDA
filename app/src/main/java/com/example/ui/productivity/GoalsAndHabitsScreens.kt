@@ -53,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.entity.GoalEntity
 import com.example.data.repository.ProductivityRepository
@@ -162,6 +164,8 @@ fun GoalsScreen(
         var description by remember { mutableStateOf("") }
         var category by remember { mutableStateOf("Personal") }
         var daysToTarget by remember { mutableStateOf("30") }
+        val parsedDays = daysToTarget.toLongOrNull()
+        val validDays = parsedDays != null && parsedDays in 1L..3650L
 
         AlertDialog(
             onDismissRequest = { showCreate = false },
@@ -193,8 +197,15 @@ fun GoalsScreen(
                     )
                     OutlinedTextField(
                         value = daysToTarget,
-                        onValueChange = { daysToTarget = it },
+                        onValueChange = { daysToTarget = it.filter(Char::isDigit).take(4) },
                         label = { Text("Target days from today") },
+                        supportingText = {
+                            if (!validDays) {
+                                Text("Enter a value from 1 to 3650 days.")
+                            }
+                        },
+                        isError = !validDays,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -203,16 +214,17 @@ fun GoalsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val days = daysToTarget.toLongOrNull()?.coerceIn(1L, 3650L) ?: 30L
-                        viewModel.saveGoal(
-                            title = title,
-                            description = description,
-                            category = category,
-                            targetDateEpochDay = LocalDate.now().plusDays(days).toEpochDay()
-                        )
-                        showCreate = false
+                        parsedDays?.takeIf { it in 1L..3650L }?.let { days ->
+                            viewModel.saveGoal(
+                                title = title,
+                                description = description,
+                                category = category,
+                                targetDateEpochDay = LocalDate.now().plusDays(days).toEpochDay()
+                            )
+                            showCreate = false
+                        }
                     },
-                    enabled = title.isNotBlank()
+                    enabled = title.isNotBlank() && validDays
                 ) { Text("Create") }
             },
             dismissButton = {
