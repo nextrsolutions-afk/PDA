@@ -158,6 +158,10 @@ jobs:
 
       - name: Run connected Android instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # This runner disables KVM and launches the emulator with -accel off.
+          # The Android emulator requires explicit opt-in to use the TCG software CPU backend.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
