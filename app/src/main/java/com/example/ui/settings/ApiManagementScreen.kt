@@ -72,7 +72,10 @@ fun ApiManagementScreen(
     var deleteTarget by remember { mutableStateOf<AiProviderConfigEntity?>(null) }
     var catalogPickerProvider by remember { mutableStateOf<AiProviderConfigEntity?>(null) }
 
-    val enabledProviders = remember(state.providers) { state.providers.filter { it.enabled } }
+    val visibleProviders = remember(state.providers) {
+        state.providers.filterNot { it.providerType == AiProviderKind.FIREBASE_GEMINI.name }
+    }
+    val enabledProviders = remember(visibleProviders) { visibleProviders.filter { it.enabled } }
     val routing = state.preferences.modelRouting
 
     Scaffold(
@@ -104,7 +107,7 @@ fun ApiManagementScreen(
                     title = "AI Providers",
                     subtitle = "Keys are encrypted locally in Android Keystore (AES-256-GCM).",
                     icon = Icons.Rounded.Key,
-                    badgeLabel = "${state.providers.size} configured"
+                    badgeLabel = "${visibleProviders.size} configured"
                 ) {
                     Text(
                         text = "Quick add preset",
@@ -308,7 +311,7 @@ fun ApiManagementScreen(
                 }
             }
 
-            items(items = state.providers, key = { it.id }) { provider ->
+            items(items = visibleProviders, key = { it.id }) { provider ->
                 val kind = runCatching { AiProviderKind.valueOf(provider.providerType) }
                     .getOrDefault(AiProviderKind.CUSTOM_REST)
                 val isTesting = state.testingProviderId == provider.id
