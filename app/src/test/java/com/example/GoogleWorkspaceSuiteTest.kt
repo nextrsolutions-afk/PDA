@@ -813,6 +813,120 @@ class GoogleWorkspaceSuiteTest {
     }
 
     @Test
+    fun releaseVerifiedCacheCopy_requiresMatchingRemoteAndLocalSize() = runTest {
+        val payload = ByteArray(32 * 1024) { index -> (index % 197).toByte() }
+        val remoteSize = AtomicInteger(payload.size)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/files/bin-release") { exchange ->
+                try {
+                    if (exchange.requestURI.query.orEmpty().contains("alt=media")) {
+                        exchange.sendResponseHeaders(200, payload.size.toLong())
+                        exchange.responseBody.use { it.write(payload) }
+                    } else {
+                        val metadata = """{"id":"bin-release","name":"release.bin","mimeType":"application/octet-stream","size":"${remoteSize.get()}"}"""
+                            .toByteArray()
+                        exchange.sendResponseHeaders(200, metadata.size.toLong())
+                        exchange.responseBody.use { it.write(metadata) }
+                    }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-release-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+            val file = com.example.core.integrations.DriveWorkspaceFile(
+                id = "bin-release",
+                name = "release.bin",
+                mimeType = "application/octet-stream",
+                sizeBytes = payload.size.toLong()
+            )
+            val cacheDir = File(context.cacheDir, "drive_release_verification").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val base = "http://127.0.0.1:$port/drive/v3"
+            val cached = driveClient.downloadFileToLocalCache("sub_alice", file, cacheDir, base).getOrThrow()
+
+            remoteSize.set(payload.size - 1)
+            val remoteMismatch = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(remoteMismatch.isFailure)
+            assertTrue(cached.exists())
+            assertArrayEquals(payload, cached.readBytes())
+
+            remoteSize.set(payload.size)
+            cached.writeBytes(payload.copyOf(payload.size - 1))
+            val localMismatch = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(localMismatch.isFailure)
+            assertTrue(cached.exists())
+
+            cached.writeBytes(payload)
+            val released = driveClient.releaseVerifiedLocalCacheCopy("sub_alice", file.id, base)
+            assertTrue(released.isSuccess)
+            assertFalse(cached.exists())
+            assertEquals("LOCAL_REMOVED", aiRepo.getCloudFileByDriveId("sub_alice", file.id)?.syncStatus)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun driveResumableUpload_unknownLengthExactChunkBoundaryCompletesWithoutEmptyFollowUp() = runTest {
+        val payload = ByteArray(512 * 1024) { index -> (index % 173).toByte() }
+        val receivedRanges = mutableListOf<String>()
+        val receivedSizes = mutableListOf<Int>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        try {
+            server.createContext("/drive/v3/upload/files") { exchange ->
+                exchange.requestBody.use { it.readBytes() }
+                exchange.responseHeaders.add("Location", "http://127.0.0.1:$port/resumable-exact-boundary")
+                exchange.sendResponseHeaders(200, -1)
+                exchange.close()
+            }
+            server.createContext("/resumable-exact-boundary") { exchange ->
+                receivedRanges += exchange.requestHeaders.getFirst("Content-Range").orEmpty()
+                receivedSizes += exchange.requestBody.use { it.readBytes().size }
+                val response = """{"id":"exact-boundary-1","name":"exact.bin","mimeType":"application/octet-stream","size":"${payload.size}"}"""
+                    .toByteArray()
+                exchange.sendResponseHeaders(200, response.size.toLong())
+                exchange.responseBody.use { it.write(response) }
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-exact-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(accountKey = "sub_alice", email = "alice@work.com", secretSlot = slot, isDefault = true)
+            )
+
+            val uploaded = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "exact.bin",
+                totalBytes = 0L,
+                mimeType = "application/octet-stream",
+                driveBaseUrl = "http://127.0.0.1:$port/drive/v3",
+                openStream = { payload.inputStream() },
+                resumableThresholdBytes = 1L
+            ).getOrThrow()
+
+            assertEquals("exact-boundary-1", uploaded.id)
+            assertEquals(listOf("bytes 0-${payload.lastIndex}/${payload.size}"), receivedRanges)
+            assertEquals(listOf(payload.size), receivedSizes)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun encryptedBackup_roundTripSelectiveRestoreRejectsWrongPassphraseAndTamper() = runTest {
         prodRepo.saveTask(TaskEntity(title = "Encrypted Task", priority = "HIGH"))
         prodRepo.saveNote(NoteEntity(title = "Encrypted Note", content = "Secret note content"))
