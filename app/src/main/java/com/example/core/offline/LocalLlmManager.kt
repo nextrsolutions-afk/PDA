@@ -217,6 +217,8 @@ class LocalLlmManager(
     }
 
     fun shutdown() {
+        runCatching { activeDownloadCall?.cancel() }
+        activeDownloadCall = null
         runCatching { activeConversation?.cancelProcess() }
         runCatching { activeConversation?.close() }
         runCatching { activeEngine?.close() }
