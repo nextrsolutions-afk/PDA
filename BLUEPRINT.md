@@ -91,13 +91,15 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - **Status:** REVIEW — draft PR #41 is open; exact-head CI validation is in progress.
 - **Branch:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci-clean`.
 - **Base SHA:** `d71df996a00082bd5bf36da414cc12a61921c999` (latest observed `main` at branch creation).
-- **PR head at handoff:** `b7b8518901217e7a4c0d49b03832463c73580fae` (subsequent docs-only status commit may advance it; verify live head before citing CI).
+- **Latest branch / PR head:** `b95a0b761ca20c780d6f971187dcd7fe4d3c8478` (based on main `d71df996a00082bd5bf36da414cc12a61921c999`).
 - Added a separate API 35 Google APIs x86_64 emulator job invoking `:app:connectedDebugAndroidTest`, with a 30-minute timeout, job-level TCG opt-in, and instrumentation report upload.
 - Replaced the generated package-name-only instrumentation template with a deterministic launcher Activity/window attachment smoke test.
-- Added `docs/QA-002-ci-and-instrumentation-audit.md` covering CI architecture, test inventory, limitations, prior emulator boot failure, and app-startup dependency audit.
+- Added `docs/QA-002-ci-and-instrumentation-audit.md` covering CI architecture, 15-file test inventory, app-startup dependency audit, launcher test review, cross-layer regression matrix, emulator diagnostics, and reproducibility/security boundaries.
+- Added an always-run ADB diagnostics step and included device list, bounded logcat, API level, build fingerprint, and connected-test reports in the 14-day artifact.
 - Earlier branch run #364 passed Debug APK and Unit/Robolectric/Lint jobs but emulator instrumentation was still running at last observation. That result is not claimed for this clean branch.
 - This branch starts from latest observed main and changes only QA workflow/test/audit plus the task-tracking docs. It does not modify voice or Drive source.
-- Next: run and inspect exact-head CI, then hand off to ChatGPT 1 for review. Do not merge or mark DONE.
+- Exact-head run #377 (`52781793987`) is in progress on `b95a0b761ca20c780d6f971187dcd7fe4d3c8478`; APK build, Unit/Robolectric/Lint, and emulator instrumentation jobs are all running. Emulator job is at `:app:connectedDebugAndroidTest`; no final result/report is claimed yet.
+- Next: inspect run #377, emulator logs and artifact; fix evidence-backed failures only. Do not merge or mark DONE.
 
 ### Gemini — Voice Specialist
 
@@ -176,7 +178,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### In progress
 - [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
-- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; clean QA-only branch prepared, exact-head CI and review pending.
+- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; clean PR #41 is in REVIEW, exact-head run #377 is active and emulator result remains pending.
 - [~] Gemini: VOICE-001 — complete locally (`docs/VOICE-001-architecture-and-audit.md`, `VoiceDiagnostics`, FIFO wake queue, null-intent recreation guard, `wakePhraseMode` error propagation, TTS guards, Sherpa-ONNX adapter, `137/137` tests, lint exit 0, `81M` debug APK); awaiting GitHub push/PR, `AGENT_SHARED_LOG.md` sync, & ChatGPT 1 review.
 
 ### Remaining / queued
