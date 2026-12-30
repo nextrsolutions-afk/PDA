@@ -49,15 +49,6 @@ data class DriveWorkspaceFile(
     val isFolder: Boolean get() = mimeType == FOLDER_MIME_TYPE
     val isGoogleDocFamily: Boolean get() = mimeType.startsWith("application/vnd.google-apps.") && !isFolder
 
-    /** Preserve coroutine cancellation while converting ordinary failures to Result. */
-    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        Result.failure(failure)
-    }
-
     companion object {
         const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
     }
@@ -86,6 +77,15 @@ class GoogleDriveWorkspaceClient(
     private val json = Json { ignoreUnknownKeys = true }
     // Serialize promotion and metadata updates per Drive file; unrelated files remain concurrent.
     private val cachePromotionLocks = ConcurrentHashMap<String, Mutex>()
+
+    /** Preserve coroutine cancellation while converting ordinary failures to Result. */
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
+    }
 
     suspend fun listFiles(
         accountKey: String,
