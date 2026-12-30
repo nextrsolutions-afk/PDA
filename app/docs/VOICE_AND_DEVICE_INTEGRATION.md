@@ -1,92 +1,130 @@
 # PDA Voice Assistant & Device Integration
 
-This document describes the **actual implemented behavior**, boundaries, permissions, limitations, and testing procedure for PDA's voice and Android device integration subsystem.
+This document records the **actual verified status** of PDA's voice, offline wake-word, audio focus, wake-event delivery, and Android device integration subsystem.
 
-## Architecture Overview
+## Status Summary
 
-Voice dictation, spoken output, background wake-word detection, audio interruptions, and device capabilities are intentionally separated:
+### 1. Implemented and Tested (JVM + Robolectric SDK 36)
+
+- **Shared Command & Event-ID Sanitization (`WakeCommandSanitizer`)**:
+  - Strips ASCII control characters, collapses repeated whitespace, and bounds command text to `500` chars and event IDs to `128` chars across `WakeWordDetectionEvent`, `HelloPdaBus`, and `MainActivity`.
+- **Bounded, Timestamp-Aware Deduplication (`WakeEventDeduplicator` & `HelloPdaBus`)**:
+  - Rejects duplicate event IDs, repeated normalized phrase/command payloads inside the sliding window, stale events older than `maxEventAgeMs` (`10s` default), and excessively future-skewed timestamps (`>2s`).
+  - `markEventIdIfNew("")` no longer bypasses deduplication; blank event IDs fall back to content-window deduplication inside `HelloPdaBus.markWakeEventHandled(eventId, command)`.
+  - `HelloPdaBus.updateServiceState(...)`, `updateRunning(...)`, and `setPausedForInAppVoice(...)` use atomic CAS updates (`updateAndGet` / `compareAndSet`) to eliminate concurrent lost-update races.
+- **Non-Leaking Availability Probe (`WakeWordDetectorProvider.probeAvailability()`)**:
+  - `HelloPdaWakeService.start(context)` checks detector availability without leaking stateful detector instances.
+- **Sherpa-ONNX Offline KWS Adapter & Model Validator (`SherpaOnnxWakeWordDetector.kt`)**:
+  - Validates local model directories (`encoder.onnx`, `decoder.onnx`, `joiner.onnx`, `tokens.txt`, `keywords.txt`, optional `bpe.model`), enforces canonical path containment (blocks `..` traversal), rejects empty/truncated files, and verifies optional SHA-256 checksums.
+  - Classpath-only reflective bridge (`ReflectiveSherpaOnnxKwsBridge`) checks `com.k2fsa.sherpa.onnx.KeywordSpotter` inside the APK classpath only (zero network downloads, zero dynamic `.so`/`.jar`/`.dex` loading).
+  - Real local `AudioRecord` capture interface (`WakeWordAudioSource` / `AndroidAudioRecordSource`) converts 16 kHz mono PCM16 frames to normalized `FloatArray` samples, enforces cooldown gating, maps `@hello_pda`/`@hey_pda`/`@hi_pda`/`@pda`/`@pd`, handles `pause`/`resume`/`stop`/`release`, and surfaces `SecurityException` as non-recoverable error and read errors as recoverable errors.
+  - Reports honest `WakeWordDetectorState.Unavailable` whenever either the Sherpa-ONNX AAR or validated model files are absent. **Never fakes detections.**
+- **Hardened `HelloPdaWakeService`**:
+  - Explicit opt-in foreground service (`foregroundServiceType="microphone"`), never started on boot.
+  - Single-instance `AtomicBoolean` guard and `AtomicLong` generation tokens prevent stale `startJob`, state/event collectors, or delayed retry callbacks from corrupting newer sessions after rapid stop/start cycles.
+  - Idempotent `ACTION_START` guard prevents needlessly restarting an already-listening detector.
+  - Monitors `ACTION_SCREEN_OFF`, `ACTION_SCREEN_ON`, `ACTION_POWER_SAVE_MODE_CHANGED`, and `ACTION_DEVICE_IDLE_MODE_CHANGED` (Doze) via `RECEIVER_NOT_EXPORTED`.
+  - Uses `VoiceAudioFocusManager.startRouteMonitoring()` to watch `ACTION_AUDIO_BECOMING_NOISY` and Bluetooth/headset route changes without stealing continuous music/video audio focus during passive listening.
+  - Mid-session `RECORD_AUDIO` revocation stops the service cleanly before resume or event delivery.
+  - **No silent command loss on Activity launch failure**: if `startActivity(launch)` throws (e.g., background activity launch restrictions), `WakeServiceState.lastLaunchError` is updated and a high-priority fallback notification (`FALLBACK_WAKE_NOTIFICATION_ID = 7702`, channel `pda_wake_alert_channel`) is posted carrying a `PendingIntent` with the sanitized command and event ID.
+  - `stopWakeService()` and `onDestroy()` track local `lastStatusMessage` (instead of trusting shared bus state) and release detectors, jobs, receivers, handlers, and route monitors cleanly.
+- **Hardened `VoiceAudioFocusManager`**:
+  - Thread-safe (`lock` + `@Volatile` `released`/`focusHeld`) management of `AudioFocusRequest` (API 26+), legacy `requestAudioFocus` (API 24–25), `ACTION_AUDIO_BECOMING_NOISY`, and `AudioDeviceCallback`.
+  - Rejects queued receiver/device/focus callbacks after `release()` and clears pending main-thread callbacks.
+  - Clears `activeFocusRequest` cleanly on `AUDIOFOCUS_LOSS`.
+- **Hardened `VoiceController`**:
+  - **Enforces real audio focus denial**: when `requestFocus(LISTENING)` returns `false`, `SpeechRecognizer` is NOT created/started, pause hold is cleared, state returns to `IDLE`, and `onError` fires exactly once. When `requestFocus(SPEAKING)` returns `false`, `tts.speak()` is NOT called, `_ttsStatusMessage` is updated, and `onComplete` fires exactly once.
+  - **Exactly-once callbacks**: `AtomicBoolean`-guarded wrappers for recognition (`onFinalTranscript`/`onError`) and TTS (`onComplete`).
+  - **Superseded utterances never hang**: a new `speak()` call completes the interrupted caller's `onComplete` callback cleanly.
+  - **TTS initialization timeout watchdog** (`8s` default) prevents hung OEM TTS engines from staying stuck uninitialized forever.
+  - **Synchronous `OnInitListener` & thread-safety**: `ttsLock` protects TTS engine/utterance/watchdog state; `stateLock` protects recognition callbacks/pause flags/manual stop flag; `SpeechRecognizer` creation/use/destroy stays strictly on the main thread.
+  - Exposes `checkTtsLanguageAvailability(language)` and `isOnDeviceRecognitionAvailable()`.
+- **`MainActivity` Intent Gate**:
+  - Sanitizes and bounds `EXTRA_WAKE_COMMAND` and `EXTRA_WAKE_EVENT_ID` with `WakeCommandSanitizer`, passes both to `HelloPdaBus.markWakeEventHandled(eventId, cmd)`, strips consumed extras, and processes launch intents only when `savedInstanceState == null` in `onCreate` and on `onNewIntent`.
+- **`DeviceIntegrationManager`**:
+  - Reports real `androidSdkInt`, `hasMicrophoneHardware`, `hasRecordAudioPermission`, `hasNotificationPermission`, `isSpeechRecognitionAvailable`, `speechRecognitionServices`, `ttsEnginePackages`, `isBluetoothAudioConnected`, `isWiredHeadsetConnected`, `isScreenInteractive`, `isPowerSaveMode`, `isDeviceIdleMode`, and `isIgnoringBatteryOptimizations`.
+  - Validates safe `http`/`https` URLs, phone numbers, calendar ranges, and runtime permissions.
+
+### 2. Implemented but Not Device-Verified
+
+The sandbox environment has no physical Android device or emulator/ADB access. The following must be verified on real hardware (e.g., Samsung Galaxy A25, Android 16):
+
+- Real `AudioRecord` PCM16 capture stability, acoustic echo/noise behavior, and mic indicator LED transitions.
+- Real Bluetooth SCO/BLE/wired headset disconnect and reconnection latency during both active dictation and TTS playback.
+- OEM Samsung/Google `SpeechRecognizer` offline voice-pack availability and `EXTRA_PREFER_OFFLINE` behavior.
+- OEM `TextToSpeech` voice availability (`ur-PK`, `en-PK`, `en-US`) and real utterance timing vs watchdog duration.
+- Real Doze/Battery Saver wake-service transitions and Android 14–16 foreground service microphone behavior.
+- Real background activity launch (BAL) denial + fallback notification tap flow on Android 12–16.
+
+*(Recommended instrumentation tests on device/emulator: `AudioRecord` permission grant/revoke cycle, BAL fallback notification delivery, real `SpeechRecognizer` cancellation under rapid tap-to-talk toggling, and BT headset disconnect during active TTS.)*
+
+### 3. Requires a Model or External Dependency
+
+Real offline wake-word detection for `"Hello PDA"`, `"Hey PDA"`, `"Hi PDA"`, `"PDA"`, and `"PD"` is **not active out of the box** because no native KWS runtime AAR or trained acoustic model weights are bundled in this repository.
+
+#### Recommended Open-Source Stack: Sherpa-ONNX (Apache-2.0)
+
+| Item | Details |
+| :--- | :--- |
+| Framework | `k2-fsa/sherpa-onnx` (**Apache-2.0**, keyless, fully offline) |
+| Gradle / AAR | `com.github.k2-fsa:sherpa-onnx` via JitPack or official GitHub Releases AAR |
+| Android Compatibility | `minSdk = 21+` (PDA uses `minSdk = 24`), ABIs: `arm64-v8a` (~15–20 MB native libs), `armeabi-v7a`, `x86_64`, `x86` |
+| Multi-ABI AAR Size | ~45–48 MB (strip unused ABIs if targeting `arm64-v8a` only) |
+| Recommended KWS Model | `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (**Apache-2.0**, ~3.3M params, English, trained on GigaSpeech XL 10k hrs) |
+| Required Files in `filesDir/sherpa_onnx_kws/` | `encoder.onnx`, `decoder.onnx`, `joiner.onnx`, `tokens.txt`, `keywords.txt` (optional `bpe.model`) |
+
+#### Custom Keywords Configuration (`keywords_raw.txt`)
+
+Convert raw phrases using `sherpa-onnx-cli text2token --tokens tokens.txt --tokens-type bpe --bpe-model bpe.model keywords_raw.txt keywords.txt`:
 
 ```text
-WakeWordDetector (local KWS interface)
-        │  (default: UnconfiguredLocalWakeWordDetector → honest Unavailable state)
-        ▼
-HelloPdaWakeService (microphone FGS, single-instance guard, screen ON/OFF, backoff)
-        │  deduplicated typed events (HelloPdaEvent / WakeServiceState)
-        ▼
-HelloPdaBus ◄────► VoiceController (single-utterance SpeechRecognizer + TTS + watchdogs)
-        │                   │
-        │                   ▼
-        │          VoiceAudioFocusManager (AudioFocus + noisy + BT/headset route changes)
-        ▼
-MainActivity Intent Gate (EXTRA_WAKE_EVENT_ID dedup + extra stripping + recreation guard)
-        │
-        ▼
-DeviceIntegrationManager (real mic/speech/TTS/audio-route/power/permission capability checks)
+@hello_pda :1.0 #0.25
+@hey_pda :1.0 #0.25
+@hi_pda :1.0 #0.25
+@pda :1.5 #0.40
+@pd :1.8 #0.50
 ```
 
-## Wake-Word Engine & Current Limitation
+> **Note on `"PDA"` and `"PD"`**: Very short 1–2 syllable acronyms trigger significantly more false positives in general speech than `"Hello PDA"` / `"Hey PDA"`. Tune per-keyword boost (`:score`) and threshold (`#value`) carefully on target hardware.
 
-- **No continuous `SpeechRecognizer` loop**: `HelloPdaWakeService` no longer runs Android's `SpeechRecognizer` in a repeating restart loop to simulate wake-word detection.
-- **Supported phrase model**: `WakeWordPhrase` models `HELLO_PDA`, `HEY_PDA`, `HI_PDA`, `PDA`, and `PD`. Standalone short triggers (`PDA`, `PD`) require a dedicated local acoustic keyword-spotting (KWS) model to avoid false positives.
-- **Missing dependency / honest status**: No local KWS native library or trained `.onnx`/`.ppn` acoustic model for `"PDA"`/`"PD"`/`"Hello PDA"` is bundled in this repository (and no paid/proprietary SDK key is included). Therefore, the default `UnconfiguredLocalWakeWordDetector` reports `WakeWordDetectorState.Unavailable` with the exact missing dependency summary, and `HelloPdaWakeService.start(context)` refuses to spin up a hidden microphone loop.
-- **Integration seam**: Register a real offline engine (e.g., Sherpa-ONNX KWS, openWakeWord ONNX, or licensed Picovoice Porcupine) by setting `WakeWordDetectorProvider.factory` before starting the service.
+#### Alternative Engines Evaluated
 
-## Service Lifecycle & Foreground Compliance
+- **openWakeWord (Apache-2.0)**: Free and fully offline (`.onnx` embedding + custom wake-word head), but requires training custom `.onnx` classifier heads in Python for `"Hello PDA"` / `"PDA"` / `"PD"`.
+- **Picovoice Porcupine (Proprietary)**: Low-power `.ppn` models generated in Picovoice Console, but requires a mandatory `AccessKey` and commercial license fees (free tier is evaluation/limited).
 
-- **Opt-in only**: `HelloPdaWakeService` is never started on boot (`BootCompletedReceiver` keeps it stopped).
-- **Foreground type**: Declared with `android:foregroundServiceType="microphone"` and `FOREGROUND_SERVICE_MICROPHONE` permission.
-- **Android 14+ restrictions**: `ServiceCompat.startForeground` catches `SecurityException` / `IllegalStateException` / `RuntimeException` when OS policies prohibit microphone foreground promotion from background contexts.
-- **Single-instance guard**: An `AtomicBoolean` prevents duplicate competing service instances.
-- **Screen ON/OFF**: Registers a `RECEIVER_NOT_EXPORTED` receiver for `ACTION_SCREEN_OFF` / `ACTION_SCREEN_ON`. Screen-off pauses the detector immediately; screen-on resumes only if still running, permitted, not paused for in-app voice, and not paused for audio interruption.
-- **In-app voice & TTS pause**: `VoiceController` holds independent `listeningPauseHeld` and `speakingPauseHeld` flags mapped into `HelloPdaBus.setPausedForInAppVoice(...)` so neither dictation nor PDA's own TTS output triggers wake detection.
-- **Controlled backoff**: Only `WakeWordDetectorState.Error(recoverable = true)` retries, using capped exponential backoff (`1s` to `15s`). `Unavailable` and unrecoverable errors stop cleanly.
+### 4. Unavailable Due to Android Platform Restrictions
 
-## Speech Recognition, TTS & Audio Focus
+- **Silent background microphone activation without user opt-in / visible indicator**: Prohibited on Android 12–16 (requires `FOREGROUND_SERVICE_MICROPHONE`, runtime `RECORD_AUDIO`, persistent notification, and eligible foreground/while-in-use start context).
+- **Unrestricted background Activity launch from a Service**: Android 12–16 blocks silent `startActivity()` calls from background services in many states; PDA handles this honestly by recording `lastLaunchError` and posting a high-priority fallback notification.
+- **Unlicensed / dynamic runtime `.so`/`.jar`/`.dex` downloading**: Prohibited by Google Play Developer Program policy; native KWS libraries must be bundled at build time inside the APK/AAB.
+- **On-device wake-word listening during active cellular calls / exclusive audio capture**: Blocked by Android audio focus / concurrent capture policies; `HelloPdaWakeService` pauses cleanly on audio interruption.
+- **Continuous background wake-word simulation via `SpeechRecognizer`**: Intentionally avoided because OEM speech services drain battery, require network or large voice packs, play system chimes, and violate reliable KWS design.
 
-- **Speech recognition (`VoiceController`)**:
-  - Reserved for explicit user-initiated or single-utterance command recognition.
-  - Monotonic session IDs prevent callbacks from cancelled/previous sessions from overwriting newer sessions.
-  - `stopListening()` preserves captured partial transcript; `cancelListening()` discards it.
-  - A 10-second `PROCESSING` watchdog resets stuck OEM recognizers back to `IDLE`.
-- **Text-to-Speech (`VoiceController`)**:
-  - Exposes `ttsAvailable` and `ttsStatusMessage` honestly.
-  - Unique utterance IDs prevent interrupted utterances from firing newer callbacks or clearing active `SPEAKING` state.
-  - A scaled TTS watchdog (`15s`–`60s`) prevents silent/hung engines from leaving `SPEAKING` active forever.
-  - `stopSpeaking()` and `cancelSpeaking()` clear state, stop playback, release pause, and abandon focus.
-- **Audio focus & route changes (`VoiceAudioFocusManager`)**:
-  - Uses `AudioFocusRequest` on API 26+ and legacy `requestAudioFocus` on API 24–25.
-  - Monitors `ACTION_AUDIO_BECOMING_NOISY` and `AudioDeviceCallback` for Bluetooth (SCO, A2DP, BLE) and wired/USB headset connect/disconnect events.
-  - Focus loss stops active TTS and cancels active recognition cleanly; `AUDIO_BECOMING_NOISY` / Bluetooth disconnect stops TTS playback and surfaces status.
+## Architecture Diagram
 
-## MainActivity Intent Gate
+```text
+SherpaOnnxWakeWordDetector (Apache-2.0 adapter + model validator + AudioRecord loop)
+   └─ default: UnconfiguredLocalWakeWordDetector → honest Unavailable
+        │
+        ▼
+HelloPdaWakeService (microphone FGS, generation tokens, power/Doze/screen, BAL fallback notification)
+        │  sanitized, timestamp-checked, deduplicated events
+        ▼
+HelloPdaBus (atomic CAS StateFlow) ◄────► VoiceController (strict focus denial, TTS init/utterance watchdogs, exact-once callbacks)
+        │                                       │
+        │                                       ▼
+        │                               VoiceAudioFocusManager (thread-safe focus + route monitoring)
+        ▼
+MainActivity Intent Gate (sanitized extras, dedup w/ content fallback, savedInstanceState guard)
+        │
+        ▼
+DeviceIntegrationManager (real mic/speech/TTS/audio-route/power/idle/permission capabilities)
+```
 
-- Processes launch intents only when `savedInstanceState == null` in `onCreate` and on `onNewIntent`.
-- Deduplicates wake intents across recreations using `EXTRA_WAKE_EVENT_ID` via `HelloPdaBus.markWakeEventHandled(...)` (bounded LRU window).
-- Trims, caps (`1000` chars command / `128` chars event ID), and removes both `EXTRA_WAKE_COMMAND` and `EXTRA_WAKE_EVENT_ID` after consumption.
-
-## Permissions & Device Capabilities
-
-`DeviceIntegrationManager.getVoiceCapabilities()` reports real device/OS state:
-- `androidSdkInt`, `hasMicrophoneHardware` (`FEATURE_MICROPHONE`)
-- `hasRecordAudioPermission`, `hasNotificationPermission` (Android 13+)
-- `isSpeechRecognitionAvailable`, installed `speechRecognitionServices`, installed `ttsEnginePackages`
-- `isBluetoothAudioConnected`, `isWiredHeadsetConnected`
-- `isScreenInteractive`, `isPowerSaveMode`, `isIgnoringBatteryOptimizations`
-
-External URL helpers (`openExternalUrl` and `openGoogleAppShortcut` browser fallback) accept `http` and `https` URLs with a non-empty host only. Note: `ProductivityViewModel.openAttachment` (outside voice scope) currently calls `openExternalUrl`, so non-web `content://` attachments require a dedicated content-URI viewer in a separate task.
-
-## Testing Procedure
-
-Run the full JVM + Robolectric test suite (pinned to SDK 36):
+## Verification Command
 
 ```bash
 ./gradlew :app:testDebugUnitTest
+./gradlew :app:lintDebug
+./gradlew :app:assembleDebug
 ```
-
-`VoiceWakeDeviceAuditTest` uses fake `WakeWordDetector` implementations, `WakeEventDeduplicator` with a controllable clock, Robolectric service/activity controllers, and permission shadows—no real microphone or external speech service is required.
-
-## Known Limitations
-
-- Real offline wake-word detection for `"PDA"`, `"PD"`, and `"Hello PDA"` requires bundling a compatible KWS library and acoustic model.
-- Background microphone FGS start is blocked by Android 14+ when initiated without eligible user interaction or permission state.
-- Real Bluetooth SCO/BLE latency, OEM speech-pack availability, battery Doze behavior, and physical microphone indicator transitions must be validated on physical Android hardware.

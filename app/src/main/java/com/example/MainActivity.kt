@@ -68,19 +68,19 @@ class MainActivity : FragmentActivity() {
 
     internal fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
-        val eventId = incoming.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_EVENT_ID)
-            ?.trim()
-            ?.take(128)
-        val cmd = incoming.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
-            ?.trim()
-            ?.take(1000)
-        if (!cmd.isNullOrBlank()) {
-            if (HelloPdaBus.markWakeEventHandled(eventId)) {
+        val eventId = com.example.core.voice.WakeCommandSanitizer.sanitizeEventId(
+            incoming.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_EVENT_ID)
+        )
+        val cmd = com.example.core.voice.WakeCommandSanitizer.sanitizeCommand(
+            incoming.getStringExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
+        )
+        if (cmd.isNotEmpty()) {
+            if (HelloPdaBus.markWakeEventHandled(eventId.ifEmpty { null }, cmd)) {
                 wakeCommandState.value = cmd
             }
             incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_COMMAND)
             incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_EVENT_ID)
-        } else if (!eventId.isNullOrBlank()) {
+        } else if (eventId.isNotEmpty()) {
             incoming.removeExtra(HelloPdaWakeService.EXTRA_WAKE_EVENT_ID)
         }
         val data = incoming.data

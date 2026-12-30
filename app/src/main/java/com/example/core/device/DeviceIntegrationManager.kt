@@ -33,7 +33,8 @@ data class DeviceVoiceCapabilities(
     val isWiredHeadsetConnected: Boolean,
     val isScreenInteractive: Boolean,
     val isPowerSaveMode: Boolean,
-    val isIgnoringBatteryOptimizations: Boolean
+    val isIgnoringBatteryOptimizations: Boolean,
+    val isDeviceIdleMode: Boolean = false
 )
 
 data class DeviceAppInfo(
@@ -450,6 +451,11 @@ class DeviceIntegrationManager(private val context: Context) {
         pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
     }.getOrDefault(false)
 
+    fun isDeviceIdleMode(): Boolean = runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isDeviceIdleMode ?: false
+    }.getOrDefault(false)
+
     fun isBluetoothAudioConnected(): Boolean = runCatching {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@runCatching false
         am.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS).any { info ->
@@ -493,7 +499,8 @@ class DeviceIntegrationManager(private val context: Context) {
             isWiredHeadsetConnected = isWiredHeadsetConnected(),
             isScreenInteractive = isScreenInteractive(),
             isPowerSaveMode = isPowerSaveMode(),
-            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations()
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(),
+            isDeviceIdleMode = isDeviceIdleMode()
         )
     }
 

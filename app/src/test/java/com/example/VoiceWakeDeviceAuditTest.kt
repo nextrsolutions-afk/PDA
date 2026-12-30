@@ -544,4 +544,427 @@ class VoiceWakeDeviceAuditTest {
         manager.openAppPermissionsSettings()
         manager.shareText("Title", "Body")
     }
+
+    @Test
+    fun sherpaOnnxModelValidator_checksPresenceSizeTraversalAndSha256() {
+        val tempRoot = java.io.File(context.cacheDir, "kws_validator_test_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            // Missing directory
+            val missing = java.io.File(tempRoot, "does_not_exist")
+            assertTrue(com.example.core.voice.WakeWordModelValidator.validate(missing) is com.example.core.voice.WakeWordModelValidationResult.Invalid)
+
+            // Path traversal rejected
+            val badName = com.example.core.voice.WakeWordModelValidator.validate(
+                tempRoot,
+                encoderName = "../evil.onnx"
+            )
+            assertTrue(badName is com.example.core.voice.WakeWordModelValidationResult.Invalid)
+
+            // Empty/missing files rejected
+            val modelDir = java.io.File(tempRoot, "valid_model").apply { mkdirs() }
+            assertTrue(com.example.core.voice.WakeWordModelValidator.validate(modelDir) is com.example.core.voice.WakeWordModelValidationResult.Invalid)
+
+            val encBytes = "ONNX_ENCODER_PAYLOAD_BYTES".toByteArray()
+            java.io.File(modelDir, "encoder.onnx").writeBytes(encBytes)
+            java.io.File(modelDir, "decoder.onnx").writeBytes("ONNX_DECODER_PAYLOAD_BYTES".toByteArray())
+            java.io.File(modelDir, "joiner.onnx").writeBytes("ONNX_JOINER_PAYLOAD_BYTES_".toByteArray())
+            java.io.File(modelDir, "tokens.txt").writeText("<blk> 0\n▁PDA 1\n")
+            java.io.File(modelDir, "keywords.txt").writeText("   \n")
+
+            // Blank keywords file rejected
+            assertTrue(com.example.core.voice.WakeWordModelValidator.validate(modelDir) is com.example.core.voice.WakeWordModelValidationResult.Invalid)
+
+            // Populate keywords and validate cleanly
+            java.io.File(modelDir, "keywords.txt").writeText("▁HELLO ▁PDA @hello_pda\n")
+            val ok = com.example.core.voice.WakeWordModelValidator.validate(modelDir)
+            assertTrue(ok is com.example.core.voice.WakeWordModelValidationResult.Valid)
+
+            // SHA-256 mismatch rejected, matching digest accepted
+            val mismatch = com.example.core.voice.WakeWordModelValidator.validate(
+                modelDir,
+                expectedSha256 = mapOf("encoder.onnx" to "0".repeat(64))
+            )
+            assertTrue(mismatch is com.example.core.voice.WakeWordModelValidationResult.Invalid)
+
+            val realHash = com.example.core.voice.WakeWordModelValidator.sha256Hex(java.io.File(modelDir, "encoder.onnx"))
+            val matched = com.example.core.voice.WakeWordModelValidator.validate(
+                modelDir,
+                expectedSha256 = mapOf("encoder.onnx" to realHash)
+            )
+            assertTrue(matched is com.example.core.voice.WakeWordModelValidationResult.Valid)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sherpaOnnxDetector_reportsUnavailableWithoutRuntimeOrModelAndRunsWithFakeBridge() = runTest {
+        val tempDir = java.io.File(context.cacheDir, "kws_detector_test_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            // 1. Missing AAR runtime -> honest Unavailable
+            val noRuntimeBridge = object : com.example.core.voice.LocalKwsEngineBridge {
+                override val isRuntimePresent: Boolean = false
+                override fun initialize(
+                    files: com.example.core.voice.SherpaOnnxModelFiles,
+                    sampleRateHz: Int,
+                    confidenceThreshold: Float
+                ) = Result.success(Unit)
+                override fun acceptSamplesAndDetect(samples: FloatArray, sampleRateHz: Int): String? = null
+                override fun reset() = Unit
+                override fun release() = Unit
+            }
+            val missingRuntimeDetector = com.example.core.voice.SherpaOnnxWakeWordDetector(
+                context = context,
+                modelDir = tempDir,
+                bridge = noRuntimeBridge
+            )
+            assertTrue(missingRuntimeDetector.initialize(WakeWordDetectorConfig()).isFailure)
+            assertTrue(missingRuntimeDetector.state.value is WakeWordDetectorState.Unavailable)
+            missingRuntimeDetector.release()
+
+            // 2. Runtime present + valid model files + fake audio source -> real detection, cooldown, pause/resume, error handling
+            java.io.File(tempDir, "encoder.onnx").writeBytes("ONNX_ENCODER_PAYLOAD_BYTES".toByteArray())
+            java.io.File(tempDir, "decoder.onnx").writeBytes("ONNX_DECODER_PAYLOAD_BYTES".toByteArray())
+            java.io.File(tempDir, "joiner.onnx").writeBytes("ONNX_JOINER_PAYLOAD_BYTES_".toByteArray())
+            java.io.File(tempDir, "tokens.txt").writeText("<blk> 0\n")
+            java.io.File(tempDir, "keywords.txt").writeText("▁HELLO ▁PDA @hello_pda\n")
+
+            var now = 10_000L
+            val emitCounter = AtomicInteger(0)
+            val bridgeReleased = AtomicBoolean(false)
+            val fakeBridge = object : com.example.core.voice.LocalKwsEngineBridge {
+                override val isRuntimePresent: Boolean = true
+                override fun initialize(
+                    files: com.example.core.voice.SherpaOnnxModelFiles,
+                    sampleRateHz: Int,
+                    confidenceThreshold: Float
+                ) = Result.success(Unit)
+                override fun acceptSamplesAndDetect(samples: FloatArray, sampleRateHz: Int): String? {
+                    return if (emitCounter.getAndIncrement() < 2) "@hello_pda :1.0 #0.25" else null
+                }
+                override fun reset() = Unit
+                override fun release() {
+                    bridgeReleased.set(true)
+                }
+            }
+            val sourceReleased = AtomicInteger(0)
+            val reads = AtomicInteger(0)
+            val fakeSource = object : com.example.core.voice.WakeWordAudioSource {
+                override fun start(sampleRateHz: Int) = Result.success(Unit)
+                override fun read(buffer: ShortArray): Int {
+                    if (reads.getAndIncrement() < 3) {
+                        buffer[0] = 16384
+                        return 160
+                    }
+                    Thread.sleep(20L)
+                    return 0
+                }
+                override fun stop() = Unit
+                override fun release() {
+                    sourceReleased.incrementAndGet()
+                }
+            }
+
+            val detector = com.example.core.voice.SherpaOnnxWakeWordDetector(
+                context = context,
+                modelDir = tempDir,
+                bridge = fakeBridge,
+                audioSourceFactory = { fakeSource },
+                clock = { now }
+            )
+            val detected = mutableListOf<WakeWordDetectionEvent>()
+            val collectJob = launch(UnconfinedTestDispatcher(testScheduler)) {
+                detector.detections.collect { detected.add(it) }
+            }
+            try {
+                assertTrue(detector.initialize(WakeWordDetectorConfig(cooldownMs = 2_000L)).isSuccess)
+                assertTrue(detector.start().isSuccess)
+                val deadline = System.currentTimeMillis() + 1_000L
+                while (detected.isEmpty() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(10L)
+                }
+                // Second detection at identical timestamp suppressed by cooldown
+                assertEquals(1, detected.size)
+                assertEquals(WakeWordPhrase.HELLO_PDA, detected[0].phrase)
+                assertEquals("SherpaOnnxKws", detected[0].source)
+
+                detector.pause("Screen off")
+                assertTrue(detector.state.value is WakeWordDetectorState.Paused)
+                assertTrue(detector.resume().isSuccess)
+                assertTrue(detector.state.value is WakeWordDetectorState.Listening)
+
+                detector.release()
+                assertTrue(bridgeReleased.get())
+                assertTrue(sourceReleased.get() >= 1)
+                assertEquals(WakeWordDetectorState.Stopped, detector.state.value)
+            } finally {
+                collectJob.cancel()
+            }
+
+            // 3. Keyword normalization helper checks
+            assertEquals(WakeWordPhrase.HELLO_PDA, com.example.core.voice.SherpaOnnxWakeWordDetector.mapKeywordToPhrase("@hello_pda :1.0 #0.25"))
+            assertEquals(WakeWordPhrase.HEY_PDA, com.example.core.voice.SherpaOnnxWakeWordDetector.mapKeywordToPhrase("HEY PDA"))
+            assertEquals(WakeWordPhrase.PDA, com.example.core.voice.SherpaOnnxWakeWordDetector.mapKeywordToPhrase("@pda :1.5 #0.40"))
+            assertEquals(WakeWordPhrase.PD, com.example.core.voice.SherpaOnnxWakeWordDetector.mapKeywordToPhrase("@pd"))
+            assertNull(com.example.core.voice.SherpaOnnxWakeWordDetector.mapKeywordToPhrase("unrelated word"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deduplicatorAndSanitizer_rejectStaleEventsBlankIdsAndControlChars() {
+        var now = 50_000L
+        val dedup = WakeEventDeduplicator(windowMs = 2_000L, maxEventAgeMs = 10_000L, clock = { now })
+
+        // Stale event (> 10s old) rejected even with fresh ID
+        val stale = WakeWordDetectionEvent(
+            eventId = "fresh-id-stale-ts",
+            phrase = WakeWordPhrase.HELLO_PDA,
+            trailingCommand = "open notes",
+            timestampMillis = now - 15_000L
+        )
+        assertFalse(dedup.shouldAccept(stale))
+
+        // Far-future event rejected
+        val future = WakeWordDetectionEvent(
+            eventId = "future-id",
+            phrase = WakeWordPhrase.HELLO_PDA,
+            trailingCommand = "open notes",
+            timestampMillis = now + 5_000L
+        )
+        assertFalse(dedup.shouldAccept(future))
+
+        // Blank event ID rejected by markEventIdIfNew (must fall back to content dedup)
+        assertFalse(dedup.markEventIdIfNew(""))
+        assertFalse(dedup.markEventIdIfNew("   "))
+
+        // Control chars stripped, whitespace collapsed, length bounded
+        val dirty = "Hello\u0000\n\t   PDA   " + "x".repeat(600)
+        val clean = com.example.core.voice.WakeCommandSanitizer.sanitizeCommand(dirty)
+        assertFalse(clean.contains('\u0000'))
+        assertFalse(clean.contains('\n'))
+        assertFalse(clean.contains("  "))
+        assertEquals(com.example.core.voice.WakeCommandSanitizer.MAX_COMMAND_LENGTH, clean.length)
+
+        // HelloPdaBus blank event ID falls back to content deduplication
+        HelloPdaBus.resetDeduplicatorsForTesting(clock = { now })
+        assertTrue(HelloPdaBus.markWakeEventHandled(null, "Check reminders"))
+        assertFalse(HelloPdaBus.markWakeEventHandled(null, "check   reminders"))
+    }
+
+    @Test
+    fun helloPdaBus_concurrentStateUpdatesDoNotLoseFields() {
+        HelloPdaBus.resetStateForTesting()
+        val threads = (0 until 8).map { idx ->
+            Thread {
+                repeat(200) { iter ->
+                    when (idx % 4) {
+                        0 -> HelloPdaBus.updateServiceState { it.copy(isPowerSaveMode = iter % 2 == 0) }
+                        1 -> HelloPdaBus.updateServiceState { it.copy(isDeviceIdleMode = iter % 2 == 0) }
+                        2 -> HelloPdaBus.updateServiceState { it.copy(activeEngineName = "Engine-$iter") }
+                        else -> HelloPdaBus.updateServiceState { it.copy(screenInteractive = iter % 2 == 0) }
+                    }
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+
+        // Final deterministic write on one field must not clobber another field
+        HelloPdaBus.updateServiceState { it.copy(isPowerSaveMode = true) }
+        HelloPdaBus.updateServiceState { it.copy(isDeviceIdleMode = true, activeEngineName = "SherpaOnnxKws") }
+        assertTrue(HelloPdaBus.serviceState.value.isPowerSaveMode)
+        assertTrue(HelloPdaBus.serviceState.value.isDeviceIdleMode)
+        assertEquals("SherpaOnnxKws", HelloPdaBus.serviceState.value.activeEngineName)
+    }
+
+    @Test
+    fun voiceController_deniesListeningAndSpeakingWhenAudioFocusDenied() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val focusRequests = AtomicInteger(0)
+        val recognizerCreated = AtomicInteger(0)
+
+        val deniedFocusController = VoiceController(
+            context = context,
+            audioFocusFactory = { ctx, cb ->
+                object : com.example.core.voice.VoiceAudioFocusManager(ctx, cb) {
+                    override fun requestFocus(mode: com.example.core.voice.VoiceFocusMode): Boolean {
+                        focusRequests.incrementAndGet()
+                        return false
+                    }
+                    override fun abandonFocus() = Unit
+                    override fun release() = Unit
+                }
+            },
+            recognizerFactory = { ctx ->
+                recognizerCreated.incrementAndGet()
+                SpeechRecognizer.createSpeechRecognizer(ctx)
+            },
+            ttsFactory = { ctx, listener ->
+                listener.onInit(android.speech.tts.TextToSpeech.SUCCESS)
+                android.speech.tts.TextToSpeech(ctx) {}
+            },
+            isRecognitionAvailableProvider = { true }
+        )
+        try {
+            val errorCount = AtomicInteger(0)
+            var errorMsg: String? = null
+            deniedFocusController.startListening(
+                language = AssistantLanguage.ENGLISH,
+                onError = {
+                    errorCount.incrementAndGet()
+                    errorMsg = it
+                },
+                onFinalTranscript = {}
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, focusRequests.get())
+            assertEquals(0, recognizerCreated.get())
+            assertEquals(1, errorCount.get())
+            assertTrue(errorMsg.orEmpty().contains("Audio focus denied", ignoreCase = true))
+            assertFalse(HelloPdaBus.pausedForInAppVoice.value)
+            assertEquals(VoiceState.IDLE, deniedFocusController.voiceState.value)
+
+            val speakCompleted = AtomicInteger(0)
+            deniedFocusController.speak("Hello there", AssistantLanguage.ENGLISH, 1.0f) {
+                speakCompleted.incrementAndGet()
+            }
+            assertEquals(2, focusRequests.get())
+            assertEquals(1, speakCompleted.get())
+            assertTrue(deniedFocusController.ttsStatusMessage.value.orEmpty().contains("Audio focus denied", ignoreCase = true))
+        } finally {
+            deniedFocusController.release()
+        }
+    }
+
+    @Test
+    fun voiceController_handlesMissingRecognitionServiceTtsInitTimeoutAndSupersededSpeak() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+
+        // 1. Missing speech recognition service + TTS init timeout
+        val unavailableController = VoiceController(
+            context = context,
+            ttsFactory = { ctx, _ -> android.speech.tts.TextToSpeech(ctx) {} }, // never calls onInit
+            isRecognitionAvailableProvider = { false },
+            ttsInitTimeoutMs = 150L
+        )
+        try {
+            var err: String? = null
+            unavailableController.startListening(
+                language = AssistantLanguage.ENGLISH,
+                onError = { err = it },
+                onFinalTranscript = {}
+            )
+            assertTrue(err.orEmpty().contains("not available", ignoreCase = true))
+
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250L))
+            assertFalse(unavailableController.ttsAvailable.value)
+            assertTrue(unavailableController.ttsStatusMessage.value.orEmpty().contains("timed out", ignoreCase = true))
+            assertEquals(android.speech.tts.TextToSpeech.ERROR, unavailableController.checkTtsLanguageAvailability(AssistantLanguage.ENGLISH))
+        } finally {
+            unavailableController.release()
+        }
+
+        // 2. Repeated speak() invokes superseded utterance's callback exactly once
+        val grantController = VoiceController(
+            context = context,
+            audioFocusFactory = { ctx, cb ->
+                object : com.example.core.voice.VoiceAudioFocusManager(ctx, cb) {
+                    override fun requestFocus(mode: com.example.core.voice.VoiceFocusMode): Boolean = true
+                    override fun abandonFocus() = Unit
+                    override fun release() = Unit
+                }
+            },
+            ttsFactory = { ctx, listener ->
+                listener.onInit(android.speech.tts.TextToSpeech.SUCCESS)
+                android.speech.tts.TextToSpeech(ctx) {}
+            },
+            isRecognitionAvailableProvider = { true }
+        )
+        try {
+            val firstDone = AtomicInteger(0)
+            val secondDone = AtomicInteger(0)
+            grantController.speak("First response", AssistantLanguage.ENGLISH, 1.0f) {
+                firstDone.incrementAndGet()
+            }
+            grantController.speak("Second response", AssistantLanguage.ENGLISH, 1.0f) {
+                secondDone.incrementAndGet()
+            }
+            // Wait slightly or verify stopSpeaking completes the second callback too
+            grantController.stopSpeaking()
+            assertEquals(1, firstDone.get())
+            assertEquals(1, secondDone.get())
+            assertFalse(HelloPdaBus.pausedForInAppVoice.value)
+        } finally {
+            grantController.release()
+        }
+    }
+
+    @Test
+    fun wakeService_probeDoesNotLeakPowerSaveDozeAndDeviceIdleCapabilities() {
+        val manager = DeviceIntegrationManager(context)
+        val caps = manager.getVoiceCapabilities()
+        assertFalse(caps.isDeviceIdleMode)
+
+        // Custom availabilityProbe avoids creating detector on start()
+        val factoryCalls = AtomicInteger(0)
+        WakeWordDetectorProvider.factory = {
+            factoryCalls.incrementAndGet()
+            FakeWakeWordDetector()
+        }
+        WakeWordDetectorProvider.availabilityProbe = {
+            com.example.core.voice.WakeWordAvailabilityInfo(
+                available = false,
+                engineName = "TestProbe",
+                reason = "Not installed",
+                missingDependency = "Model"
+            )
+        }
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        HelloPdaWakeService.start(context)
+        assertEquals(0, factoryCalls.get())
+        assertEquals("Not installed", HelloPdaBus.statusText.value)
+        assertFalse(HelloPdaBus.isRunning.value)
+
+        // Permission revocation before resume stops running service cleanly
+        WakeWordDetectorProvider.availabilityProbe = null
+        val fake = FakeWakeWordDetector()
+        WakeWordDetectorProvider.factory = { fake }
+        val controller = Robolectric.buildService(HelloPdaWakeService::class.java).create()
+        val service = controller.get()
+        try {
+            controller.startCommand(0, 1)
+            val deadline = System.currentTimeMillis() + 1_500L
+            while (fake.startCount.get() < 1 && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10L)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(HelloPdaBus.isRunning.value)
+
+            // Idempotent repeat start does not re-start already listening detector
+            val startsBefore = fake.startCount.get()
+            controller.startCommand(0, 2)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(startsBefore, fake.startCount.get())
+
+            // Revoke mic permission and trigger in-app voice release (which tries to resume)
+            shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+            HelloPdaBus.setPausedForInAppVoice(true)
+            shadowOf(Looper.getMainLooper()).idle()
+            HelloPdaBus.setPausedForInAppVoice(false)
+            val revokeDeadline = System.currentTimeMillis() + 1_000L
+            while (HelloPdaBus.isRunning.value && System.currentTimeMillis() < revokeDeadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10L)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(HelloPdaBus.isRunning.value)
+            assertTrue(HelloPdaBus.statusText.value.contains("permission", ignoreCase = true))
+            assertTrue(fake.releaseCount.get() >= 1)
+        } finally {
+            controller.destroy()
+        }
+    }
 }
