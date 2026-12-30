@@ -50,19 +50,14 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-/**
- * Resolves the generated Google OAuth web client ID without hardcoding credentials
- * and without failing compilation if `google-services.json` is absent.
- */
-internal fun resolveWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier(
+private fun Context.googleServerClientId(): String? {
+    val resourceId = resources.getIdentifier(
         "default_web_client_id",
         "string",
-        context.packageName
+        packageName
     )
-    if (resId == 0) return null
-    val value = runCatching { context.getString(resId).trim() }.getOrNull().orEmpty()
-    return value.takeIf { it.isNotEmpty() && !it.startsWith("YOUR_", ignoreCase = true) }
+    if (resourceId == 0) return null
+    return runCatching { getString(resourceId).takeIf { it.isNotBlank() } }.getOrNull()
 }
 
 fun attemptAutoSignIn(
@@ -80,7 +75,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = resolveWebClientId(context) ?: run {
+    val clientId = context.googleServerClientId() ?: run {
         onUnauthenticated()
         return
     }
@@ -122,7 +117,7 @@ fun onGoogleSignInClicked(
         onAuthError("Unable to launch Google Sign-In without an Activity context.")
         return
     }
-    val clientId = resolveWebClientId(context) ?: run {
+    val clientId = context.googleServerClientId() ?: run {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
         return
     }
