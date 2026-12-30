@@ -35,6 +35,8 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -52,6 +54,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.net.InetSocketAddress
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -597,6 +600,110 @@ class LocalLlmAndGeminiRepairTest {
             assertTrue(capturedRequestPath.get().contains("gemini-3.5-flash-lite"))
         } finally {
             server.stop(0)
+        }
+    }
+
+    @Test
+    fun reliabilityAndSecurity_regressionsAreFixed() = runTest {
+        // 1. Concurrent ensureDefaultAiProvider() calls must never insert duplicate defaults
+        val results = (1..6).map {
+            async(Dispatchers.Default) { aiRepo.ensureDefaultAiProvider() }
+        }.awaitAll()
+        assertTrue(results.all { it.size == 1 })
+        assertEquals(1, aiRepo.getAiProvidersSync().size)
+
+        // 2. Weekly plan error path redacts raw keys, URL-encoded keys, and Bearer tokens
+        val secretKey = "AIzaSyPlan+Leak/Test=12345"
+        val encodedSecret = URLEncoder.encode(secretKey, "UTF-8")
+        val slot = KeystoreCryptoManager.providerSlot(777L)
+        assertTrue(keystore.saveSecret(slot, secretKey))
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        var responseCode = 401
+        server.createContext("/v1beta/models/") { ex ->
+            val msg = when (responseCode) {
+                401 -> """{"error":{"code":401,"message":"Bad token Bearer $secretKey and key=$encodedSecret"}}"""
+                403 -> """{"error":{"code":403,"message":"Forbidden key=$secretKey"}}"""
+                else -> """{"error":{"code":429,"message":"RESOURCE_EXHAUSTED"}}"""
+            }.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(responseCode, msg.size.toLong())
+            ex.responseBody.use { it.write(msg) }
+        }
+        server.start()
+        try {
+            val savedId = aiRepo.saveAiProvider(
+                AiProviderConfigEntity(
+                    name = "Plan Gemini Leak Check",
+                    providerType = AiProviderKind.GEMINI_REST.name,
+                    baseUrl = "http://127.0.0.1:$port/v1beta",
+                    endpointPath = "",
+                    authMethod = AiAuthMethod.API_KEY_HEADER.name,
+                    authHeaderName = "x-goog-api-key",
+                    modelName = GeminiRestAdapter.DEFAULT_GEMINI_MODEL,
+                    requestFormat = AiRequestFormat.GEMINI_GENERATE_CONTENT.name,
+                    apiKeySlot = slot,
+                    enabled = true,
+                    isDefault = true
+                )
+            )
+            // Disable the auto-seeded default so only our test provider runs
+            aiRepo.getAiProvidersSync().filter { it.id != savedId }.forEach {
+                aiRepo.saveAiProvider(it.copy(enabled = false, isDefault = false))
+            }
+
+            val router = AiRouter(
+                aiMemoryRepo = aiRepo,
+                preferencesRepo = prefsRepo,
+                keystoreCrypto = keystore
+            )
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            prefsRepo.updateOfflineModeEnabled(false)
+
+            // HTTP 401 via generateWeeklyPlan
+            responseCode = 401
+            val planErr = runCatching {
+                router.generateWeeklyPlan("Plan my week", "Context")
+            }.exceptionOrNull()
+            assertNotNull(planErr)
+            val errMsg = planErr?.message.orEmpty()
+            assertTrue("Expected HTTP 401 in '$errMsg'", errMsg.contains("401"))
+            assertTrue("Expected key guidance in '$errMsg'", errMsg.contains("API key is valid", ignoreCase = true))
+            assertFalse("Raw key leaked in '$errMsg'", errMsg.contains(secretKey))
+            assertFalse("Encoded key leaked in '$errMsg'", errMsg.contains(encodedSecret))
+
+            val storedProvider = aiRepo.getAiProviderById(savedId)!!
+            assertFalse(storedProvider.lastErrorMessage.contains(secretKey))
+            assertFalse(storedProvider.lastErrorMessage.contains(encodedSecret))
+            val logs = aiRepo.privacyAccessLogs.first()
+            assertTrue(logs.none { it.detail.contains(secretKey) || it.detail.contains(encodedSecret) })
+
+            // HTTP 403 actionable hint without key leak
+            responseCode = 403
+            val res403 = GeminiRestAdapter().testConnection(storedProvider, secretKey)
+            assertEquals(403, res403.statusCode)
+            assertTrue(res403.message.contains("Google AI Studio", ignoreCase = true))
+            assertFalse(res403.message.contains(secretKey))
+
+            // HTTP 429 without Retry-After gives clear quota message
+            responseCode = 429
+            val res429 = GeminiRestAdapter().testConnection(storedProvider, secretKey)
+            assertEquals(429, res429.statusCode)
+            assertTrue(res429.message.contains("quota", ignoreCase = true))
+        } finally {
+            server.stop(0)
+        }
+
+        // 3. LocalLlmManager unloadModel clears prior error state cleanly
+        val manager = LocalLlmManager(context, aiRepo, prefsRepo, keystoreCrypto = keystore)
+        try {
+            manager.unloadModel("Manual memory cleanup.")
+            val snap = manager.snapshot.value
+            assertNull(snap.lastError)
+            assertEquals("Manual memory cleanup.", snap.statusDetail)
+        } finally {
+            manager.shutdown()
         }
     }
 }
