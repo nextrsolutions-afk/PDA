@@ -108,10 +108,10 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Corrected unsupported `.gguf` claims to `.litertlm`, documented Room schema v7 and migrations 1→2 through 6→7, switched build commands to `./gradlew`, and clarified that SDK 36/Robolectric CI is not physical-device certification.
 - Evidence report: `docs/DOC-002-readme-feature-claim-audit.md`. Merge commit: `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
 
-**Next task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
-- ChatGPT 2 must inspect the CI workflow, instrumentation test source, runner/dependencies, emulator API compatibility, GitHub-hosted runner limits, and existing PRs.
-- Add a separate emulator-backed `connectedDebugAndroidTest` job only if a meaningful deterministic instrumentation test and a reliable, bounded CI setup can be validated. Otherwise submit a documented implementation plan with exact blockers; do not change unrelated Gradle/plugin versions.
-- Do not overlap Gemini voice tests or ChatGPT 1 Drive/local-LLM work.
+**Active task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
+- Status: `IN_PROGRESS` (2026-12-30). Branch: `agent/chatgpt-2/qa-002-emulator-instrumentation-ci`; base assignment branch head `facafa89cbf60e54be94b62207d2f133b714f830`.
+- Initial inspection: `.github/workflows/android-ci.yml` has separate unit/Robolectric/lint and APK jobs but no emulator setup or `connectedDebugAndroidTest` invocation. The only instrumentation source is the generated template package-name assertion. `app/build.gradle.kts` already configures `AndroidJUnitRunner` and includes AndroidX test runner/JUnit/Espresso dependencies.
+- Next: replace template-only coverage with a deterministic app-launch smoke assertion if it can run without live credentials or voice scope, then add a separate bounded emulator job and verify it through GitHub Actions. Do not change plugin versions or unrelated build configuration.
 
 ### Gemini — Voice Specialist
 
