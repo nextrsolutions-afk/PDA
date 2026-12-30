@@ -279,7 +279,7 @@ class LocalLlmManager(
             selected == null || !fileValid -> LocalLlmRuntimeState.NOT_INSTALLED
             lastRuntimeFailureReason == LocalLlmAvailabilityReason.MODEL_FAILED_TO_LOAD ||
                 lastRuntimeFailureReason == LocalLlmAvailabilityReason.INFERENCE_FAILED -> LocalLlmRuntimeState.ERROR
-            activeEngine != null && loadedModelPath == selected.localFilePath -> LocalLlmRuntimeState.LOADED_IDLE
+            activeEngine?.let { it.isInitialized() } == true && loadedModelPath == selected.localFilePath -> LocalLlmRuntimeState.LOADED_IDLE
             else -> LocalLlmRuntimeState.INSTALLED_UNLOADED
         }
 
@@ -698,6 +698,19 @@ class LocalLlmManager(
             runCatching { activeConversation?.cancelProcess() }
             throw ce
         } catch (t: Throwable) {
+            val isMemoryFailure = t is OutOfMemoryError ||
+                t.message.orEmpty().contains("out of memory", ignoreCase = true) ||
+                t.message.orEmpty().contains("oom", ignoreCase = true)
+            if (phaseLoadFailed || isMemoryFailure) {
+                runtimeMutex.withLock {
+                    withContext(inferenceDispatcher) {
+                        runCatching { activeEngine?.close() }
+                        activeEngine = null
+                        loadedModelPath = null
+                        loadedMaxTokens = 0
+                    }
+                }
+            }
             val reason = if (phaseLoadFailed) {
                 LocalLlmAvailabilityReason.MODEL_FAILED_TO_LOAD
             } else {
@@ -736,8 +749,10 @@ class LocalLlmManager(
             }
         }
         stateMutex.withLock {
+            lastRuntimeFailureReason = null
+            lastRuntimeFailureDetail = ""
             refreshStateFromDiskLocked()
-            _snapshot.update { it.copy(statusDetail = reason) }
+            _snapshot.update { it.copy(statusDetail = reason, lastError = null) }
         }
     }
 
