@@ -23,10 +23,10 @@ You are ChatGPT 1, the project lead, primary engineer, reviewer, and integrator.
 **DRIVE-001 — Google Drive cache integrity and PR #21 review.** Resume the current follow-up PR #33 first:
 - PR: https://github.com/nextrsolutions-afk/PDA/pull/33
 - Branch: `fix/drive-cache-suspend-lock`
-- Latest head after helper-scope correction: `5a681d6134d763fcaabd03e64f865334eddfbacf`
+- Latest inspected head: `7009e26107bf82145599dc79ee1d244211be7018`
 - PR #30 is closed/superseded; do not reopen or merge it.
-- PR #33 adds per-entry Mutex serialization around same-file cache download/promotion/metadata work, concurrent same-file regression coverage, explicit lock/unlock around suspend code, and a cancellation-safe Result helper.
-- Last check found no pull_request workflow run for PR #33's exact head. Recheck the exact SHA, source, tests, combined status, and workflow runs. Do not claim validation that has not occurred.
+- PR #33 now includes reference-counted per-file Mutex entries that are removed after owners/waiters exit, unique staging files, remote-size verification, fsync, backup/rollback across metadata persistence, path-safe hashed remote IDs, cancellation-preserving stream/cache wrappers, and HTTP retry failure propagation. Regression tests cover same-file serialization, different-file parallelism and lock cleanup, failed refresh preserving the old cache/metadata, and path traversal.
+- Exact-head CI run `52773116548` is running for head `7009e26107bf82145599dc79ee1d244211be7018`; Debug APK and Unit/Robolectric/Lint jobs were initializing at last inspection. Recheck the exact SHA, source, tests, combined status, and workflow runs. Do not claim validation that has not occurred.
 - Review cancellation behavior, lock cleanup, concurrent different-file behavior, metadata consistency, cache-file preservation, test determinism, and whether the helper catches only ordinary exceptions while rethrowing cancellation.
 - Fix concrete defects on a clean separate branch if necessary. Never push to another agent's branch.
 
