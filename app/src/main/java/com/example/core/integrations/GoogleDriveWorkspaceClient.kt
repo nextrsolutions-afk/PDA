@@ -10,6 +10,7 @@ import com.example.data.repository.AiAndMemoryRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -730,14 +731,19 @@ class GoogleDriveWorkspaceClient(
                         cacheFileMoved = true
                     }
 
-                    aiMemoryRepo.upsertCloudFile(
-                        meta.copy(
-                            localCachePath = "",
-                            syncStatus = "LOCAL_REMOVED",
-                            localOriginalDeleted = true
+                    // Keep the DB commit and its rollback marker atomic with respect to
+                    // coroutine cancellation. Otherwise cancellation after the Room commit but
+                    // before the flag assignment can restore the file while leaving metadata cleared.
+                    withContext(NonCancellable) {
+                        aiMemoryRepo.upsertCloudFile(
+                            meta.copy(
+                                localCachePath = "",
+                                syncStatus = "LOCAL_REMOVED",
+                                localOriginalDeleted = true
+                            )
                         )
-                    )
-                    metadataUpdated = true
+                        metadataUpdated = true
+                    }
 
                     // Delete the staged file only after the metadata update succeeds.
                     val stagedCacheFile = tombstoneFile
@@ -750,17 +756,19 @@ class GoogleDriveWorkspaceClient(
                 } catch (failure: Exception) {
                     val tombstone = tombstoneFile
                     if (cacheFileMoved && tombstone?.exists() == true && cachedFile != null) {
-                        if (metadataUpdated) {
-                            try {
-                                aiMemoryRepo.upsertCloudFile(meta)
-                            } catch (rollbackFailure: Exception) {
-                                failure.addSuppressed(rollbackFailure)
+                        withContext(NonCancellable) {
+                            if (metadataUpdated) {
+                                try {
+                                    aiMemoryRepo.upsertCloudFile(meta)
+                                } catch (rollbackFailure: Exception) {
+                                    failure.addSuppressed(rollbackFailure)
+                                }
                             }
-                        }
-                        if (!tombstone.renameTo(cachedFile)) {
-                            failure.addSuppressed(
-                                IOException("Unable to restore the local cache file; staged copy retained at ${tombstone.absolutePath}.")
-                            )
+                            if (!tombstone.renameTo(cachedFile)) {
+                                failure.addSuppressed(
+                                    IOException("Unable to restore the local cache file; staged copy retained at ${tombstone.absolutePath}.")
+                                )
+                            }
                         }
                     } else {
                         tombstone?.takeIf { it.exists() }?.delete()
