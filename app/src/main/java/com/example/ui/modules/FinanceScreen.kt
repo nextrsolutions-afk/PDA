@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.entity.TransactionType
 import com.example.ui.components.PdaCard
+import com.example.ui.components.PdaConfirmDialog
 import com.example.ui.components.PdaEmptyState
 import com.example.ui.components.PdaSearchField
 import com.example.ui.components.PdaSectionHeader
@@ -74,6 +75,8 @@ fun FinanceScreen(
     var showAddTx by remember { mutableStateOf(false) }
     var showBudgetDialog by remember { mutableStateOf(false) }
     var showSavingsDialog by remember { mutableStateOf(false) }
+    var pendingDeleteDescription by remember { mutableStateOf("") }
+    var pendingDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val filteredTx = remember(state.transactions, searchQuery, filterType) {
         state.transactions.filter { tx ->
@@ -221,7 +224,10 @@ fun FinanceScreen(
                                 Text("+1,000")
                             }
                             IconButton(
-                                onClick = { viewModel.deleteSavingsGoal(goal.id) },
+                                onClick = {
+                                    pendingDeleteDescription = "Delete savings goal \"${goal.title}\"?"
+                                    pendingDeleteAction = { viewModel.deleteSavingsGoal(goal.id) }
+                                },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete savings goal")
@@ -300,7 +306,10 @@ fun FinanceScreen(
                                 color = if (isIncome) pdaColors.success else MaterialTheme.colorScheme.error
                             )
                             IconButton(
-                                onClick = { viewModel.deleteTransaction(tx.id) },
+                                onClick = {
+                                    pendingDeleteDescription = "Permanently delete transaction \"${tx.title}\"?"
+                                    pendingDeleteAction = { viewModel.deleteTransaction(tx.id) }
+                                },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete transaction")
@@ -310,6 +319,23 @@ fun FinanceScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteAction?.let { action ->
+        PdaConfirmDialog(
+            title = "Confirm deletion",
+            message = pendingDeleteDescription,
+            confirmLabel = "Delete",
+            onConfirm = {
+                action()
+                pendingDeleteAction = null
+                pendingDeleteDescription = ""
+            },
+            onDismiss = {
+                pendingDeleteAction = null
+                pendingDeleteDescription = ""
+            }
+        )
     }
 
     if (showAddTx) {
