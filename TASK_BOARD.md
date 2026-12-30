@@ -9,7 +9,7 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 | DOC-001 | Master blueprint and three-agent workflow | ChatGPT 1 | REVIEW | `docs/multi-agent-project-blueprint` / PR #23 | `BLUEPRINT.md`, `AGENTS.md`, workflow, task board, prompts |
 | LLM-LOCAL-001 | Local LLM cancellation and shutdown hardening | ChatGPT 1 | IN_PROGRESS | `chatgpt/local-llm-cancellation-hardening` / PR #22 | Local LLM manager and regression tests |
 | SEC-001 | Privacy/permission enforcement audit | ChatGPT 1 | OPEN (queued) | Not started | Permission tiers, external lockdown, provider routing, sensitive-action approvals |
-| QA-001 | Android test and lint coverage audit | ChatGPT 2 | REVIEW | `agent/chatgpt-2/qa-001-test-lint-audit` / pending PR | Audit report submitted; no safe implementation change selected |
+| QA-001 | Android test and lint coverage audit | ChatGPT 2 | REVIEW | `agent/chatgpt-2/qa-001-test-lint-audit` / PR #24 | Audit report submitted; no safe implementation change selected |
 | DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | OPEN (queued) | Not started | Evidence-based documentation corrections |
 | VOICE-001 | Voice wake/device lifecycle hardening | Gemini | OPEN | Not yet claimed | Voice service, wake detection, audio focus, lifecycle, tests |
 
@@ -23,7 +23,9 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 6. If blocked, set BLOCKED and record evidence and the next safe action.
 7. Never merge a PR without explicit owner authorization.
 
-## Completion log\n\n| 2026-12-30 | QA-001 | Audit report submitted for review; instrumentation test execution is absent from current CI workflow. | `docs/QA-001-android-test-lint-audit.md`; main CI run #228 succeeded on base SHA |
+## Completion log
+
+| 2026-12-30 | QA-001 | Audit report submitted for review; instrumentation test execution is absent from current CI workflow. | `docs/QA-001-android-test-lint-audit.md`; main CI run #228 succeeded on base SHA |
 
 | Date | Task ID | Result | Evidence |
 |---|---|---|---|
