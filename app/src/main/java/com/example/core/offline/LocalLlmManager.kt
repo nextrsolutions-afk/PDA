@@ -194,6 +194,8 @@ class LocalLlmManager(
     }
     private val inferenceDispatcher = inferenceExecutor.asCoroutineDispatcher()
     private val runtimeMutex = Mutex()
+    // Only one model download may own the shared activeDownloadCall and .part-file state.
+    private val downloadMutex = Mutex()
     private val stateMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -940,6 +942,37 @@ class LocalLlmManager(
         minRamGb: Int = 4,
         expectedSizeBytes: Long = 0L,
         allowMeteredOverride: Boolean = false
+    ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+        // Reject overlap rather than letting a second request replace the active OkHttp call,
+        // reset cancellation flags, or write a different model into shared download state.
+        if (!downloadMutex.tryLock()) {
+            return@withContext Result.failure(
+                IllegalStateException("Another local model download is already active. Wait for it to finish or pause it first.")
+            )
+        }
+        try {
+            downloadModelManuallyLocked(
+                modelId = modelId,
+                displayName = displayName,
+                url = url,
+                expectedSha256 = expectedSha256,
+                minRamGb = minRamGb,
+                expectedSizeBytes = expectedSizeBytes,
+                allowMeteredOverride = allowMeteredOverride
+            )
+        } finally {
+            downloadMutex.unlock()
+        }
+    }
+
+    private suspend fun downloadModelManuallyLocked(
+        modelId: String,
+        displayName: String,
+        url: String,
+        expectedSha256: String,
+        minRamGb: Int,
+        expectedSizeBytes: Long,
+        allowMeteredOverride: Boolean
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
         val trimmedUrl = url.trim()
         validateModelDownloadUrl(trimmedUrl).onFailure { return@withContext Result.failure(it) }
