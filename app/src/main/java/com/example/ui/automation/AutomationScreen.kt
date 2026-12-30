@@ -586,7 +586,8 @@ private fun AutomationRuleEditorDialog(
     val parsedHour = hour.toIntOrNull()
     val parsedMinute = minute.toIntOrNull()
     val validClockTime = !needsClockTime ||
-        (parsedHour in 0..23 && parsedMinute in 0..59)
+        (parsedHour != null && parsedHour in 0..23 &&
+            parsedMinute != null && parsedMinute in 0..59)
 
     AlertDialog(
         onDismissRequest = onDismiss,
