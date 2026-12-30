@@ -115,7 +115,9 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 ### Gemini — Voice Specialist
 
-**Primary task: VOICE-001 — Voice, wake-word, and device lifecycle hardening**
+**Primary task: VOICE-001 — Deep voice, wake-word, and device lifecycle reliability audit + implementation**
+
+This task has deliberately been given a larger work allocation than a routine bug fix. Gemini should take sufficient time for a complete, evidence-based result rather than rushing a superficial PR. Work in six phases: (1) map all voice entry points/services/receivers/permissions/audio/provider components and tests; (2) prove whether a real offline wake-word model and runtime are actually bundled and runnable, including model provenance, size, dependency, initialization, and inference path; (3) audit permission denial/revocation, audio focus, SpeechRecognizer/TTS concurrency and cleanup, duplicate/stale/lost events, cancellation, screen-off, process death, service restart, reboot, and Android background restrictions; (4) implement only verified, isolated fixes while preserving consent, privacy/lockdown, and battery behavior; (5) add deterministic regression tests for provable failure paths and document physical-device-only scenarios; (6) update diagnostics/docs and run focused plus broad relevant checks against the final exact head SHA. A fixed short deadline is not expected. If the work needs staging, report each completed phase and remaining phase explicitly rather than omitting work.
 - Audit voice capture, SpeechRecognizer, TextToSpeech, microphone permission changes, audio focus, foreground service restrictions, wake event delivery, duplicate/stale events, screen-off, process death, service restart, and reboot behavior.
 - Verify whether a real offline wake-word acoustic model and runtime are present. A placeholder or interface is not a working offline wake-word detector.
 - Add deterministic tests for defects that can be tested without live credentials or a physical device.
