@@ -711,8 +711,9 @@ class GoogleDriveWorkspaceClient(
                 metadataUpdated = true
 
                 // Delete the staged file only after the metadata update succeeds.
-                if (cacheFileMoved && tombstoneFile?.exists() == true) {
-                    check(tombstoneFile.delete() || !tombstoneFile.exists()) {
+                val stagedCacheFile = tombstoneFile
+                if (cacheFileMoved && stagedCacheFile != null && stagedCacheFile.exists()) {
+                    check(stagedCacheFile.delete() || !stagedCacheFile.exists()) {
                         "Unable to delete the staged local cache file."
                     }
                 }
