@@ -126,7 +126,7 @@ fun MoreHubScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("more_hub_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
+        contentPadding = PaddingValues(PdaSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "more_header") {
@@ -136,7 +136,7 @@ fun MoreHubScreen(
                 subtitle = "Organized tools for daily productivity, smart workspaces, and security governance.",
                 badgeLabel = "Command Center",
                 badgeIcon = Icons.Rounded.AutoAwesome,
-                bannerHeightDp = 108
+                bannerHeightDp = 76
             ) {
                 Text(
                     text = "${productivityModules.size + workspaceAndAiModules.size + controlAndSystemModules.size} streamlined modules • Zero duplicate shortcuts",
@@ -234,28 +234,28 @@ private fun ModuleBentoTile(
         tonalElevation = 1.dp,
         shadowElevation = if (pdaColors.isDark) 3.dp else 1.dp,
         modifier = modifier
-            .heightIn(min = 104.dp)
+            .heightIn(min = 88.dp)
             .minimumInteractiveComponentSize()
             .testTag(item.tag)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(PdaSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = accentTint.copy(alpha = 0.14f),
                 border = BorderStroke(1.dp, accentTint.copy(alpha = 0.28f)),
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.size(32.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = item.icon,
                         contentDescription = null,
                         tint = accentTint,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -271,7 +271,7 @@ private fun ModuleBentoTile(
                     text = item.subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
