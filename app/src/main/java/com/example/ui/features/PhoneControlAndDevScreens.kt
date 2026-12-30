@@ -179,8 +179,8 @@ fun PhoneControlScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("phone_control_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "hello_pda_fg_card") {
             PdaCard {
@@ -557,8 +557,8 @@ fun ControlledDevScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("controlled_dev_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "dev_header") {
             PdaCard {
@@ -922,8 +922,8 @@ fun PermissionsCenterScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("permissions_center_screen"),
-        contentPadding = PaddingValues(PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        contentPadding = PaddingValues(PdaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "perm_center_header") {
             PdaCard {
