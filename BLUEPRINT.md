@@ -180,7 +180,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### In progress
 - [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
-- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; PR #41 remains in REVIEW. Run #388 booted after 566,951ms but runner ADB post-boot setup failed before Gradle. Follow-up commit `dfae583a026de2df81be1128edf3799c1f49340d` switches to API 35 `google_atd` with 4 cores; CI pending. Main compile blocker from duplicate Gemini-owned test helpers was documented on PR #41.
+- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; PR #41 remains in REVIEW. Run #388 booted after 566,951ms but ADB keyevent setup failed; run #394 booted after 925,851ms and exposed action script-parser splitting our multi-line EXIT trap. Switched to API 35 `google_atd` + 4 cores (`dfae583a`) and made EXIT trap single-line (`1dd7fa4`). Combined latest workflow needs CI validation. Main compile blocker from duplicate Gemini-owned test helpers was documented on PR #41.
 - [~] Gemini: VOICE-001 — complete locally (`docs/VOICE-001-architecture-and-audit.md`, `VoiceDiagnostics`, FIFO wake queue, null-intent recreation guard, `wakePhraseMode` error propagation, TTS guards, Sherpa-ONNX adapter, `137/137` tests, lint exit 0, `81M` debug APK); awaiting GitHub push/PR, `AGENT_SHARED_LOG.md` sync, & ChatGPT 1 review.
 
 ### Remaining / queued
