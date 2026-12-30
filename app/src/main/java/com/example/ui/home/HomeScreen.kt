@@ -120,10 +120,10 @@ fun HomeScreen(
             .fillMaxSize()
             .testTag("home_screen_list"),
         contentPadding = PaddingValues(
-            horizontal = PdaSpacing.md,
-            vertical = PdaSpacing.md
+            horizontal = PdaSpacing.sm,
+            vertical = PdaSpacing.sm
         ),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
     ) {
         item(key = "header") {
             HomeGreetingHeader(
@@ -305,13 +305,13 @@ private fun HomeGreetingHeader(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
-            modifier = Modifier.weight(1f).padding(end = PdaSpacing.sm),
+            modifier = Modifier.weight(1f).padding(end = PdaSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
@@ -332,7 +332,7 @@ private fun HomeGreetingHeader(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "$greeting, $userName",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -394,7 +394,7 @@ private fun HeroAssistantWidget(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isCompact) 78.dp else 108.dp)
+                .height(if (isCompact) 64.dp else 88.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_banner),
@@ -459,7 +459,7 @@ private fun HeroAssistantWidget(
         }
 
         Column(
-            modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
+            modifier = Modifier.padding(horizontal = PdaSpacing.sm, vertical = PdaSpacing.xs),
             verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
         ) {
             OutlinedTextField(
