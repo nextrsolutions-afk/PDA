@@ -109,11 +109,11 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Evidence report: `docs/DOC-002-readme-feature-claim-audit.md`. Merge commit: `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
 
 **Active task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
-- Status: `REVIEW` (2026-12-30). Branch: `agent/chatgpt-2/qa-002-emulator-instrumentation-ci`; base assignment branch head `facafa89cbf60e54be94b62207d2f133b714f830`; PR #31: https://github.com/nextrsolutions-afk/PDA/pull/31.
-- Replaced the generated package-name-only test with a real launcher Activity smoke test that waits for the UI thread and checks the Activity window is attached and the Activity remains active.
-- Added a separate API 35 Google APIs x86_64 emulator job using `reactivecircus/android-emulator-runner@v2`, a 30-minute timeout, and instrumentation report artifacts. Existing unit/Robolectric/lint and APK jobs remain separate and unchanged.
-- CI evidence is pending on PR #31. Required emulator command: `./gradlew :app:connectedDebugAndroidTest --stacktrace`. No local emulator or physical-device execution is claimed; no Gradle/plugin versions or production/voice/Drive files were changed.
-
+- Status: `REVIEW` (2026-12-30). Branch: `agent/chatgpt-2/qa-002-emulator-instrumentation-ci`; PR #31: https://github.com/nextrsolutions-afk/PDA/pull/31.
+- The API 35 emulator job in workflow run #278 (head `bc34d7168c9ce08e8b1a9adb63eb379ceaa7cc4d`) failed before Gradle instrumentation ran. Exact runner log: `Software CPU emulation (-accel off) is not supported ... set ANDROID_I_WANT_MY_TCG=yes`; ADB then repeatedly reported `emulator-5554` not found and the action ended with `Timeout waiting for emulator to boot`. No instrumentation test executed and no report artifact was produced.
+- Root cause: the TCG opt-in was configured at the action-step level, but it was not present in the action's logged process environment. Moved `ANDROID_I_WANT_MY_TCG: "yes"` to the instrumentation job-level environment and added a preflight assertion before emulator launch.
+- Fix commit: `df00b60a081b6374b7a202d3b03451b3a0871220`. Exact-head CI rerun is pending; do not report emulator tests as passed until the new run completes. Existing unit/Robolectric/lint and APK jobs remain separate.
+- Remaining: verify the preflight assertion, emulator boot, and actual `./gradlew :app:connectedDebugAndroidTest --stacktrace` result on the new exact head; inspect uploaded reports; update PR/task evidence. No local emulator or physical-device execution is claimed.
 ### Gemini — Voice Specialist
 
 **Primary task: VOICE-001 — Voice, wake-word, and device lifecycle hardening**
@@ -135,7 +135,7 @@ Status meanings: `OPEN`, `IN_PROGRESS`, `REVIEW`, `BLOCKED`, `DONE`. Only ChatGP
 | QA-001 — Test/lint audit | ChatGPT 2 | DONE | `docs/qa-001-audit-integration` / PR #28 | Audit report reviewed and integrated; emulator-backed instrumentation CI is a separate follow-up, not an unverified change in QA-001 |
 | DOC-002 — README feature verification | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | README corrections and evidence report integrated; exact-head CI passed; merge `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff` |
 | VOICE-001 — Voice/device lifecycle | Gemini | OPEN | Not yet claimed | Gemini claims task and creates unique branch |
-| QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | OPEN | Not yet claimed | ChatGPT 2 claims task and evaluates the smallest reliable emulator job |
+| QA-002 — Emulator-backed instrumentation CI | ChatGPT 2 | REVIEW | `agent/chatgpt-2/qa-002-emulator-instrumentation-ci` / PR #31 | Run #278 root cause identified (TCG env not reaching action); job-level opt-in + preflight assertion committed as `df00b60a081b6374b7a202d3b03451b3a0871220`; exact-head rerun pending |
 | DRIVE-001 — Drive cache integrity / PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Found same-file concurrent cache promotion race; added per-file mutex and Robolectric regression test. latest head `8c290a3afd4cd59a8b73b90cac01676c62ae8ac3`; CI not yet reported; no live OAuth/device validation claimed |
 
 ## 6. Required progress updates
