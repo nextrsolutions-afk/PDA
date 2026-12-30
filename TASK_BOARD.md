@@ -13,7 +13,7 @@ The master plan and detailed assignment are in `BLUEPRINT.md`. Exactly three age
 | DOC-002 | Verify README feature claims against source/tests | ChatGPT 2 | DONE | `agent/chatgpt-2/doc-002-readme-audit` / PR #26 (merged) | Corrected `.litertlm` format, Room v7 migration chain, Gradle wrapper commands, and physical-device validation wording; exact-head CI passed |
 | VOICE-001 | Voice wake/device lifecycle hardening | Gemini | OPEN | Not yet claimed | Voice service, wake detection, audio focus, lifecycle, tests |
 | QA-002 | Emulator-backed instrumentation CI feasibility and implementation | ChatGPT 2 | OPEN | Not yet claimed | Evaluate and, if reliable, implement a separate `connectedDebugAndroidTest` job with meaningful deterministic coverage |
-| DRIVE-001 | Google Drive cache integrity and PR #21 review | ChatGPT 1 | IN_PROGRESS | `chatgpt/drive-001-cache-integrity-review` (planned) | Review PR #21 against latest main; implement verified gaps on an isolated branch with regression tests |
+| DRIVE-001 | Google Drive cache integrity and PR #21 review | ChatGPT 1 | REVIEW | `chatgpt/drive-001-cache-integrity-review` / PR #30 | Added per-file serialization around cache download/promotion/metadata and a concurrent-download Robolectric regression test; current-head CI pending |
 
 ## Claiming and completion
 
