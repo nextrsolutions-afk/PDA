@@ -18,19 +18,19 @@ This is a human-started workflow. The owner starts each session and tells it to 
 ## 3. Roles
 
 ### ChatGPT 1 — Project Lead / Integrator
-- Owns LLM-LOCAL-001, then SEC-001 as queued in `BLUEPRINT.md`.
+- Completed LLM-LOCAL-001 and SEC-001; now owns DRIVE-001 — review Drive cache integrity and existing PR #21, implementing only verified gaps on a separate branch.
 - Independently investigates and fixes real issues within its task scope.
 - Coordinates priorities, checks task collisions, reviews ChatGPT 2 and Gemini PRs, and verifies exact-SHA CI.
 - Maintains the master blueprint and task board.
 - Does not merge without explicit owner authorization.
 
 ### ChatGPT 2 — Independent Developer / QA
-- Owns QA-001, then DOC-002 as queued.
+- Completed QA-001 and DOC-002; now owns QA-002 — evaluate and, if reliable, implement a separate emulator-backed instrumentation CI job.
 - Independently inspects code and tests, claims its task, implements only non-overlapping scoped work, adds tests, and opens a PR.
 - Does not edit ChatGPT 1's Local LLM files or Gemini's voice files.
 
 ### Gemini — Voice Specialist
-- Owns VOICE-001.
+- Owns VOICE-001 — the current active voice/wake/device lifecycle task.
 - Audits and hardens voice capture, speech recognition/TTS, wake detection, audio focus, service lifecycle, and voice tests.
 - Must verify actual wake-word model/runtime availability; a placeholder is not a working offline detector.
 - Does not edit Local LLM manager files or ChatGPT 2's active QA/lint scope.
