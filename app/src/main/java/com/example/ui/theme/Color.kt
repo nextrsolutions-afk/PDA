@@ -40,6 +40,22 @@ enum class AccentPalette(
         secondaryDark = Color(0xFFB1C8CF),
         tertiaryDark = Color(0xFFB5CCE8)
     ),
+    DROY_BLUE(
+        id = "droy-blue",
+        displayName = "Droy Blue",
+        primaryLight = Color(0xFF4F46E5),
+        onPrimaryLight = Color(0xFFFFFFFF),
+        primaryContainerLight = Color(0xFFE8E9FF),
+        onPrimaryContainerLight = Color(0xFF17134B),
+        secondaryLight = Color(0xFF5B5B78),
+        tertiaryLight = Color(0xFF8B5CF6),
+        primaryDark = Color(0xFFA5B4FC),
+        onPrimaryDark = Color(0xFF1E1B4B),
+        primaryContainerDark = Color(0xFF312E81),
+        onPrimaryContainerDark = Color(0xFFE0E7FF),
+        secondaryDark = Color(0xFFC4C4DE),
+        tertiaryDark = Color(0xFFD8B4FE)
+    ),
     INDIGO_NEURAL(
         id = "indigo",
         displayName = "Indigo Slate",
@@ -107,7 +123,7 @@ enum class AccentPalette(
 
     companion object {
         fun fromId(id: String): AccentPalette =
-            entries.firstOrNull { it.id == id } ?: CYAN_FOCUS
+            entries.firstOrNull { it.id == id } ?: DROY_BLUE
     }
 }
 

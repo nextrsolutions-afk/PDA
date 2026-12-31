@@ -532,6 +532,8 @@ private data class WelcomeStarter(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 internal fun AssistantWelcomeCard(
     isTemporary: Boolean,
     onPromptSelected: (String) -> Unit
@@ -574,99 +576,78 @@ internal fun AssistantWelcomeCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = PdaSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(PdaSpacing.lg)
+        verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
+        PdaCard(
+            modifier = Modifier.testTag("assistant_welcome_hero"),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+            contentPadding = PaddingValues(horizontal = PdaSpacing.lg, vertical = PdaSpacing.lg)
         ) {
-            PdaEmblem(size = 56.dp)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (isTemporary) "Private Session" else "How can I help?",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = if (isTemporary) {
-                    "Incognito mode — not saved to history or memory."
-                } else {
-                    "English • اردو • Roman Urdu • Local & Cloud AI"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+            ) {
+                PdaEmblem(size = 58.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    PdaStatusChip(
+                        label = if (isTemporary) "PRIVATE SESSION" else "YOUR PERSONAL ASSISTANT",
+                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        contentColor = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (isTemporary) "Private space, clear mind." else "Hello, I'm PDA.",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = if (isTemporary) {
+                            "This conversation won't be saved to history or memory."
+                        } else {
+                            "Ask, plan, learn, or get things done — in the way that works for you."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                    )
+                }
+            }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
+        ) {
             Text(
-                text = "Suggestions",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "Try asking",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = PdaSpacing.xxs)
             )
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(PdaSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    starters.forEachIndexed { index, item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPromptSelected(item.prompt) }
-                                .heightIn(min = 56.dp)
-                                .padding(horizontal = PdaSpacing.md, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(PdaSpacing.sm)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(item.tintColor.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = null,
-                                    tint = item.tintColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = item.prompt,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                starters.forEach { item ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onPromptSelected(item.prompt) },
+                        label = { Text(item.title, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                imageVector = item.icon,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.size(15.dp)
+                                tint = item.tintColor,
+                                modifier = Modifier.size(16.dp)
                             )
-                        }
-                        if (index < starters.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 64.dp, end = PdaSpacing.md),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            )
-                        }
-                    }
+                        },
+                        modifier = Modifier.testTag(
+                            "assistant_prompt_${item.title.lowercase().replace(" ", "_").replace("'", "")}"
+                        )
+                    )
                 }
             }
         }

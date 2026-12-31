@@ -107,7 +107,7 @@ fun PrivacyCenterScreen(
             Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.sm)) {
                 com.example.ui.components.PdaHeaderSummaryCard(
                     title = if (prefs.masterExternalLockdown) "External Lockdown" else prefs.privacyMode.label,
-                    subtitle = "Choose how much local context PDA can share with external services.",
+                    subtitle = "Review data sharing, permissions, and the privacy controls protecting your PDA workspace.",
                     icon = Icons.Rounded.Shield,
                     badgeLabel = if (prefs.masterExternalLockdown) "Locked" else "Active",
                     badgeContainerColor = if (prefs.masterExternalLockdown) {
