@@ -101,36 +101,10 @@ fun PdaAmbientBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val pdaColors = LocalPdaColors.current
-    val baseBg = MaterialTheme.colorScheme.background
-    val topGlow = pdaColors.glowPrimary.copy(alpha = if (pdaColors.isDark) 0.045f else 0.035f)
-    val bottomGlow = pdaColors.glowSecondary.copy(alpha = if (pdaColors.isDark) 0.035f else 0.025f)
-
+    // Droy-inspired restraint: keep the main workspace visually quiet so
+    // messages, task progress and permission states remain the focus.
     Box(
-        modifier = modifier
-            .background(baseBg)
-            .drawBehind {
-                val w = size.width
-                val h = size.height
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(topGlow, Color.Transparent),
-                        center = Offset(w * 0.88f, h * 0.08f),
-                        radius = w.coerceAtLeast(360f) * 0.78f
-                    ),
-                    center = Offset(w * 0.88f, h * 0.08f),
-                    radius = w.coerceAtLeast(360f) * 0.78f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(bottomGlow, Color.Transparent),
-                        center = Offset(w * 0.12f, h * 0.86f),
-                        radius = w.coerceAtLeast(360f) * 0.72f
-                    ),
-                    center = Offset(w * 0.12f, h * 0.86f),
-                    radius = w.coerceAtLeast(360f) * 0.72f
-                )
-            },
+        modifier = modifier.background(MaterialTheme.colorScheme.background),
         content = content
     )
 }
