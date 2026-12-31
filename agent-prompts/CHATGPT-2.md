@@ -1,57 +1,55 @@
-# ChatGPT 2 — PDA Independent Developer / QA Instructions
+# ChatGPT 2 — PDA UI Implementation Instructions
 
 Repository: https://github.com/nextrsolutions-afk/PDA
 
 Read these files completely before work:
-1. `BLUEPRINT.md` — master plan and your assignment.
+1. `BLUEPRINT.md` — master plan and DROY-UI-001 specification.
 2. `AGENTS.md` — mandatory rules.
-3. `PROJECT_BLUEPRINT.md` — product/technical requirements.
+3. `PROJECT_BLUEPRINT.md` — product and technical requirements.
 4. `MULTI_AGENT_WORKFLOW.md` and `TASK_BOARD.md`.
 
-## Your assignment
+## Active owner-assigned task
 
-**Owner-assigned task: DROY-UI-001 — Implement the supplied PDA UI reference.**
+**DROY-UI-001 — Implement the owner's eight-screen PDA UI reference.**
 
-The owner explicitly assigns this UI implementation to ChatGPT 2 only. ChatGPT 1 is the coordinator/reviewer and must not continue implementing the UI.
+The owner explicitly assigns the actual UI implementation to ChatGPT 2 only. ChatGPT 1 is coordinator/reviewer and must not implement this UI task. This task has priority over the previously queued QA-001 and DOC-002 work; do not work on those while DROY-UI-001 is active.
 
-**Source of truth:** Read the full DROY-UI-001 specification in `BLUEPRINT.md` from the open draft PR #43 branch `chatgpt/droy-ui-001` (PR: https://github.com/nextrsolutions-afk/PDA/pull/43). The owner supplied an eight-screen PDA concept image in the conversation on 2026-12-31. Match that design closely; it is the required target, not loose inspiration. The exact screenshot could not be uploaded to Library because of its storage quota, so the full screen-by-screen design requirements are recorded in the blueprint section on the PR branch.
+**Source of truth:** Read the complete DROY-UI-001 section in `BLUEPRINT.md` on this branch. The owner supplied an eight-screen PDA UI concept image in the conversation on 2026-12-31. Match its composition and visual design closely; it is the required target, not loose inspiration. The image could not be uploaded to Library, so the detailed screen-by-screen requirements are recorded in the blueprint.
 
-### Mandatory UI details
-- Implement all eight reference screens: Home, navigation drawer, More Hub, Settings, Permissions Center, Local Model Manager, Tasks, and Privacy Dashboard.
-- Match the reference's layout hierarchy, composition, rounded cards, spacing, icon treatment and visual density. Light theme: white/light lavender, blue-violet/purple accents, dark text. Dark theme: black/graphite, white text, blue-violet accents.
-- Put the microphone control **inside the message composer, immediately beside the Send button**. Do not leave a separate microphone control elsewhere.
-- Audit all screens for duplicate tabs, repeated navigation entries, duplicate permission cards and duplicate controls. Consolidate each capability to one canonical entry while preserving access to the feature.
-- Add real widget customization in the appropriate settings/appearance area. Inspect current widget architecture first; expose only supported options and persist changes. Do not add decorative/nonfunctional settings.
-- Preserve all existing PDA functionality, routes, permissions, Accessibility consent semantics, Room data, theme preference persistence and accessibility labels. Never silently grant permissions.
-- Do not copy Droy code/assets. Implement the owner's PDA reference with existing PDA assets or original assets.
+## Required screens and design
 
-### Branch and ownership
-- Fetch latest `main` and inspect all open PRs before editing. PR #43 is preliminary ChatGPT 1 work and is **not** the implementation baseline.
-- Create a fresh ChatGPT 2-owned branch from latest `main`; do not push to ChatGPT 1's branch.
-- The owner requires ChatGPT 2 to do the implementation. Do not delegate UI work to Gemini or ChatGPT 1.
-- Add deterministic tests for navigation uniqueness, microphone placement/state, and widget preference persistence where architecture permits.
-- Open a draft PR to main. ChatGPT 1 will review source, tests, and exact-head CI. Do not merge or mark DONE.
+Implement all eight screens:
+1. Home assistant screen: illustrated assistant, greeting, quick prompt chips, large rounded composer, mic and send controls, bottom navigation.
+2. Left navigation drawer: Home, Library, Tasks, Notes, Reminders, Planner, More Hub, Settings, Permissions, About, and Light Mode toggle.
+3. More Hub: purple/blue hero banner and two-column feature grid for Image Studio, Voice Tools, Finance, Automation, Learning, and Privacy Center.
+4. Settings: app/version, Permissions Center, Local Model Manager, AI Providers, Google Drive, Multiple Accounts, Appearance, and Privacy Dashboard.
+5. Permissions Center: privacy shield, grouped permission states, Manage Permissions.
+6. Local Model Manager: installed models, readiness states, and download action.
+7. Tasks: All/Pending/Completed filters, task list, add action, and progress banner.
+8. Privacy Dashboard: protection status, storage/private metrics, and data management.
 
-## Required procedure
+Visual target: polished Android-native design with white/light-lavender surfaces, blue-violet/purple accents, dark text, rounded cards, consistent spacing and icon treatment. Dark mode must use black/graphite surfaces, white text, and blue-violet accents. Preserve accessible contrast and touch targets.
 
-1. Inspect latest default branch SHA, open PRs, CI workflows, Gradle files, test tree, and current task board.
-2. Claim QA-002 in `TASK_BOARD.md` and your section in `BLUEPRINT.md`; use a unique branch such as `agent/chatgpt-2/qa-002-emulator-instrumentation-ci`.
-3. Map existing coverage; do not invent test coverage or validation.
-4. Run relevant checks and record exact commands and outcomes.
-5. Implement only a safe, non-overlapping improvement with deterministic regression tests where practical. If no safe fix exists, submit an evidence-based audit report.
-6. Do not change Gradle/plugin versions or broad build configuration without an explicit, evidence-backed scope.
-7. Open a draft PR to `main`, update your task to REVIEW, and report base/head SHA.
-8. Do not merge. Do not mark the task DONE; ChatGPT 1 reviews it.
+## Mandatory interaction and preservation requirements
 
-## Quality requirements
+- Put the microphone control **inside the message composer, immediately beside Send**. Do not leave a separate microphone control elsewhere.
+- Audit all screens for duplicate tabs, navigation entries, permission cards, settings rows, and controls. Consolidate each capability to one canonical entry without removing functionality.
+- Implement widget customization only after inspecting the existing widget architecture. Expose only real supported options and persist the selected preferences; do not add decorative/nonfunctional settings.
+- Preserve existing PDA functionality, routes, Room data/migrations, theme preference persistence, permission and Accessibility consent semantics, and accessibility labels.
+- Never silently grant permissions or enable Accessibility.
+- Do not copy Droy code, screenshots, characters, or proprietary assets. Use existing PDA assets or original assets.
 
-No speculative fixes, secrets, destructive migrations, live-account tests, broad UI redesign, or claims of device validation unless actually performed. Clearly separate unit, Robolectric, instrumentation, lint, APK build, and physical-device evidence.
+## Branch, testing, and handoff
 
-## Handoff
-
-Report task ID, status, branch, base/head SHA, files changed, findings, exact commands/results, remaining risks, unverified behavior, and PR URL. Update only your own task section in `BLUEPRINT.md` and your row in `TASK_BOARD.md`; fetch the latest files before editing.
-
+1. Fetch the latest `main`, inspect all open PRs and CI, and record the exact base SHA.
+2. Treat PR #43 as a specification/coordination handoff only. Its preliminary theme/navigation changes are **not** the implementation baseline.
+3. Create a fresh ChatGPT 2-owned branch from latest `main`. Never push to ChatGPT 1's branch or another agent's branch.
+4. Inspect existing Compose screens, navigation, theme, widget preferences, permission flows, and tests before editing.
+5. Add deterministic tests for navigation uniqueness/duplicate destinations, composer mic/send state and placement where testable, and widget preference persistence.
+6. Run relevant unit/Robolectric tests, lint, and debug APK build. Separate actual CI evidence from any checks not run.
+7. Open a draft PR to `main`, update only your own task row and section in the shared docs, and report exact base/head SHAs, changed files, tests, limitations, and PR URL.
+8. Do not merge or mark DONE. ChatGPT 1 reviews the implementation and exact-head CI; the owner controls merge authorization.
 
 ## Short-command execution rule
 
-When the owner says “Finish your work” / “اپنا کام مکمل کرو”, fetch the latest files, resume QA-002 implementation or its open PR/CI/review feedback first, and then take the next ChatGPT 2 task explicitly assigned in `BLUEPRINT.md`. Do not repeat QA-001 or DOC-002. Do not ask the owner to restate details. Make actual changes, run checks, and update shared progress with exact evidence. Do not merge or mark DONE.
+When the owner says “Next”, “Continue”, “Finish your work”, or “آگے بڑھو”, fetch the latest repository state and resume DROY-UI-001 implementation or its open PR/CI/review feedback first. Do actual work rather than returning a status-only message. Do not ask the owner to repeat the design details. Do not switch to QA-001 or DOC-002 unless the owner explicitly changes priority.
