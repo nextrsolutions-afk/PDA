@@ -571,6 +571,90 @@ class GoogleWorkspaceSuiteTest {
     }
 
     @Test
+    fun driveUploads_rejectKnownLengthMismatchForMultipartAndResumableSources() = runTest {
+        val resumablePutCount = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        val baseUrl = "http://127.0.0.1:$port/drive/v3"
+        try {
+            server.createContext("/drive/v3/upload/files") { exchange ->
+                exchange.requestBody.use { it.readBytes() }
+                if (exchange.requestURI.query.orEmpty().contains("uploadType=resumable")) {
+                    exchange.responseHeaders.add("Location", "$baseUrl/upload-session")
+                    exchange.sendResponseHeaders(200, -1)
+                    exchange.responseBody.close()
+                } else {
+                    val response = """{"id":"unexpected-multipart-success","name":"mismatch.bin","mimeType":"application/octet-stream","size":"4"}""".toByteArray()
+                    exchange.sendResponseHeaders(200, response.size.toLong())
+                    exchange.responseBody.use { it.write(response) }
+                }
+            }
+            server.createContext("/drive/v3/upload-session") { exchange ->
+                resumablePutCount.incrementAndGet()
+                exchange.requestBody.use { it.readBytes() }
+                exchange.sendResponseHeaders(308, -1)
+                exchange.responseBody.close()
+            }
+            server.start()
+
+            prefsRepo.updatePrivacyMode(PrivacyMode.CONTROLLED_CLOUD)
+            val slot = KeystoreCryptoManager.googleAccountSlot("sub_alice")
+            connectorService.saveCredentialBundle(slot, OAuthCredentialBundle(accessToken = "drive-length-check-token"))
+            aiRepo.upsertGoogleAccount(
+                GoogleAccountEntity(
+                    accountKey = "sub_alice",
+                    email = "alice@work.com",
+                    secretSlot = slot,
+                    isDefault = true
+                )
+            )
+
+            val multipartShort = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "short-multipart.bin",
+                totalBytes = 4L,
+                driveBaseUrl = baseUrl,
+                openStream = { byteArrayOf(1, 2, 3).inputStream() },
+                resumableThresholdBytes = 100L
+            )
+            assertTrue("Multipart upload must reject a short source", multipartShort.isFailure)
+
+            val multipartLong = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "long-multipart.bin",
+                totalBytes = 3L,
+                driveBaseUrl = baseUrl,
+                openStream = { byteArrayOf(1, 2, 3, 4).inputStream() },
+                resumableThresholdBytes = 100L
+            )
+            assertTrue("Multipart upload must reject a long source", multipartLong.isFailure)
+
+            val resumableShort = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "short-resumable.bin",
+                totalBytes = 4L,
+                driveBaseUrl = baseUrl,
+                openStream = { byteArrayOf(1, 2, 3).inputStream() },
+                resumableThresholdBytes = 1L
+            )
+            assertTrue("Resumable upload must reject a short source", resumableShort.isFailure)
+
+            val resumableLong = driveClient.uploadStreamToDrive(
+                accountKey = "sub_alice",
+                fileName = "long-resumable.bin",
+                totalBytes = 3L,
+                driveBaseUrl = baseUrl,
+                openStream = { byteArrayOf(1, 2, 3, 4).inputStream() },
+                resumableThresholdBytes = 1L
+            )
+            assertTrue("Resumable upload must reject a long source", resumableLong.isFailure)
+            assertEquals("Length mismatch must be detected before any resumable chunk is sent", 0, resumablePutCount.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun encryptedBackup_roundTripSelectiveRestoreRejectsWrongPassphraseAndTamper() = runTest {
         prodRepo.saveTask(TaskEntity(title = "Encrypted Task", priority = "HIGH"))
         prodRepo.saveNote(NoteEntity(title = "Encrypted Note", content = "Secret note content"))
