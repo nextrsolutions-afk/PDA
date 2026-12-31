@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.DynamicFeed
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
@@ -82,7 +84,7 @@ fun MoreHubScreen(
     val pdaColors = LocalPdaColors.current
 
     val productivityModules = listOf(
-        MoreModuleItem("Tasks", "Priorities, subtasks & recurring items", Icons.Rounded.CheckCircle, PdaRoute.Tasks, "more_tasks"),
+        MoreModuleItem("Home dashboard", "Your overview and quick actions", Icons.Rounded.Dashboard, PdaRoute.Home, "more_home"),
         MoreModuleItem("Calendar & Planner", "Schedule blocks & calendar sync", Icons.Rounded.CalendarMonth, PdaRoute.Planner, "more_planner"),
         MoreModuleItem("Notes", "Rich notes, pins & file links", Icons.Rounded.EditNote, PdaRoute.Notes, "more_notes"),
         MoreModuleItem("Reminders", "Scheduled alerts & snooze", Icons.Rounded.Alarm, PdaRoute.Reminders, "more_reminders"),
@@ -95,6 +97,8 @@ fun MoreHubScreen(
     )
 
     val workspaceAndAiModules = listOf(
+        MoreModuleItem("Library", "Saved files, documents and media", Icons.Rounded.Folder, PdaRoute.Library, "more_library"),
+        MoreModuleItem("Automations", "Scheduled rules and agent workflows", Icons.Rounded.Bolt, PdaRoute.Automations, "more_automations"),
         MoreModuleItem("Google Workspace", "Unified Gmail & Drive hub", Icons.Rounded.CloudQueue, PdaRoute.GoogleAccountsHub, "more_google_workspace"),
         MoreModuleItem("Firebase Cloud Sync", "Optional Notes & Tasks sync", Icons.Rounded.CloudSync, PdaRoute.CloudSync, "more_cloud_sync"),
         MoreModuleItem("AI Image Studio", "Generate & browse isolated art", Icons.Rounded.Image, PdaRoute.ImageStudio, "more_image_studio"),
@@ -132,8 +136,8 @@ fun MoreHubScreen(
     ) {
         item(key = "more_header") {
             com.example.ui.components.PdaHeaderSummaryCard(
-                title = "Modules Hub",
-                subtitle = "Tools for productivity, connected workspaces, local AI, and security.",
+                title = "More tools & workspaces",
+                subtitle = "Home, Library, automations, productivity, AI and device controls.",
                 icon = Icons.Rounded.AutoAwesome,
                 badgeLabel = "${productivityModules.size + workspaceAndAiModules.size + controlAndSystemModules.size} modules"
             )
