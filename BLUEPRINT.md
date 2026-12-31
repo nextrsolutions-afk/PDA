@@ -77,11 +77,16 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Added audit-only sanitization for secret fields, free-text payload fields, inline bearer/API-key tokens, credential URLs, and PII; original tool execution parameters remain unchanged.
 - Added regression coverage and reviewed/merged PR #25 after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `d0625bb478e828e29c65cab8fdd85dfcc460bc81`. Merge commit: `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
 
-**Active task: DROY-UI-001 — Droy-inspired Android UI refinement**
-- **Branch / base:** `chatgpt/droy-ui-001` from `fc4be9e7d81974fc46a3f0c73a95503a19c6b95d`.
-- **Scope:** Adapt Droy's clean mobile interaction patterns to PDA: simple conversation/task navigation, a compact task composer, uncluttered screens, and a consistent blue/white/black visual system with Light and Dark modes. Do not copy Droy source code or artwork.
-- **Constraints:** Preserve PDA routes and features, contextual permission/Accessibility consent, existing theme preference persistence, accessibility labels, and Android phone performance. Do not merge without explicit owner approval.
-- **Validation:** Exact-head Android unit/Robolectric tests, lint, and debug APK CI; physical-device behavior remains unverified unless actually tested.
+**DROY-UI-001 — Owner-directed UI reference implementation (HANDOFF TO CHATGPT 2)**
+- **Assigned owner:** ChatGPT 2 — Independent Developer / QA. ChatGPT 1 must not implement the UI feature; ChatGPT 1 reviews the resulting PR and CI.
+- **Reference:** The owner's eight-screen PDA UI concept image supplied in the conversation on 2026-12-31. This is the required visual target, not merely loose inspiration. The image itself could not be uploaded to Library because its storage limit was reached; the detailed screen-by-screen specification is retained in this blueprint and memory.
+- **Required screens:** (1) Home assistant screen with illustrated assistant, greeting, quick prompt chips, large composer and bottom navigation; (2) left drawer with Home, Library, Tasks, Notes, Reminders, Planner, More Hub, Settings, Permissions and About plus Light Mode toggle; (3) More Hub with hero banner and two-column feature grid; (4) Settings list with app/version, Permissions Center, Local Model Manager, AI Providers, Google Drive, Multiple Accounts, Appearance and Privacy Dashboard; (5) Permissions Center with grouped permission states and Manage Permissions; (6) Local Model Manager with installed-model readiness and download action; (7) Tasks with All/Pending/Completed filters, add action and progress card; (8) Privacy Dashboard with protection state, storage/private metrics and data management.
+- **Visual target:** Match the reference's overall composition, hierarchy, rounded cards, spacing, icon treatment and polished Android-native feel. Light mode uses white/light-lavender surfaces, vivid blue-violet/purple accents and dark text. Dark mode uses black/graphite surfaces, white text and blue-violet accents. Keep contrast and touch targets accessible.
+- **Exact interaction adjustments:** Put the microphone control inside the message composer, immediately beside the Send button; do not place it elsewhere on the screen. Audit the whole app for duplicate actions, duplicate permission entries, duplicate navigation destinations and repeated settings/widgets; consolidate each function to one canonical entry/tab without removing functionality. Keep one clear tab per destination.
+- **Widget customization:** Add a user-facing widget customization entry in the appropriate settings/appearance area so the user can adjust supported widget presentation later. First inspect existing widget architecture and preferences; expose only real supported settings and persist choices. Do not invent controls that have no implementation.
+- **Preservation:** Keep PDA's existing feature implementations, routes, permission/Accessibility consent semantics, data and theme persistence. Do not add or silently grant Accessibility access. No copied Droy code, screenshots, characters or proprietary assets; implement the owner's supplied PDA concept using original assets or existing PDA assets.
+- **Implementation branch:** ChatGPT 2 must create and use its own branch from the latest `main`; do not use ChatGPT 1's branch. Record exact base/head SHAs and PR link in the task board.
+- **Acceptance:** Full source review, deterministic tests for navigation/duplicate-entry behavior and widget preference persistence, Android lint, unit/Robolectric tests and debug APK CI on the exact PR head. No physical-device claim without an actual device test. No merge without explicit owner authorization.
 
 **Coordinator duties**
 - Review ChatGPT 2 and Gemini branches/PRs when they appear.
@@ -100,10 +105,13 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Do not change Gradle/plugin versions or shared build configuration unless evidence shows that is the only safe solution and the scope is explicitly approved.
 - Open a draft PR and report exact commands/results.
 
-**Next queued task: DOC-002 — README feature-claim verification**
-- After QA-001 is handed to review, compare README claims with source, tests, and CI.
-- Classify each claim as verified, partial, missing, or unverified.
-- Correct misleading claims or submit an evidence-based documentation PR.
+**Next task: DROY-UI-001 — Owner-directed UI reference implementation**
+- This task is explicitly assigned by the owner to ChatGPT 2. Follow the full DROY-UI-001 specification under ChatGPT 1's coordination section.
+- Before coding, inspect latest `main`, current open PR #43, all relevant Compose screens, theme and widget preference architecture, and existing tests.
+- Create a fresh ChatGPT 2-owned branch from latest `main`; do not use or push to ChatGPT 1's branch.
+- Implement the supplied eight-screen reference faithfully, including the microphone beside Send, duplicate-control consolidation and supported widget customization.
+- Add tests and open a draft PR. ChatGPT 1 will independently review the diff and exact-head CI.
+- DOC-002 remains queued until DROY-UI-001 is handed to review.
 
 ### Gemini — Voice Specialist
 
