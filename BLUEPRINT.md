@@ -77,6 +77,12 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - Added audit-only sanitization for secret fields, free-text payload fields, inline bearer/API-key tokens, credential URLs, and PII; original tool execution parameters remain unchanged.
 - Added regression coverage and reviewed/merged PR #25 after Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed on exact head `d0625bb478e828e29c65cab8fdd85dfcc460bc81`. Merge commit: `13d73f87c1d95cba6d4ed322d88f1cb0d05c863f`.
 
+**Active task: DROY-UI-001 — Droy-inspired Android UI refinement**
+- **Branch / base:** `chatgpt/droy-ui-001` from `fc4be9e7d81974fc46a3f0c73a95503a19c6b95d`.
+- **Scope:** Adapt Droy's clean mobile interaction patterns to PDA: simple conversation/task navigation, a compact task composer, uncluttered screens, and a consistent blue/white/black visual system with Light and Dark modes. Do not copy Droy source code or artwork.
+- **Constraints:** Preserve PDA routes and features, contextual permission/Accessibility consent, existing theme preference persistence, accessibility labels, and Android phone performance. Do not merge without explicit owner approval.
+- **Validation:** Exact-head Android unit/Robolectric tests, lint, and debug APK CI; physical-device behavior remains unverified unless actually tested.
+
 **Coordinator duties**
 - Review ChatGPT 2 and Gemini branches/PRs when they appear.
 - Check changed files, behavior, tests, privacy, lifecycle, migration safety, and exact-SHA CI.
