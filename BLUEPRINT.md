@@ -97,21 +97,14 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 ### ChatGPT 2 — Independent Developer / QA
 
-**Primary task: QA-001 — Android test and lint quality audit**
-- Inspect CI workflows, Gradle test configuration, unit tests, Robolectric tests, instrumentation tests, and lint configuration.
-- Identify concrete coverage gaps with source/test evidence.
-- Fix one bounded high-value gap only if it does not overlap ChatGPT 1 or Gemini.
-- Add deterministic regression tests where practical.
-- Do not change Gradle/plugin versions or shared build configuration unless evidence shows that is the only safe solution and the scope is explicitly approved.
-- Open a draft PR and report exact commands/results.
-
-**Next task: DROY-UI-001 — Owner-directed UI reference implementation**
-- This task is explicitly assigned by the owner to ChatGPT 2. Follow the full DROY-UI-001 specification under ChatGPT 1's coordination section.
+**Active owner-priority task: DROY-UI-001 — Owner-directed UI reference implementation**
+- This task supersedes ChatGPT 2's previously queued QA/documentation work until the owner changes priority. Do not continue QA-001 or DOC-002 while DROY-UI-001 is active.
+- Follow the full DROY-UI-001 specification under ChatGPT 1's coordination section and the updated `agent-prompts/CHATGPT-2.md`.
 - Before coding, inspect latest `main`, current open PR #43, all relevant Compose screens, theme and widget preference architecture, and existing tests.
-- Create a fresh ChatGPT 2-owned branch from latest `main`; do not use or push to ChatGPT 1's branch.
-- Implement the supplied eight-screen reference faithfully, including the microphone beside Send, duplicate-control consolidation and supported widget customization.
-- Add tests and open a draft PR. ChatGPT 1 will independently review the diff and exact-head CI.
-- DOC-002 remains queued until DROY-UI-001 is handed to review.
+- Create a fresh ChatGPT 2-owned branch from latest `main`; do not use or push to ChatGPT 1's branch. Treat PR #43 as a coordination/specification handoff only, not an implementation baseline.
+- Implement the supplied eight-screen reference faithfully, including the microphone inside the composer immediately beside Send, duplicate-control consolidation and supported persistent widget customization.
+- Add deterministic tests, run Android checks, and open a draft PR. ChatGPT 1 will independently review the diff and exact-head CI.
+- No merge without explicit owner authorization.
 
 ### Gemini — Voice Specialist
 
