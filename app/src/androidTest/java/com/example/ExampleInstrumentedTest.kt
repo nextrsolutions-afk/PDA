@@ -11,8 +11,9 @@ import org.junit.runner.RunWith
 /**
  * Emulator smoke coverage for the installed debug application.
  *
- * This test deliberately exercises the real launcher Activity rather than only
- * asserting that the instrumentation process can read its own package name.
+ * MainActivity hosts Compose content that can keep the main looper busy while
+ * the first frame is being composed. ActivityMonitor lets this test observe
+ * the Activity lifecycle without requiring the UI thread to become idle.
  */
 @RunWith(AndroidJUnit4::class)
 class ExampleInstrumentedTest {
@@ -20,24 +21,33 @@ class ExampleInstrumentedTest {
     @Test
     fun launchesMainActivityAndAttachesItsWindow() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val launchIntent = Intent(
-            instrumentation.targetContext,
-            MainActivity::class.java
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val targetContext = instrumentation.targetContext
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        val launchIntent = Intent(targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        var activity: MainActivity? = null
 
-        val activity = instrumentation.startActivitySync(launchIntent) as MainActivity
         try {
-            instrumentation.waitForIdleSync()
+            instrumentation.runOnMainSync {
+                targetContext.startActivity(launchIntent)
+            }
 
-            assertNotNull("Launcher Activity should create a window", activity.window)
+            activity = instrumentation.waitForMonitorWithTimeout(monitor, 30_000L)
+                as? MainActivity
+
+            assertNotNull("Launcher Activity should start", activity)
+            val launchedActivity = requireNotNull(activity)
+            assertNotNull("Launcher Activity should create a window", launchedActivity.window)
             assertTrue(
                 "Launcher Activity window should be attached after launch",
-                activity.window.decorView.isAttachedToWindow
+                launchedActivity.window.decorView.isAttachedToWindow
             )
-            assertTrue("Launcher Activity should remain active", !activity.isFinishing)
+            assertTrue("Launcher Activity should remain active", !launchedActivity.isFinishing)
         } finally {
-            activity.runOnUiThread { activity.finish() }
-            instrumentation.waitForIdleSync()
+            activity?.let { launchedActivity ->
+                instrumentation.runOnMainSync { launchedActivity.finish() }
+            }
+            instrumentation.removeMonitor(monitor)
         }
     }
 }
