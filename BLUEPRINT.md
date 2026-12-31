@@ -86,18 +86,28 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 ### ChatGPT 2 — Independent Developer / QA
 
-**Primary task: QA-001 — Android test and lint quality audit**
-- Inspect CI workflows, Gradle test configuration, unit tests, Robolectric tests, instrumentation tests, and lint configuration.
-- Identify concrete coverage gaps with source/test evidence.
-- Fix one bounded high-value gap only if it does not overlap ChatGPT 1 or Gemini.
-- Add deterministic regression tests where practical.
-- Do not change Gradle/plugin versions or shared build configuration unless evidence shows that is the only safe solution and the scope is explicitly approved.
-- Open a draft PR and report exact commands/results.
+**Completed task: QA-001 — Android test and lint quality audit**
+- Integrated through PR #28; merge commit `f54a851697f812dde6149a9e3e8d399f8645b3d4`.
+- Do not repeat this task.
 
-**Next queued task: DOC-002 — README feature-claim verification**
-- After QA-001 is handed to review, compare README claims with source, tests, and CI.
-- Classify each claim as verified, partial, missing, or unverified.
-- Correct misleading claims or submit an evidence-based documentation PR.
+**Completed task: DOC-002 — README feature-claim verification**
+- Integrated through PR #26; merge commit `97aac0fe7e3d5c8cca02c93a459b62a12d9ec8ff`.
+- Do not repeat this task.
+
+**Current task: QA-002 — Emulator-backed instrumentation CI feasibility and implementation**
+- **Status:** REVIEW — draft PR #41 remains open; no emulator instrumentation pass is claimed.
+- **Branch:** `agent/chatgpt-2/qa-002-emulator-instrumentation-ci-clean`.
+- **Original base SHA:** `d71df996a00082bd5bf36da414cc12a61921c999`.
+- **Current branch head before reconciliation:** `e4d01c35e70827c259e280a890f172f504be24de`.
+- Added a separate API 35 Google ATD x86_64 emulator job running `:app:connectedDebugAndroidTest`, with a 40-minute job timeout, 1,200-second boot timeout, TCG opt-in, and instrumentation report/diagnostic artifacts.
+- Replaced the package-name-only instrumentation template with a deterministic launcher Activity/window attachment smoke test.
+- Added `docs/QA-002-ci-and-instrumentation-audit.md` covering CI architecture, test inventory, startup dependencies, regression matrix, emulator diagnostics, and validation boundaries.
+- Run #394 (`52789731923`) used an older head; emulator booted but a malformed multiline trap failed before Gradle started. It is not instrumentation evidence.
+- Corrected diagnostics to run sequentially after Gradle and before emulator teardown, preserving Gradle's exit status.
+- Main run #397 (`52806598129`) passed APK and Unit/Robolectric/Lint on `fc4be9e7d81974fc46a3f0c73a95503a19c6b95d`; it did not include an emulator job.
+- The exact PR head `e4d01c35e70827c259e280a890f172f504be24de` has no check-runs or workflow run. `:app:connectedDebugAndroidTest` remains unverified.
+- Main had advanced two commits beyond the original branch base, with documentation overlap in `BLUEPRINT.md` and `TASK_BOARD.md`. Reconcile by preserving all main/coordinator/Gemini content and carrying only QA-owned workflow, instrumentation test, audit, and status updates forward.
+- Do not merge or mark QA-002 DONE; ChatGPT 1 must review exact-head evidence.
 
 ### Gemini — Voice Specialist
 
@@ -200,3 +210,6 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - No task is marked blocked at the time this blueprint revision was prepared.
 - Agent work not yet performed in a session remains unverified.
 - Physical-device validation, live OAuth, and real offline wake-word inference remain unverified; no such claims are made.
+
+
+**QA-002 progress checkpoint (2026-12-31):** PR #41 is open and draft. The exact current branch head before main-history reconciliation is `e4d01c35e70827c259e280a890f172f504be24de`; it has zero check-runs and no workflow run. Run #394 failed before Gradle on an older head; main run #397 did not include emulator instrumentation. The emulator-backed Gradle task remains unverified.
