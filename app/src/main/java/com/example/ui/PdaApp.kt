@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.GridView
@@ -145,11 +146,9 @@ private data class TopLevelNavItem(
 )
 
 private val topLevelDestinations = listOf(
-    TopLevelNavItem(PdaRoute.Home, "Home", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_home"),
-    TopLevelNavItem(PdaRoute.Assistant, "Chat", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_assistant"),
-    TopLevelNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, Icons.Outlined.Bolt, "nav_automations"),
-    TopLevelNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Rounded.MenuBook, "nav_library"),
-    TopLevelNavItem(PdaRoute.More, "More", Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_more")
+    TopLevelNavItem(PdaRoute.Assistant, "Messages", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_assistant"),
+    TopLevelNavItem(PdaRoute.Tasks, "Tasks", Icons.Rounded.CheckCircle, Icons.Rounded.CheckCircle, "nav_tasks"),
+    TopLevelNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, Icons.Rounded.Settings, "nav_settings")
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -264,11 +263,11 @@ fun PdaApp(
         } || currentDestination == null
 
         val screenTitle = when {
-            currentDestination == null || currentDestination.hasRoute<PdaRoute.Assistant>() -> "Assistant"
+            currentDestination == null || currentDestination.hasRoute<PdaRoute.Assistant>() -> "Messages"
             currentDestination.hasRoute<PdaRoute.Home>() -> "PDA"
             currentDestination.hasRoute<PdaRoute.Automations>() -> "Automations"
             currentDestination.hasRoute<PdaRoute.Library>() -> "Library"
-            currentDestination.hasRoute<PdaRoute.More>() -> "More"
+            currentDestination.hasRoute<PdaRoute.More>() -> "More Tools"
             currentDestination.hasRoute<PdaRoute.Planner>() -> "Calendar & Planner"
             currentDestination.hasRoute<PdaRoute.Tasks>() -> "Tasks"
             currentDestination.hasRoute<PdaRoute.Goals>() -> "Goals"
@@ -356,6 +355,7 @@ fun PdaApp(
         Box(modifier = Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
+                gesturesEnabled = false,
             drawerContent = {
                 PdaDrawerContent(
                     currentDestination = currentDestination,
@@ -381,19 +381,7 @@ fun PdaApp(
                                 titleContentColor = MaterialTheme.colorScheme.onSurface
                             ),
                             navigationIcon = {
-                                if (isTopLevel) {
-                                    IconButton(
-                                        onClick = { coroutineScope.launch { drawerState.open() } },
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("drawer_menu_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Menu,
-                                            contentDescription = "Open navigation drawer"
-                                        )
-                                    }
-                                } else {
+                                if (!isTopLevel) {
                                     IconButton(
                                         onClick = { navController.popBackStack() },
                                         modifier = Modifier
