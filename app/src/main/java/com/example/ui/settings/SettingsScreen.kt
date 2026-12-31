@@ -197,6 +197,24 @@ fun SettingsScreen(
         contentPadding = PaddingValues(PdaSpacing.md),
         verticalArrangement = Arrangement.spacedBy(PdaSpacing.md)
     ) {
+        item(key = "more_tools_entry") {
+            PdaCard {
+                Text(
+                    text = "More tools & workspaces",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "Open Home, Library, automations and the rest of PDA's modules.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                PdaSecondaryButton(
+                    label = "Browse modules",
+                    icon = Icons.Rounded.Tune,
+                    onClick = { onNavigate(PdaRoute.More) }
+                )
+            }
+        }
         item(key = "settings_search") {
             Column(verticalArrangement = Arrangement.spacedBy(PdaSpacing.xs)) {
                 PdaSearchField(
