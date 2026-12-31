@@ -81,8 +81,6 @@ fun MoreHubScreen(
     val pdaColors = LocalPdaColors.current
 
     val productivityModules = listOf(
-        MoreModuleItem("Home Dashboard", "Your overview and quick actions", Icons.Rounded.Dashboard, PdaRoute.Home, "more_home"),
-        MoreModuleItem("Tasks", "Priorities, subtasks & recurring items", Icons.Rounded.CheckCircle, PdaRoute.Tasks, "more_tasks"),
         MoreModuleItem("Calendar & Planner", "Schedule blocks & calendar sync", Icons.Rounded.CalendarMonth, PdaRoute.Planner, "more_planner"),
         MoreModuleItem("Notes", "Rich notes, pins & file links", Icons.Rounded.EditNote, PdaRoute.Notes, "more_notes"),
         MoreModuleItem("Reminders", "Scheduled alerts & snooze", Icons.Rounded.Alarm, PdaRoute.Reminders, "more_reminders"),
@@ -115,7 +113,6 @@ fun MoreHubScreen(
         MoreModuleItem("Agent Tools Manager", "Toggle & inspect local tools", Icons.Rounded.Build, PdaRoute.ToolManagement, "more_tool_management"),
         MoreModuleItem("Integrations & Device", "GitHub, Telegram & webhooks", Icons.Rounded.PermDeviceInformation, PdaRoute.Integrations, "more_integrations"),
         MoreModuleItem("Agent Action Log", "Approval & tool audit history", Icons.AutoMirrored.Rounded.FactCheck, PdaRoute.AuditLog, "more_audit"),
-        MoreModuleItem("Settings & Backup", "Theme, keys & JSON backups", Icons.Rounded.Settings, PdaRoute.Settings, "more_settings"),
         MoreModuleItem("Help & About PDA", "Voice guide & release details", Icons.AutoMirrored.Rounded.HelpOutline, PdaRoute.HelpAbout, "more_help_about")
     )
 
@@ -137,6 +134,56 @@ fun MoreHubScreen(
                 icon = Icons.Rounded.AutoAwesome,
                 badgeLabel = "${productivityModules.size + workspaceAndAiModules.size + controlAndSystemModules.size} modules"
             )
+        }
+
+        item(key = "more_home_hero") {
+            Surface(
+                onClick = { onNavigate(PdaRoute.Home) },
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(
+                    PdaSpacing.cardBorderWidth,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 92.dp)
+                    .testTag("more_home_dashboard_hero")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PdaSpacing.md)
+                ) {
+                    com.example.ui.components.PdaIconBadge(
+                        icon = Icons.Rounded.Dashboard,
+                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        size = 48.dp,
+                        iconSize = 24.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Home Dashboard",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "Your widgets, daily overview, and quick actions",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Dashboard,
+                        contentDescription = "Open Home Dashboard",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
         }
 
         item(key = "sec_prod") {
