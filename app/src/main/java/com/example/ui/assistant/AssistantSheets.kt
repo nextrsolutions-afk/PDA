@@ -532,6 +532,7 @@ private data class WelcomeStarter(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun AssistantWelcomeCard(
     isTemporary: Boolean,
     onPromptSelected: (String) -> Unit

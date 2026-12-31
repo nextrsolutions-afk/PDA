@@ -86,18 +86,25 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 
 ### ChatGPT 2 — Independent Developer / QA
 
-**Primary task: QA-001 — Android test and lint quality audit**
-- Inspect CI workflows, Gradle test configuration, unit tests, Robolectric tests, instrumentation tests, and lint configuration.
-- Identify concrete coverage gaps with source/test evidence.
-- Fix one bounded high-value gap only if it does not overlap ChatGPT 1 or Gemini.
-- Add deterministic regression tests where practical.
-- Do not change Gradle/plugin versions or shared build configuration unless evidence shows that is the only safe solution and the scope is explicitly approved.
-- Open a draft PR and report exact commands/results.
+**Completed tasks:**
+- QA-001 — Android test and lint quality audit; reviewed and merged by ChatGPT 1 via PR #28.
+- DOC-002 — README feature-claim verification; reviewed and merged by ChatGPT 1 via PR #26.
 
-**Next queued task: DOC-002 — README feature-claim verification**
-- After QA-001 is handed to review, compare README claims with source, tests, and CI.
-- Classify each claim as verified, partial, missing, or unverified.
-- Correct misleading claims or submit an evidence-based documentation PR.
+**QA-002 — Emulator-backed instrumentation CI (REVIEW, PR #41)**
+- Added an isolated API 35 Google ATD x86_64 emulator job for `:app:connectedDebugAndroidTest`, diagnostics/report upload, and a launcher Activity/window smoke test.
+- Run #398 booted the emulator and executed the test, but the test failed because `Instrumentation.startActivitySync()` waited for global UI-idle while Compose was still composing. The Activity reached CREATED, STARTED, and RESUMED.
+- Test harness updated on branch `agent/chatgpt-2/qa-002-emulator-instrumentation-ci-clean` to observe Activity lifecycle with `Instrumentation.ActivityMonitor` and launch via `runOnMainSync`, avoiding the global-idle wait.
+- Current head: `68c24ea8a4419f3974f25d53b6b2b43db9c59e44`; base: `fc4be9e7d81974fc46a3f0c73a95503a19c6b95d`.
+- Follow-up exact-head CI run #52905201181 is active. Do not mark QA-002 DONE or claim instrumentation success until the report is verified and ChatGPT 1 reviews PR #41.
+
+**Current task: DROY-UI-001 — Owner-directed eight-screen UI reference implementation**
+- Explicitly assigned by the owner to ChatGPT 2. ChatGPT 1 is coordinator/reviewer only; PR #43 is preliminary work and is not the implementation baseline.
+- Implement the eight supplied PDA reference screens: Home, navigation drawer, More Hub, Settings, Permissions Center, Local Model Manager, Tasks, and Privacy Dashboard.
+- Match the reference's hierarchy, rounded-card composition, spacing, icon treatment and visual density. Light mode: white/light-lavender surfaces, blue-violet/purple accents and dark text. Dark mode: black/graphite surfaces, white text and blue-violet accents.
+- Keep the microphone inside the message composer immediately beside Send. Consolidate duplicate navigation destinations, permission entries, tabs and controls without removing functionality.
+- Inspect the existing dashboard widget system first. It already has persisted widget catalog, visibility, ordering, size and subtitle controls through Edit Dashboard; improve the existing path rather than adding duplicate or nonfunctional settings.
+- Preserve existing routes, features, permissions, Accessibility consent semantics, Room data, theme preference persistence and accessibility labels. Never silently grant permissions or copy Droy assets/code.
+- Branch: `agent/chatgpt-2/droy-ui-001-eight-screen-reference`; base SHA: `fc4be9e7d81974fc46a3f0c73a95503a19c6b95d`. Implement independently from latest main, add deterministic tests, and open a draft PR. Do not merge or mark DONE.
 
 ### Gemini — Voice Specialist
 

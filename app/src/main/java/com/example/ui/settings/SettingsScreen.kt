@@ -343,8 +343,14 @@ fun SettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Add, reorder, resize, and hide the widgets shown on Home.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     PdaSecondaryButton(
-                        label = "Edit Home Dashboard Widgets",
+                        label = "Customize Home Widgets",
                         icon = Icons.Rounded.DashboardCustomize,
                         onClick = { onNavigate(PdaRoute.EditDashboard) }
                     )
@@ -484,6 +490,12 @@ fun SettingsScreen(
                         text = "Android 15/16 note: background mic wake may be restricted by OS power policies. Tap the chat Mic button for instant live dictation anytime.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(PdaSpacing.xs))
+                    PdaSecondaryButton(
+                        label = "Manage Local Models",
+                        icon = Icons.Rounded.Download,
+                        onClick = { onNavigate(PdaRoute.OfflineSystem) }
                     )
                 }
             }
