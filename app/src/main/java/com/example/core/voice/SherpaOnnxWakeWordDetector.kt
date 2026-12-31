@@ -381,6 +381,7 @@ class SherpaOnnxWakeWordDetector(
     override val engineName: String = "SherpaOnnxKws"
 
     private val lock = Any()
+    private val bridgeLock = Any()
     private val _state = MutableStateFlow<WakeWordDetectorState>(WakeWordDetectorState.Uninitialized)
     override val state: StateFlow<WakeWordDetectorState> = _state.asStateFlow()
 
@@ -394,6 +395,7 @@ class SherpaOnnxWakeWordDetector(
     private var audioSource: WakeWordAudioSource? = null
     private var captureThread: Thread? = null
     private val captureRunning = AtomicBoolean(false)
+    private var hasTriggered = false
     private var lastTriggerAtMs = 0L
 
     override suspend fun initialize(config: WakeWordDetectorConfig): Result<Unit> {
@@ -429,7 +431,9 @@ class SherpaOnnxWakeWordDetector(
             return Result.failure(IllegalStateException(validation.reason))
         }
         val files = (validation as WakeWordModelValidationResult.Valid).files
-        val initRes = bridge.initialize(files, config.sampleRateHz, config.confidenceThreshold)
+        val initRes = synchronized(bridgeLock) {
+            bridge.initialize(files, config.sampleRateHz, config.confidenceThreshold)
+        }
         if (initRes.isFailure) {
             val msg = initRes.exceptionOrNull()?.message ?: "Failed to initialize Sherpa-ONNX KWS model."
             synchronized(lock) {
@@ -441,7 +445,7 @@ class SherpaOnnxWakeWordDetector(
 
         synchronized(lock) {
             if (released) {
-                runCatching { bridge.release() }
+                synchronized(bridgeLock) { runCatching { bridge.release() } }
                 return Result.failure(IllegalStateException("Wake-word detector was released during initialization."))
             }
             validatedFiles = files
@@ -482,7 +486,7 @@ class SherpaOnnxWakeWordDetector(
 
             audioSource = source
             captureRunning.set(true)
-            bridge.reset()
+            synchronized(bridgeLock) { bridge.reset() }
             _state.value = WakeWordDetectorState.Listening(activeConfig.supportedPhrases)
 
             val sampleRate = activeConfig.sampleRateHz
@@ -524,15 +528,19 @@ class SherpaOnnxWakeWordDetector(
                     } else {
                         FloatArray(read) { i -> pcmBuffer[i] / 32768.0f }
                     }
-                    val keyword = bridge.acceptSamplesAndDetect(input, sampleRateHz)
+                    val keyword = synchronized(bridgeLock) {
+                        if (!captureRunning.get() || released) null
+                        else bridge.acceptSamplesAndDetect(input, sampleRateHz)
+                    }
                     if (!keyword.isNullOrBlank()) {
                         val phrase = mapKeywordToPhrase(keyword)
                         if (phrase != null && phrase in allowedPhrases) {
                             val now = clock()
                             val withinCooldown = synchronized(lock) {
-                                if (now - lastTriggerAtMs in 0 until cooldownMs) {
+                                if (hasTriggered && (now - lastTriggerAtMs in 0 until cooldownMs)) {
                                     true
                                 } else {
+                                    hasTriggered = true
                                     lastTriggerAtMs = now
                                     false
                                 }
@@ -642,7 +650,7 @@ class SherpaOnnxWakeWordDetector(
             released = true
             initialized = false
             validatedFiles = null
-            runCatching { bridge.release() }
+            synchronized(bridgeLock) { runCatching { bridge.release() } }
             _state.value = WakeWordDetectorState.Stopped
             VoiceDiagnostics.record(
                 VoiceComponent.KWS_DETECTOR,

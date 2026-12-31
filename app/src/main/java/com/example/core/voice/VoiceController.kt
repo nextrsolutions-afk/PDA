@@ -161,7 +161,11 @@ class VoiceController(
                     stopSpeaking()
                 }
                 val currentState = _voiceState.value
-                if (currentState == VoiceState.LISTENING_COMMAND ||
+                val listeningActive = synchronized(stateLock) {
+                    listeningPauseHeld || speechRecognizer != null
+                }
+                if (listeningActive ||
+                    currentState == VoiceState.LISTENING_COMMAND ||
                     currentState == VoiceState.LISTENING_WAKE_PHRASE ||
                     currentState == VoiceState.PROCESSING
                 ) {
@@ -729,9 +733,20 @@ class VoiceController(
 
                     override fun onResults(results: Bundle?) {
                         if (released || sessionId != sessionCounter.get()) return
-                        val (stopped, wasWakePhrase, langSnapshot, offlineSnapshot) = synchronized(stateLock) {
-                            Quad(manuallyStopped, wakePhraseMode, currentLanguage, currentPreferOffline)
+                        val snapshot = synchronized(stateLock) {
+                            WakeResultSnapshot(
+                                manuallyStopped,
+                                wakePhraseMode,
+                                currentLanguage,
+                                currentPreferOffline,
+                                currentRequireOnDevice
+                            )
                         }
+                        val stopped = snapshot.manuallyStopped
+                        val wasWakePhrase = snapshot.wasWakePhrase
+                        val langSnapshot = snapshot.language
+                        val offlineSnapshot = snapshot.preferOffline
+                        val requireOnDeviceSnapshot = snapshot.requireOnDevice
                         releaseListeningResourcesOnMain()
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val text = matches?.firstOrNull().orEmpty().trim()
@@ -772,7 +787,7 @@ class VoiceController(
                                                 language = langSnapshot,
                                                 wakePhraseOnly = false,
                                                 preferOffline = offlineSnapshot,
-                                                requireOnDevice = synchronized(stateLock) { currentRequireOnDevice },
+                                                requireOnDevice = requireOnDeviceSnapshot,
                                                 onError = onError,
                                                 onFinalTranscript = onFinalTranscript
                                             )
@@ -931,6 +946,14 @@ class VoiceController(
         if (cleanText.isBlank()) {
             safeComplete()
             return
+        }
+
+        // Never leave SpeechRecognizer capturing PDA's own spoken output when switching to TTS.
+        val listeningActive = synchronized(stateLock) {
+            listeningPauseHeld || speechRecognizer != null
+        }
+        if (listeningActive) {
+            cancelListening()
         }
 
         // Request audio focus BEFORE superseding any active utterance or claiming TTS ownership.
@@ -1129,7 +1152,13 @@ class VoiceController(
         pendingSpeechCb?.invoke()
     }
 
-    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class WakeResultSnapshot(
+        val manuallyStopped: Boolean,
+        val wasWakePhrase: Boolean,
+        val language: AssistantLanguage,
+        val preferOffline: Boolean,
+        val requireOnDevice: Boolean
+    )
 
     companion object {
         private const val PROCESSING_TIMEOUT_MS = 10_000L

@@ -275,6 +275,9 @@ class HelloPdaWakeService : Service() {
     private var foregroundStarted = false
     private var instanceClaimed = false
     private var consecutiveErrors = 0
+    private var observedDetectorGeneration = -1L
+    private var lastTerminalDetectorState: WakeWordDetectorState? = null
+    private var lastActiveEngineName: String = ""
 
     private val systemStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -403,6 +406,8 @@ class HelloPdaWakeService : Service() {
         shouldKeepListening = true
         pausedForAudioInterruption = false
         consecutiveErrors = 0
+        lastTerminalDetectorState = null
+        lastActiveEngineName = ""
         cancelPendingRetry()
         startJob?.cancel()
 
@@ -488,7 +493,12 @@ class HelloPdaWakeService : Service() {
     }
 
     private fun ensureDetectorCreated(generation: Long): WakeWordDetector {
-        detector?.let { return it }
+        detector?.let { existing ->
+            if (observedDetectorGeneration != generation) {
+                observeDetector(existing, generation)
+            }
+            return existing
+        }
         val created = WakeWordDetectorProvider.create()
         if (generation != startGeneration.get() || !shouldKeepListening) {
             runCatching { created.release() }
@@ -502,6 +512,7 @@ class HelloPdaWakeService : Service() {
     private fun observeDetector(engine: WakeWordDetector, generation: Long) {
         detectorStateJob?.cancel()
         detectorEventsJob?.cancel()
+        observedDetectorGeneration = generation
 
         detectorStateJob = serviceScope.launch {
             engine.state.collect { state ->
@@ -964,6 +975,7 @@ class HelloPdaWakeService : Service() {
         detectorStateJob = null
         detectorEventsJob?.cancel()
         detectorEventsJob = null
+        observedDetectorGeneration = -1L
         val current = detector
         detector = null
         runCatching { current?.stop() }
@@ -986,7 +998,10 @@ class HelloPdaWakeService : Service() {
         unregisterSystemReceiver()
         mainHandler.removeCallbacksAndMessages(null)
         val lastDetectorState = detector?.state?.value ?: WakeWordDetectorState.Stopped
-        val engineName = detector?.engineName.orEmpty()
+        val engineName = detector?.engineName.orEmpty().ifBlank { lastActiveEngineName }
+        val terminalDetectorState = if (preserveDetectorState) lastDetectorState else WakeWordDetectorState.Stopped
+        lastTerminalDetectorState = terminalDetectorState
+        lastActiveEngineName = engineName
         releaseDetector()
         runCatching { audioFocusManager?.release() }
         if (instanceClaimed) {
@@ -999,7 +1014,7 @@ class HelloPdaWakeService : Service() {
                 isPaused = false,
                 pauseReason = null,
                 statusText = statusMessage,
-                detectorState = if (preserveDetectorState) lastDetectorState else WakeWordDetectorState.Stopped,
+                detectorState = terminalDetectorState,
                 screenInteractive = isScreenInteractive,
                 notificationPermissionGranted = hasNotificationPermission(this),
                 activeEngineName = engineName,
@@ -1016,8 +1031,10 @@ class HelloPdaWakeService : Service() {
 
     override fun onDestroy() {
         val preserveStatus = if (shouldKeepListening) "Stopped" else lastStatusMessage
-        val preserveDetectorState = detector?.state?.value ?: WakeWordDetectorState.Stopped
-        val engineName = detector?.engineName.orEmpty()
+        val preserveDetectorState = detector?.state?.value
+            ?: lastTerminalDetectorState
+            ?: WakeWordDetectorState.Stopped
+        val engineName = detector?.engineName.orEmpty().ifBlank { lastActiveEngineName }
         startGeneration.incrementAndGet()
         shouldKeepListening = false
         pausedForAudioInterruption = false
