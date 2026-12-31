@@ -100,7 +100,7 @@ The detailed product and technical specification is in `PROJECT_BLUEPRINT.md`. K
 - This branch starts from latest observed main and changes only QA workflow/test/audit plus the task-tracking docs. It does not modify voice or Drive source.
 - Run #384 (`52782978775`) initially timed out before boot at the default 600-second action limit. Commit `6335098605dacff737514cb10de00a0ca7fb4787` raised boot timeout to 1,200 seconds and job timeout to 40 minutes. Run #388 (`52789486083`) then reached `sys.boot_completed=1` after 566,951ms, but the action failed during its own unconditional `adb shell input keyevent 82` post-boot setup with exit 224 / broken-pipe errors; Gradle's script never started. This proves boot timeout alone is insufficient.
 - Follow-up strategy commit `dfae583a026de2df81be1128edf3799c1f49340d` switches API 35 from `google_apis` to the supported lean `google_atd` image and sets 4 emulator cores. Its CI result must be inspected before claiming the runner is stable.
-- Separate current-main issue: main SHA `94dab9b0a69f00c7ae5b253a1b93415eee7a02d4` fails APK and unit compilation due to duplicate Gemini-owned `clearForTesting()` and `isVoiceConversationActiveForTesting()` methods in `AssistantViewModel.kt`. Exact evidence was posted on PR #41; ChatGPT 2 did not edit voice source.
+- Earlier current-main compile issue: main SHA `94dab9b0a69f00c7ae5b253a1b93415eee7a02d4` had duplicate Gemini-owned test helpers and failed APK/unit compilation in run #395. This was subsequently resolved on main: latest observed main SHA `fc4be9e7d81974fc46a3f0c73a95503a19c6b95d` passed Debug APK and Unit/Robolectric/Lint in run #397 (`52806598129`). No emulator job was present in that main run; this does not validate QA-002 instrumentation.
 - Next: inspect the google_atd run, check whether current main compile blocker has been fixed by the voice owner/coordinator, and rerun evidence only as naturally triggered by PR updates. Do not merge or mark DONE.
 
 ### Gemini — Voice Specialist
@@ -180,7 +180,7 @@ A task is complete only when its acceptance criteria are met, the diff is review
 ### In progress
 - [x] ChatGPT 1: LLM-LOCAL-001 lifecycle hardening — PR #22 merged after current-head Unit/Robolectric Tests, Android Lint, Debug APK build, and APK verification passed. Same-name SAF imports no longer overwrite installed model files; regression test added. Merge commit: `78d394e7a4bbdee2f25c0c210a7dcd678c61771b`.
 - [x] ChatGPT 1: review and integrate PR #23 three-agent documentation; merge commit `5509061fb3f6e68f0e946e722d9c8dbe2bf365c8`.
-- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; PR #41 remains in REVIEW. Run #388 booted after 566,951ms but ADB keyevent setup failed; run #394 booted after 925,851ms and exposed action script-parser splitting our multi-line EXIT trap. Switched to API 35 `google_atd` + 4 cores (`dfae583a`) and made EXIT trap single-line (`1dd7fa4`). Combined latest workflow needs CI validation. Main compile blocker from duplicate Gemini-owned test helpers was documented on PR #41.
+- [~] ChatGPT 2: QA-002 — emulator instrumentation CI; PR #41 remains in REVIEW. Run #388 booted after 566,951ms but ADB keyevent setup failed; run #394 booted after 925,851ms and exposed action script-parser splitting the multiline EXIT trap. Latest branch workflow uses API 35 `google_atd` + 4 cores (`dfae583a`) and sequential diagnostics after Gradle (`9f222c5`). Exact-head emulator validation is still missing. Earlier Gemini-owned duplicate-helper compile failure was resolved on main; run #397 passed APK and Unit/Robolectric/Lint, but had no emulator job.
 - [~] Gemini: VOICE-001 — complete locally (`docs/VOICE-001-architecture-and-audit.md`, `VoiceDiagnostics`, FIFO wake queue, null-intent recreation guard, `wakePhraseMode` error propagation, TTS guards, Sherpa-ONNX adapter, `137/137` tests, lint exit 0, `81M` debug APK); awaiting GitHub push/PR, `AGENT_SHARED_LOG.md` sync, & ChatGPT 1 review.
 
 ### Remaining / queued
@@ -191,9 +191,9 @@ A task is complete only when its acceptance criteria are met, the diff is review
 - [ ] Keep feature-status claims aligned with source and CI evidence.
 
 ### Blocked / unverified
-- No task is marked blocked at the time this blueprint revision was prepared.
+- QA-002 remains blocked on an exact-head emulator-backed `:app:connectedDebugAndroidTest` result. The connected GitHub actions tools expose inspection and rerun operations but no workflow-dispatch operation; rerunning #394 would execute an older SHA and is not valid evidence.
 - Agent work not yet performed in a session remains unverified.
 - Physical-device validation, live OAuth, and real offline wake-word inference remain unverified; no such claims are made.
 
 
-QA-002 latest evidence (2026-12-30): PR #41 head `9f222c5802c426a02ce415cabe7c15d3fd02bf84`. Run #394's emulator booted successfully after ~926 seconds; job failed before instrumentation because the diagnostic EXIT trap had shell quoting syntax error. Fixed by collecting diagnostics sequentially after Gradle exits, preserving Gradle's exit status. Awaiting CI execution on the corrected head; QA-002 remains REVIEW, not DONE.
+QA-002 latest evidence (2026-12-31): PR #41 head `1be60436a992cb0d84119780d7876649e1121346`; five QA-owned paths only. Run #394's emulator booted after ~926 seconds but the old multiline trap failed before Gradle. The branch now uses sequential diagnostics and API 35 `google_atd` + 4 cores. No run/check is attached to the latest PR head. Main moved two commits ahead to `fc4be9e7d81974fc46a3f0c73a95503a19c6b95d`; run #397 passed Debug APK and Unit/Robolectric/Lint but contained no emulator job. Earlier main Kotlin duplicate-helper failure is resolved. PR #41 remains draft/open and reports dirty mergeability; no merge performed. QA-002 remains REVIEW / blocked, not DONE.
