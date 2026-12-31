@@ -185,7 +185,7 @@ data class PendingLocalDownloadSpec(
 data class UserPreferences(
     val userName: String = "Alex",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentPalette: AccentPalette = AccentPalette.CYAN_FOCUS,
+    val accentPalette: AccentPalette = AccentPalette.DROY_BLUE,
     val useDynamicColor: Boolean = false,
     val language: AssistantLanguage = AssistantLanguage.ENGLISH,
     val ttsEnabled: Boolean = true,
@@ -363,7 +363,7 @@ class UserPreferencesRepository(
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
             }.getOrDefault(ThemeMode.SYSTEM),
-            accentPalette = AccentPalette.fromId(prefs[Keys.ACCENT_PALETTE] ?: AccentPalette.CYAN_FOCUS.id),
+            accentPalette = AccentPalette.fromId(prefs[Keys.ACCENT_PALETTE] ?: AccentPalette.DROY_BLUE.id),
             useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             language = AssistantLanguage.fromName(prefs[Keys.LANGUAGE] ?: AssistantLanguage.ENGLISH.name),
             ttsEnabled = prefs[Keys.TTS_ENABLED] ?: true,
@@ -593,7 +593,7 @@ class UserPreferencesRepository(
     suspend fun resetUiPreferences() {
         dataStore.edit {
             it[Keys.THEME_MODE] = ThemeMode.SYSTEM.name
-            it[Keys.ACCENT_PALETTE] = AccentPalette.CYAN_FOCUS.id
+            it[Keys.ACCENT_PALETTE] = AccentPalette.DROY_BLUE.id
             it[Keys.USE_DYNAMIC_COLOR] = false
             it[Keys.TTS_ENABLED] = true
             it[Keys.TTS_SPEECH_RATE] = 1.0f

@@ -103,33 +103,49 @@ enum class AccentPalette(
         onPrimaryContainerDark = Color(0xFFFFDCE2),
         secondaryDark = Color(0xFFE0BEC4),
         tertiaryDark = Color(0xFFE5BF94)
+    ),
+    DROY_BLUE(
+        id = "droy-blue",
+        displayName = "Droy Blue",
+        primaryLight = Color(0xFF2563EB),
+        onPrimaryLight = Color(0xFFFFFFFF),
+        primaryContainerLight = Color(0xFFDCE8FF),
+        onPrimaryContainerLight = Color(0xFF09265C),
+        secondaryLight = Color(0xFF334155),
+        tertiaryLight = Color(0xFF0F172A),
+        primaryDark = Color(0xFF8CB5FF),
+        onPrimaryDark = Color(0xFF062B68),
+        primaryContainerDark = Color(0xFF174A9A),
+        onPrimaryContainerDark = Color(0xFFDCE8FF),
+        secondaryDark = Color(0xFFB9C7DC),
+        tertiaryDark = Color(0xFFD6E2F4)
     );
 
     companion object {
         fun fromId(id: String): AccentPalette =
-            entries.firstOrNull { it.id == id } ?: CYAN_FOCUS
+            entries.firstOrNull { it.id == id } ?: DROY_BLUE
     }
 }
 
 // Refined minimalist light porcelain surfaces (clean editorial contrast)
-val LightBackground = Color(0xFFF6F8FC)
+val LightBackground = Color(0xFFF9FBFF)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFECEFF5)
+val LightSurfaceVariant = Color(0xFFF0F4FA)
 val LightSurfaceContainerLow = Color(0xFFFFFFFF)
-val LightSurfaceContainer = Color(0xFFF1F4FA)
-val LightSurfaceContainerHigh = Color(0xFFE7ECF5)
+val LightSurfaceContainer = Color(0xFFF5F7FB)
+val LightSurfaceContainerHigh = Color(0xFFEAF0F8)
 val LightOnSurface = Color(0xFF101828)
 val LightOnSurfaceVariant = Color(0xFF4B5565)
 val LightOutline = Color(0xFF98A2B3)
 val LightOutlineVariant = Color(0xFFE4E9F2)
 
 // Calm graphite-obsidian dark surfaces for expressive M3 tonal depth
-val DarkBackground = Color(0xFF0B0F17)
-val DarkSurface = Color(0xFF0F141E)
-val DarkSurfaceVariant = Color(0xFF1A2232)
-val DarkSurfaceContainerLow = Color(0xFF131926)
-val DarkSurfaceContainer = Color(0xFF192132)
-val DarkSurfaceContainerHigh = Color(0xFF212B40)
+val DarkBackground = Color(0xFF07090D)
+val DarkSurface = Color(0xFF0D1118)
+val DarkSurfaceVariant = Color(0xFF171E29)
+val DarkSurfaceContainerLow = Color(0xFF10151E)
+val DarkSurfaceContainer = Color(0xFF171F2B)
+val DarkSurfaceContainerHigh = Color(0xFF202A39)
 val DarkOnSurface = Color(0xFFF2F4F8)
 val DarkOnSurfaceVariant = Color(0xFFA3B0C2)
 val DarkOutline = Color(0xFF526079)
