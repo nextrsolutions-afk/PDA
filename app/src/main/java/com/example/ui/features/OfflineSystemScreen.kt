@@ -246,7 +246,7 @@ fun OfflineSystemScreen(
     ) {
         item(key = "offline_mode_card") {
             com.example.ui.components.PdaHeaderSummaryCard(
-                title = "Offline & Local AI",
+                title = "Local Model Manager",
                 subtitle = if (prefs.offlineModeEnabled) {
                     "Offline Mode active — cloud requests paused."
                 } else if (isOnline) {
