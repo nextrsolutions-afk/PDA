@@ -57,7 +57,7 @@ val PdaShapes = Shapes(
 @Composable
 fun PdaTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    accentPalette: AccentPalette = AccentPalette.CYAN_FOCUS,
+    accentPalette: AccentPalette = AccentPalette.DROY_BLUE,
     useDynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {

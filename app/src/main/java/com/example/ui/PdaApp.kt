@@ -102,6 +102,7 @@ import com.example.ui.modules.LifeModulesViewModel
 import com.example.ui.modules.MoreHubScreen
 import com.example.ui.modules.ProjectsScreen
 import com.example.ui.navigation.PdaDrawerContent
+import com.example.ui.navigation.PdaPrimaryDestinations
 import com.example.ui.navigation.PdaEmblem
 import com.example.ui.navigation.PdaRoute
 import com.example.ui.productivity.GoalsScreen
@@ -136,21 +137,7 @@ import com.example.ui.theme.PdaSpacing
 import com.example.ui.theme.PdaTheme
 import kotlinx.coroutines.launch
 
-private data class TopLevelNavItem(
-    val route: PdaRoute,
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
-    val testTag: String
-)
 
-private val topLevelDestinations = listOf(
-    TopLevelNavItem(PdaRoute.Home, "Home", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_home"),
-    TopLevelNavItem(PdaRoute.Assistant, "Chat", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_assistant"),
-    TopLevelNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, Icons.Outlined.Bolt, "nav_automations"),
-    TopLevelNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Rounded.MenuBook, "nav_library"),
-    TopLevelNavItem(PdaRoute.More, "More", Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_more")
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -259,7 +246,7 @@ fun PdaApp(
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val coroutineScope = rememberCoroutineScope()
 
-        val isTopLevel = topLevelDestinations.any { item ->
+        val isTopLevel = PdaPrimaryDestinations.any { item ->
             currentDestination?.hasRoute(item.route::class) == true
         } || currentDestination == null
 
@@ -339,7 +326,7 @@ fun PdaApp(
         }
 
         val navigateAny: (PdaRoute) -> Unit = { route ->
-            if (topLevelDestinations.any { it.route == route }) {
+            if (PdaPrimaryDestinations.any { it.route == route }) {
                 navigateTopLevel(route)
             } else {
                 navController.navigate(route) {
@@ -363,6 +350,15 @@ fun PdaApp(
                     activeProviderLabel = assistantUiState.activeProviderLabel,
                     onNavigate = navigateAny,
                     onNewChat = startNewChatAndOpen,
+                    onToggleLightMode = {
+                        settingsViewModel.updateThemeMode(
+                            if (prefs.themeMode == com.example.ui.theme.ThemeMode.LIGHT) {
+                                com.example.ui.theme.ThemeMode.DARK
+                            } else {
+                                com.example.ui.theme.ThemeMode.LIGHT
+                            }
+                        )
+                    },
                     onCloseDrawer = { coroutineScope.launch { drawerState.close() } }
                 )
             }
@@ -567,7 +563,7 @@ fun PdaApp(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                         tonalElevation = 0.dp
                                     ) {
-                                        topLevelDestinations.forEach { item ->
+                                        PdaPrimaryDestinations.forEach { item ->
                                             val selected = currentDestination?.hasRoute(item.route::class) == true
                                             NavigationBarItem(
                                                 selected = selected,
@@ -614,7 +610,7 @@ fun PdaApp(
                                 modifier = Modifier.fillMaxHeight(),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                             ) {
-                                topLevelDestinations.forEach { item ->
+                                PdaPrimaryDestinations.forEach { item ->
                                     val selected = currentDestination?.hasRoute(item.route::class) == true
                                     NavigationRailItem(
                                         selected = selected,

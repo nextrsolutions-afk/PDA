@@ -24,19 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +40,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -69,6 +65,7 @@ import com.example.ui.components.PdaStatusChip
 import com.example.ui.theme.LocalPdaColors
 import com.example.ui.theme.PdaRadii
 import com.example.ui.theme.PdaSpacing
+import com.example.ui.theme.ThemeMode
 
 private data class DrawerNavItem(
     val route: PdaRoute,
@@ -86,31 +83,21 @@ private val drawerSections = listOf(
     DrawerNavSection(
         title = "Workspace",
         items = listOf(
-            DrawerNavItem(PdaRoute.Assistant, "Assistant", Icons.Rounded.AutoAwesome, "drawer_chat"),
             DrawerNavItem(PdaRoute.Home, "Home", Icons.Rounded.Dashboard, "drawer_home"),
-            DrawerNavItem(PdaRoute.Automations, "Automations", Icons.Rounded.Bolt, "drawer_automations"),
             DrawerNavItem(PdaRoute.Library, "Library", Icons.AutoMirrored.Rounded.MenuBook, "drawer_library"),
-            DrawerNavItem(PdaRoute.More, "All Modules", Icons.Rounded.GridView, "drawer_more")
-        )
-    ),
-    DrawerNavSection(
-        title = "Connected",
-        items = listOf(
-            DrawerNavItem(PdaRoute.GoogleAccountsHub, "Google Workspace", Icons.Rounded.CloudQueue, "drawer_google_workspace"),
-            DrawerNavItem(PdaRoute.CloudSync, "Cloud Sync", Icons.Rounded.CloudSync, "drawer_cloud_sync"),
-            DrawerNavItem(PdaRoute.Projects, "Projects", Icons.Rounded.FolderSpecial, "drawer_projects"),
-            DrawerNavItem(PdaRoute.FocusMode, "Focus Mode", Icons.Rounded.DoNotDisturbOn, "drawer_focus_mode"),
-            DrawerNavItem(PdaRoute.OfflineSystem, "Local Models", Icons.Rounded.CloudOff, "drawer_offline_system")
+            DrawerNavItem(PdaRoute.Tasks, "Tasks", Icons.Rounded.CheckCircle, "drawer_tasks"),
+            DrawerNavItem(PdaRoute.Notes, "Notes", Icons.Rounded.EditNote, "drawer_notes"),
+            DrawerNavItem(PdaRoute.Reminders, "Reminders", Icons.Rounded.Alarm, "drawer_reminders"),
+            DrawerNavItem(PdaRoute.Planner, "Planner", Icons.Rounded.CalendarMonth, "drawer_planner"),
+            DrawerNavItem(PdaRoute.More, "More Hub", Icons.Rounded.GridView, "drawer_more")
         )
     ),
     DrawerNavSection(
         title = "System",
         items = listOf(
-            DrawerNavItem(PdaRoute.ApiManagement, "AI Providers", Icons.Rounded.Key, "drawer_api"),
-            DrawerNavItem(PdaRoute.PrivacyCenter, "Privacy", Icons.Rounded.Security, "drawer_privacy"),
-            DrawerNavItem(PdaRoute.SecurityCenter, "Security Center", Icons.Rounded.VerifiedUser, "drawer_security_center"),
             DrawerNavItem(PdaRoute.Settings, "Settings", Icons.Rounded.Settings, "drawer_settings"),
-            DrawerNavItem(PdaRoute.HelpAbout, "Help & About", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
+            DrawerNavItem(PdaRoute.PermissionsCenter, "Permissions Center", Icons.Rounded.Shield, "drawer_permissions"),
+            DrawerNavItem(PdaRoute.HelpAbout, "About PDA", Icons.AutoMirrored.Rounded.HelpOutline, "drawer_help")
         )
     )
 )
@@ -122,6 +109,7 @@ fun PdaDrawerContent(
     activeProviderLabel: String,
     onNavigate: (PdaRoute) -> Unit,
     onNewChat: () -> Unit,
+    onToggleLightMode: () -> Unit,
     onCloseDrawer: () -> Unit
 ) {
     val pdaColors = LocalPdaColors.current
@@ -181,21 +169,7 @@ fun PdaDrawerContent(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            onCloseDrawer()
-                            onNavigate(PdaRoute.Settings)
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("drawer_header_settings")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Open Settings",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+
                 }
 
                 // Quiet status summary card
@@ -332,6 +306,36 @@ fun PdaDrawerContent(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                     )
                 }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = PdaSpacing.md, vertical = PdaSpacing.sm),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PdaSpacing.lg, vertical = PdaSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Light Mode",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Switch the app appearance",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.themeMode == ThemeMode.LIGHT,
+                    onCheckedChange = { onToggleLightMode() },
+                    modifier = Modifier.testTag("drawer_light_mode_switch")
+                )
             }
         }
     }

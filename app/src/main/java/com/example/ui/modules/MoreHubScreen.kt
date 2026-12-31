@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Flag
@@ -82,6 +83,7 @@ fun MoreHubScreen(
     val pdaColors = LocalPdaColors.current
 
     val productivityModules = listOf(
+        MoreModuleItem("Home Dashboard", "Your overview and quick actions", Icons.Rounded.Dashboard, PdaRoute.Home, "more_home"),
         MoreModuleItem("Tasks", "Priorities, subtasks & recurring items", Icons.Rounded.CheckCircle, PdaRoute.Tasks, "more_tasks"),
         MoreModuleItem("Calendar & Planner", "Schedule blocks & calendar sync", Icons.Rounded.CalendarMonth, PdaRoute.Planner, "more_planner"),
         MoreModuleItem("Notes", "Rich notes, pins & file links", Icons.Rounded.EditNote, PdaRoute.Notes, "more_notes"),
@@ -132,8 +134,8 @@ fun MoreHubScreen(
     ) {
         item(key = "more_header") {
             com.example.ui.components.PdaHeaderSummaryCard(
-                title = "Modules Hub",
-                subtitle = "Tools for productivity, connected workspaces, local AI, and security.",
+                title = "More Hub",
+                subtitle = "Explore your workspace, productivity tools, AI features, and privacy controls in one place.",
                 icon = Icons.Rounded.AutoAwesome,
                 badgeLabel = "${productivityModules.size + workspaceAndAiModules.size + controlAndSystemModules.size} modules"
             )
